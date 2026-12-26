@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Room, validate, CloseCode, ServerError, type AuthContext } from '@colyseus/core';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSchema, typingSchema, webToolOpenSchema, TYPING_TIMEOUT_MS, stepMovement, currentZone, currentZones,
-  TICK_MS, SPACE_REPLACED_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
+  TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
   voiceIceCandidateSchema, voiceEndSchema, type VoiceOffer, type VoiceAnswer, type VoiceIceCandidate, type VoiceEnd,
   type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone } from '@impartation/shared';
 import { worldRegistry, worlds as allMaps } from '../world.js';
@@ -150,7 +150,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       this.voice.clear(sessionId);
       this.identities.delete(sessionId);
       this.pendingReconnections.get(sessionId)?.reject(new Error('Disconnected by administrator'));
-      this.clients.find(client => client.sessionId === sessionId)?.leave(4011, 'Account connection closed');
+      this.clients.find(client => client.sessionId === sessionId)?.leave(SPACE_ACCOUNT_CLOSED_CLOSE_CODE, 'Account connection closed');
     }
   }
 
@@ -294,7 +294,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       for (const player of this.state.players.values()) this.refreshWebTool(player);
       for (const handler of this.interactions.registry.values()) handler.tick?.();
       for (const client of this.clients) void this.authorize(client).then(value => {
-        if (!value) { this.movementInputs.delete(client.sessionId); client.leave(4003, 'Identity expired'); }
+        if (!value) { this.movementInputs.delete(client.sessionId); client.leave(SPACE_IDENTITY_EXPIRED_CLOSE_CODE, 'Identity expired'); }
       });
     }, 1000);
     this.setTimestep(delta => {
@@ -385,7 +385,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   }
   async onReconnect(client: SpaceClient) {
     const identity = this.identities.get(client.sessionId);
-    if (!identity || !await activeProfile(identity)) { client.leave(4003, 'Identity expired'); return; }
+    if (!identity || !await activeProfile(identity)) { client.leave(SPACE_IDENTITY_EXPIRED_CLOSE_CODE, 'Identity expired'); return; }
     if (this.identities.get(client.sessionId) !== identity || this.connectedUsers.get(identity.userId) !== client.sessionId) {
       client.leave(SPACE_REPLACED_CLOSE_CODE, 'Account connected from another device'); return;
     }
@@ -395,7 +395,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         const map = this.maps.get(player.mapId)!;
         const spawn = [map.world.spawns[map.defaultSpawn], ...Object.values(map.world.spawns)]
           .find(point => this.interactions.access.canEnter(player.mapId, client.sessionId, point));
-        if (!spawn) { client.leave(4003, 'No accessible spawn'); return; }
+        if (!spawn) { client.leave(SPACE_NO_SPAWN_CLOSE_CODE, 'No accessible spawn'); return; }
         cancelAction({ state: this.state, maps: this.maps }, player, client.sessionId);
         player.x = spawn.x; player.y = spawn.y;
       }

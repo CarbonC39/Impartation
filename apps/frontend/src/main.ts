@@ -1,7 +1,7 @@
 import { currentZones } from '@impartation/shared';
 import Phaser from 'phaser';
 import { Client, CloseCode, type Room } from '@colyseus/sdk';
-import { ROOM_NAME, SPACE_REPLACED_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
+import { ROOM_NAME, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
 import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
 import { SpaceScene } from './SpaceScene';
@@ -718,13 +718,30 @@ async function enterWorld(plan: VoicePlan, retry = false) {
           setConnectionState('disconnected', '已离开，可以重新进入');
           return;
         }
-        const message = code === SPACE_REPLACED_CLOSE_CODE
-          ? '账号已在其他设备进入此空间，当前连接已下线'
-          : code === CloseCode.SERVER_SHUTDOWN
-            ? '与服务器的连接已断开：服务正在停止或重启。请稍后重新连接。'
-            : code === CloseCode.FAILED_TO_RECONNECT
-              ? '自动重连失败，与服务器的连接已断开。请检查网络或等待服务恢复后重新连接。'
-              : '与服务器的连接已断开，可能是网络异常、服务重启或连接被关闭。请重新连接。';
+        let message: string;
+        switch (code) {
+          case SPACE_ACCOUNT_CLOSED_CLOSE_CODE:
+            message = '账号连接已被管理员关闭，当前连接已下线。';
+            break;
+          case SPACE_REPLACED_CLOSE_CODE:
+            message = '账号已在其他设备进入此空间，当前连接已下线';
+            break;
+          case SPACE_IDENTITY_EXPIRED_CLOSE_CODE:
+            message = '登录状态已失效，请重新登录后再进入空间。';
+            break;
+          case SPACE_NO_SPAWN_CLOSE_CODE:
+            message = '重连时没有可用的出生点，当前连接已断开。请稍后重新进入。';
+            break;
+          case CloseCode.SERVER_SHUTDOWN:
+            message = '与服务器的连接已断开：服务正在停止或重启。请稍后重新连接。';
+            break;
+          case CloseCode.FAILED_TO_RECONNECT:
+            message = '自动重连失败，与服务器的连接已断开。请检查网络或等待服务恢复后重新连接。';
+            break;
+          default:
+            message = '与服务器的连接已断开，可能是网络异常、服务重启或连接被关闭。请重新连接。';
+            break;
+        }
         showScreen('map-screen');
         setConnectionState('disconnected', message, true);
       },
