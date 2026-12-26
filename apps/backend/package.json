@@ -9,7 +9,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test --test-concurrency=1 test/*.test.ts",
-    "identity": "tsx --env-file-if-exists=../../.env src/identity-cli.ts"
+    "identity": "tsx --env-file-if-exists=../../.env src/identity-cli.ts",
+    "validate:world": "tsx src/world-cli.ts"
   },
   "dependencies": {
     "@colyseus/core": "~0.18.18",
