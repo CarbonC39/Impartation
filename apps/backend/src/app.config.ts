@@ -9,7 +9,7 @@ import { accountRoutes } from './account-routes.js';
 import { config, voiceConfig } from './config.js';
 import { activeProfile, identityFromHeaders } from './identity.js';
 import { issueVoiceCredentials } from './voice-credentials.js';
-import { worldRegistry, renderMaps, worldAssets } from './world.js';
+import { worldRegistry, renderMaps, worldAssets, worldCovers } from './world.js';
 import { loadWebTools } from './interactions/web/config.js';
 import { spaceQueueRoutes } from './space-queue-routes.js';
 
@@ -35,6 +35,12 @@ export const server = defineServer({
     app.use('/api', express.json({ limit: '16kb', strict: false }));
     app.use('/api', spaceQueueRoutes);
     app.get('/api/world', (_req, res) => { res.json(worldRegistry); });
+    app.get('/api/world/covers/:spaceId', (req, res) => {
+      const file = worldCovers.get(req.params.spaceId);
+      if (!file) { res.sendStatus(404); return; }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(file);
+    });
     app.get('/api/occupancy', (_req, res) => { res.json(SpaceRoom.occupancy()); });
     app.get('/api/voice-config', (_req, res) => { res.json(voiceConfig); });
     app.get('/api/voice-credentials', async (req, res) => {
@@ -52,6 +58,7 @@ export const server = defineServer({
     app.get('/api/maps/:id/assets/:asset', (req, res) => {
       const file = worldAssets.get(`${req.params.id}/${req.params.asset}`);
       if (!file) { res.sendStatus(404); return; }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.sendFile(file);
     });
     app.get('/api/tools', (_req, res) => { res.json(webTools); });

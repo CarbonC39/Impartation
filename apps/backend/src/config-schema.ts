@@ -1,3 +1,4 @@
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
@@ -9,7 +10,8 @@ const defaultMapRegistryPath = fileURLToPath(new URL('../../../assets/maps/regis
 export const configSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(2567),
   DATABASE_PATH: z.string().default(defaultDatabasePath),
-  MAP_REGISTRY_PATH: z.string().default(defaultMapRegistryPath),
+  WORLD_DIR: z.string().trim().min(1).optional(),
+  MAP_REGISTRY_PATH: z.string().trim().min(1).optional(),
   SPACE_MAX_CLIENTS: z.coerce.number().int().min(1).max(65535).default(32),
   FRONTEND_DIST_PATH: z.string().optional(),
   EXTERNAL_TOOLS: z.string().default('{}'),
@@ -28,10 +30,38 @@ export const configSchema = z.object({
   VOICE_SCAN_INTERVAL_MS: z.coerce.number().int().min(250).max(5000).default(1000),
 });
 
-export type AppConfig = z.infer<typeof configSchema>;
+export type RawAppConfig = z.infer<typeof configSchema>;
+export type AppConfig = Omit<RawAppConfig, 'MAP_REGISTRY_PATH' | 'WORLD_DIR'> & {
+  WORLD_DIR: string | undefined;
+  WORLD_ROOT: string;
+  MAP_REGISTRY_PATH: string;
+};
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
-  const config = configSchema.parse(env);
+  const parsed = configSchema.parse(env);
+
+  if (parsed.WORLD_DIR !== undefined && parsed.MAP_REGISTRY_PATH !== undefined) {
+    throw new Error('WORLD_DIR and MAP_REGISTRY_PATH cannot both be set');
+  }
+
+  const WORLD_ROOT = parsed.WORLD_DIR !== undefined
+    ? resolve(parsed.WORLD_DIR)
+    : parsed.MAP_REGISTRY_PATH !== undefined
+      ? dirname(resolve(parsed.MAP_REGISTRY_PATH))
+      : dirname(defaultMapRegistryPath);
+
+  const MAP_REGISTRY_PATH = parsed.WORLD_DIR !== undefined
+    ? join(WORLD_ROOT, 'registry.json')
+    : parsed.MAP_REGISTRY_PATH !== undefined
+      ? resolve(parsed.MAP_REGISTRY_PATH)
+      : defaultMapRegistryPath;
+
+  const config: AppConfig = {
+    ...parsed,
+    WORLD_DIR: parsed.WORLD_DIR,
+    WORLD_ROOT,
+    MAP_REGISTRY_PATH,
+  };
 
   const voiceTurnUrls = config.VOICE_TURN_URLS?.split(',').map(value => value.trim()).filter(Boolean) ?? [];
   if (Boolean(voiceTurnUrls.length) !== Boolean(config.VOICE_TURN_SHARED_SECRET)) {

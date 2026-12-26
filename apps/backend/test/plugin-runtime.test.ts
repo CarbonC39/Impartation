@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -85,6 +85,7 @@ test('loadConfig validates passed env independently of process.env', () => {
 test('loadWorldRegistry forwards custom InteractionRegistry definitions to parseWorldMap', () => {
   const tempDir = mkdtempSync(join(tmpdir(), 'impartation-world-loader-'));
   try {
+    copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(tempDir, 'tiles.png'));
     const source = createTestMap();
     source.layers[3].objects.push({
       id: 99,
@@ -100,14 +101,14 @@ test('loadWorldRegistry forwards custom InteractionRegistry definitions to parse
       ...source,
       tilesets: source.tilesets.map(tileset => ({
         ...tileset,
-        image: fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)),
+        image: 'tiles.png',
       })),
     };
     writeFileSync(join(tempDir, 'lobby.tmj'), JSON.stringify(map));
     const registryPath = join(tempDir, 'registry.json');
     writeFileSync(registryPath, JSON.stringify({
       maps: [{ id: 'lobby', file: 'lobby.tmj', defaultSpawn: 'default' }],
-      spaces: [{ id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'lobby', maps: ['lobby'] }],
+      spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'lobby', maps: ['lobby'] }],
     }));
 
     const seenTopics: string[] = [];
