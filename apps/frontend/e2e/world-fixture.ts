@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,8 @@ export function createWorldFixture(): string {
     layers: z.array(z.object({ name: z.string(), type: z.string(), objects: z.array(z.record(z.string(), z.unknown())).optional() }).passthrough()),
     tilesets: z.array(z.object({ name: z.string(), image: z.string() }).passthrough()),
   }).passthrough().parse(createTestMap());
-  const image = fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url));
+  copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(directory, 'tiles.png'));
+  const image = 'tiles.png';
   map.layers[0].name = 'floor';
   Object.assign(map.layers[0], { visible: true, opacity: 1, x: 0, y: 0 });
   map.layers.find(layer => layer.name === 'spawns')!.objects![0].name = 'entry';
@@ -61,6 +62,6 @@ export function createWorldFixture(): string {
   const registryPath = join(directory, 'registry.json');
   writeFileSync(registryPath, JSON.stringify({ maps: [
     { id: 'workspace', file: 'entry.tmj', defaultSpawn: 'entry' }, { id: 'studio', file: 'studio.tmj', defaultSpawn: 'arrival' },
-  ], spaces: [{ id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'workspace', maps: ['workspace', 'studio'] }, { id: 'other', name: 'Other', cover: '/maps/tiles.png', initialMap: 'studio', maps: ['workspace', 'studio'] }] }));
+  ], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'workspace', maps: ['workspace', 'studio'] }, { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'studio', maps: ['workspace', 'studio'] }] }));
   return registryPath;
 }

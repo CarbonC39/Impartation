@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { before, after, beforeEach, test } from 'node:test';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,7 @@ import { ATTACHMENTS, DEFAULT_APPEARANCE, PRIVATE_AREA_IDLE_MS, attachmentSource
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'workspace-interactions-'));
+copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(directory, 'tiles.png'));
 const props = (values: Record<string, unknown>) => Object.entries(values).map(([name, value]) => ({ name, value }));
 const selector = (id: number, x: number, target: number, variants = 'computer,book,drawing-board') => ({
   id, name: `seat-${id}`, class: 'variantSelector', point: true, x, y: 64,
@@ -20,7 +21,7 @@ const selector = (id: number, x: number, target: number, variants = 'computer,bo
 });
 const makeMap = () => ({
   orientation: 'orthogonal', infinite: false, width: 20, height: 20, tilewidth: 16, tileheight: 16,
-  tilesets: [{ firstgid: 1, name: 'tiles', image: fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), tilewidth: 16, tileheight: 16, tilecount: 36, columns: 6 }],
+  tilesets: [{ firstgid: 1, name: 'tiles', image: 'tiles.png', tilewidth: 16, tileheight: 16, tilecount: 36, columns: 6 }],
   layers: [
     { name: 'floor', type: 'tilelayer', width: 20, height: 20, data: Array(400).fill(1) },
     { name: 'spawns', type: 'objectgroup', objects: [{ id: 1, name: 'entry', point: true, x: 32, y: 32 },
@@ -52,7 +53,7 @@ const makeMap = () => ({
   ],
 });
 for (const id of ['home', 'studio']) writeFileSync(join(directory, `${id}.tmj`), JSON.stringify(makeMap()));
-writeFileSync(join(directory, 'registry.json'), JSON.stringify({ maps: ['home', 'studio'].map(id => ({ id, file: `${id}.tmj`, defaultSpawn: 'entry' })), spaces: [{ id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'home', maps: ['home', 'studio'] }, { id: 'other', name: 'Other', cover: '/maps/tiles.png', initialMap: 'studio', maps: ['home', 'studio'] }] }));
+writeFileSync(join(directory, 'registry.json'), JSON.stringify({ maps: ['home', 'studio'].map(id => ({ id, file: `${id}.tmj`, defaultSpawn: 'entry' })), spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home', 'studio'] }, { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'studio', maps: ['home', 'studio'] }] }));
 process.env.SPACE_MAX_CLIENTS = '3';
 process.env.DATABASE_PATH = ':memory:';
 process.env.EXTERNAL_TOOLS = '{}';
@@ -491,7 +492,7 @@ test('map loader rejects missing atlas GIDs before publishing variant targets', 
   writeFileSync(registryPath, JSON.stringify({ maps: [
     { id: 'home', file: 'invalid.tmj', defaultSpawn: 'entry' },
     { id: 'studio', file: 'studio.tmj', defaultSpawn: 'entry' },
-  ], spaces: [{ id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'home', maps: ['home', 'studio'] }] }));
+  ], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home', 'studio'] }] }));
   assert.throws(() => loadWorldRegistry(registryPath), /Too big/);
 });
 
@@ -512,7 +513,7 @@ test('external JSON tilesets resolve local variant IDs before atlas validation',
   writeFileSync(registryPath, JSON.stringify({ maps: [
     { id: 'home', file: 'external-variants.tmj', defaultSpawn: 'entry' },
     { id: 'studio', file: 'studio.tmj', defaultSpawn: 'entry' },
-  ], spaces: [{ id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'home', maps: ['home', 'studio'] }] }));
+  ], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home', 'studio'] }] }));
   const loaded = loadWorldRegistry(registryPath);
   assert.deepEqual(loaded.registry.maps[0]?.world.variantTargets[0]?.variants, { computer: 101, book: 101, 'drawing-board': 101 });
 });

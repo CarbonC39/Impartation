@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,13 +11,14 @@ import { DEFAULT_APPEARANCE, worldRegistryResponseSchema, type SpaceProtocol } f
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'workspace-maps-'));
+copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(directory, 'tiles.png'));
 const portal = (name: string, targetMap: string, targetSpawn: string) => ({
   name, class: 'Portal', x: 80, y: 32, width: 32, height: 32,
   properties: [{ name: 'targetMap', value: targetMap }, { name: 'targetSpawn', value: targetSpawn }],
 });
 const makeMap = (spawnName: string, zones: unknown[], collisions: unknown[] = []) => ({
   orientation: 'orthogonal', infinite: false, width: 16, height: 12, tilewidth: 16, tileheight: 16,
-  tilesets: [{ firstgid: 1, source: 'atlas.tsj' }, { firstgid: 13, name: 'decorations', image: fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), tilewidth: 16, tileheight: 16, columns: 6, tilecount: 12 }],
+  tilesets: [{ firstgid: 1, source: 'atlas.tsj' }, { firstgid: 13, name: 'decorations', image: 'tiles.png', tilewidth: 16, tileheight: 16, columns: 6, tilecount: 12 }],
   layers: [
     { name: 'floor', type: 'tilelayer', width: 16, height: 12, data: Array.from({ length: 192 }, () => 1) },
     { name: 'details', type: 'tilelayer', width: 16, height: 12, data: Array.from({ length: 192 }, () => 13) },
@@ -26,14 +27,14 @@ const makeMap = (spawnName: string, zones: unknown[], collisions: unknown[] = []
     { name: 'interactions', type: 'objectgroup', objects: zones },
   ],
 });
-writeFileSync(join(directory, 'atlas.tsj'), JSON.stringify({ name: 'atlas', image: fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), tilewidth: 16, tileheight: 16, columns: 6, tilecount: 12 }));
+writeFileSync(join(directory, 'atlas.tsj'), JSON.stringify({ name: 'atlas', image: 'tiles.png', tilewidth: 16, tileheight: 16, columns: 6, tilecount: 12 }));
 const seat = { name: 'same-seat', class: 'action', point: true, x: 88, y: 40,
   properties: [{ name: 'action', value: 'sit' }, { name: 'facing', value: 'left' }] };
 writeFileSync(join(directory, 'home.tmj'), JSON.stringify(makeMap('entry', [portal('door', 'studio', 'arrival'), seat])));
 writeFileSync(join(directory, 'studio.tmj'), JSON.stringify(makeMap('arrival', [portal('return', 'home', 'entry'), seat], [{ x: 48, y: 16, width: 16, height: 48 }])));
 writeFileSync(join(directory, 'registry.json'), JSON.stringify({ maps: [
   { id: 'home', file: 'home.tmj', defaultSpawn: 'entry' }, { id: 'studio', file: 'studio.tmj', defaultSpawn: 'arrival' },
-], spaces: [{ id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'home', maps: ['home', 'studio'] }] }));
+], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home', 'studio'] }] }));
 process.env.DATABASE_PATH = ':memory:';
 process.env.EXTERNAL_TOOLS = '{}';
 process.env.MAP_REGISTRY_PATH = join(directory, 'registry.json');
@@ -124,6 +125,6 @@ test('object ids are scoped by map and a Portal releases the old seat and action
 
 test('registry loader rejects unresolved destinations before exposing maps', () => {
   const file = join(directory, 'broken.json');
-  writeFileSync(file, JSON.stringify({ maps: [{ id: 'home', file: 'home.tmj', defaultSpawn: 'entry' }], spaces: [{ id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'home', maps: ['home'] }] }));
+  writeFileSync(file, JSON.stringify({ maps: [{ id: 'home', file: 'home.tmj', defaultSpawn: 'entry' }], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home'] }] }));
   assert.throws(() => loadWorldRegistry(file), /Portal/);
 });

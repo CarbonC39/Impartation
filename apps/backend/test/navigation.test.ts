@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,7 @@ import { DEFAULT_APPEARANCE, occupancySchema, type SpaceProtocol } from '@impart
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'impartation-navigation-'));
+copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(directory, 'tiles.png'));
 const props = (values: Record<string, unknown>) => Object.entries(values).map(([name, value]) => ({ name, value }));
 const portal = (name: string, targetMap: string) => ({ name, class: 'Portal', x: 80, y: 32, width: 32, height: 32,
   properties: props({ targetMap, targetSpawn: 'entry' }) });
@@ -19,7 +20,7 @@ for (const id of ['home', 'studio', 'locked', 'foreign']) {
   writeFileSync(join(directory, `${id}.tmj`), JSON.stringify({
     orientation: 'orthogonal', infinite: false, width: 20, height: 20, tilewidth: 16, tileheight: 16,
     tilesets: [{ firstgid: 1, name: 'tiles', tilewidth: 16, tileheight: 16, columns: 6, tilecount: 36,
-      image: fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)) }],
+      image: 'tiles.png' }],
     layers: [
       { name: 'floor', type: 'tilelayer', width: 20, height: 20, data: Array(400).fill(1) },
       { name: 'spawns', type: 'objectgroup', objects: [{ name: 'entry', point: true, x: 32, y: 32 }] },
@@ -36,8 +37,8 @@ for (const id of ['home', 'studio', 'locked', 'foreign']) {
 writeFileSync(join(directory, 'registry.json'), JSON.stringify({
   maps: ['home', 'studio', 'locked', 'foreign'].map(id => ({ id, file: `${id}.tmj`, defaultSpawn: 'entry' })),
   spaces: [
-    { id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'home', maps: ['home', 'studio', 'locked'] },
-    { id: 'other', name: 'Other', cover: '/maps/tiles.png', initialMap: 'foreign', maps: ['foreign', 'home', 'studio'] },
+    { id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home', 'studio', 'locked'] },
+    { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'foreign', maps: ['foreign', 'home', 'studio'] },
   ],
 }));
 process.env.MAP_REGISTRY_PATH = join(directory, 'registry.json');
