@@ -20,6 +20,7 @@ import {
 } from './world-assets.js';
 
 export const MAX_WORLD_ASSETS = 2000;
+export const MAX_MAP_PIXEL_SIZE = 8192;
 
 export interface LoadWorldRegistryOptions {
   worldRoot?: string;
@@ -107,6 +108,11 @@ export function loadWorldRegistry(
     });
     // External JSON tilesets must be expanded before resolving authored local variant tile IDs.
     const world = parseWorldMap(render, definitions);
+    if (world.width > MAX_MAP_PIXEL_SIZE || world.height > MAX_MAP_PIXEL_SIZE) {
+      throw new Error(
+        `Map "${entry.id}" pixel dimensions (${world.width}x${world.height}px) exceed maximum allowed size of ${MAX_MAP_PIXEL_SIZE}px`,
+      );
+    }
     if (world.variantTargets.length || world.zones.some(zone => zone.kind === 'attachment' && attachmentSource(zone).visualGid !== undefined)) {
       const atlases = z.array(z.object({
         firstgid: z.number().int().positive(), tilecount: z.number().int().positive().optional(),
@@ -126,8 +132,8 @@ export function loadWorldRegistry(
         if (gid === undefined) continue;
         const atlas = atlases.filter(set => set.firstgid <= gid).sort((a, b) => b.firstgid - a.firstgid)[0];
         if (!atlas?.image || !atlas.tilecount || !atlas.tilewidth || !atlas.tileheight || gid >= atlas.firstgid + atlas.tilecount ||
-          (source.visualObjectId !== undefined && (atlas.tilewidth !== 16 || atlas.tileheight !== 16 ||
-            atlas.objectalignment !== undefined && !['unspecified', 'bottomleft'].includes(atlas.objectalignment))))
+          (source.visualObjectId !== undefined &&
+            atlas.objectalignment !== undefined && !['unspecified', 'bottomleft'].includes(atlas.objectalignment)))
           throw new Error(`Attachment source ${zone.id} requires an atlas tile GID: ${gid}`);
       }
     }

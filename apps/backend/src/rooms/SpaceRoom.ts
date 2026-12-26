@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Room, validate, CloseCode, ServerError, type AuthContext } from '@colyseus/core';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSchema, typingSchema, webToolOpenSchema, TYPING_TIMEOUT_MS, stepMovement, currentZone, currentZones,
-  TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
+  TILE_SIZE, TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
   voiceIceCandidateSchema, voiceEndSchema, type VoiceOffer, type VoiceAnswer, type VoiceIceCandidate, type VoiceEnd,
   type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone } from '@impartation/shared';
 import { worldRegistry, worlds as allMaps } from '../world.js';
@@ -39,7 +39,12 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private lastChat = new Map<string, number>();
   private typingUntil = new Map<string, number>();
   private lastInteraction = new Map<string, number>();
-  private voice = new VoiceSignaling(this.state, voiceConfig, id => this.clients.find(client => client.sessionId === id));
+  private voice = new VoiceSignaling(
+    this.state,
+    voiceConfig,
+    id => this.clients.find(client => client.sessionId === id),
+    mapId => this.maps.get(mapId)?.world.tileSize ?? TILE_SIZE,
+  );
   private interactions = createInteractions({
     state: this.state, maps: this.maps, worlds: this.worldMaps,
     authorize: client => this.authorize(client), check: (client, kind, resource) => this.checkInteraction(client, kind, resource),

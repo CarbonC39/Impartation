@@ -1,4 +1,4 @@
-import { canConnectVoice, type SpaceState, type VoiceAnswer, type VoiceEnd, type VoiceIceCandidate,
+import { canConnectVoice, TILE_SIZE, type SpaceState, type VoiceAnswer, type VoiceEnd, type VoiceIceCandidate,
   type VoiceOffer, type VoiceConfig } from '@impartation/shared';
 import type { SpaceClient } from '../interactions/context.js';
 
@@ -6,12 +6,19 @@ type Pair = { a: string; b: string; connectionId: string; answered: boolean; cre
 
 export class VoiceSignaling {
   private pairs = new Map<string, Pair>();
-  constructor(private state: SpaceState, private config: VoiceConfig,
-    private clientById: (id: string) => SpaceClient | undefined) {}
+  constructor(
+    private state: SpaceState,
+    private config: VoiceConfig,
+    private clientById: (id: string) => SpaceClient | undefined,
+    private tileSizeForMap: (mapId: string) => number = () => TILE_SIZE,
+  ) {}
 
   private key(a: string, b: string) { return JSON.stringify([a, b].sort()); }
   private eligible(a: string, b: string, radius: number) {
-    return a !== b && canConnectVoice(this.state.players.get(a), this.state.players.get(b), radius) &&
+    if (a === b) return false;
+    const pa = this.state.players.get(a);
+    const tileSize = pa ? this.tileSizeForMap(pa.mapId) : TILE_SIZE;
+    return canConnectVoice(pa, this.state.players.get(b), radius, tileSize) &&
       Boolean(this.clientById(a) && this.clientById(b));
   }
   private count(id: string) { return [...this.pairs.values()].filter(pair => pair.a === id || pair.b === id).length; }

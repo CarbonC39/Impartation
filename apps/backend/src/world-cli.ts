@@ -219,7 +219,7 @@ export function runWorldCli(
     });
     const spaceIds = loaded.registry.spaces.map(space => space.id);
     const mapSummaries = loaded.registry.maps.map(
-      map => `${map.id} (${map.world.width}x${map.world.height}px)`,
+      map => `${map.id} (${map.world.width}x${map.world.height}px) [${map.world.tileSize}x${map.world.tileSize} tiles]`,
     );
     const totalHostedAssets = loaded.assets.size + loaded.covers.size;
 

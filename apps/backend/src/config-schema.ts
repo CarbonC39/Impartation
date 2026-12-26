@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
+import { TILE_SIZE, voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
 
 const DEFAULT_IDENTITY_SECRET = 'development-only-identity-secret-change-before-production';
 const defaultDatabasePath = fileURLToPath(new URL('../../../data/world.sqlite', import.meta.url));
@@ -26,6 +26,8 @@ export const configSchema = z.object({
   VOICE_TURN_CREDENTIAL_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(3600),
   VOICE_CONNECT_RADIUS: z.coerce.number().positive().default(320),
   VOICE_DISCONNECT_RADIUS: z.coerce.number().positive().default(384),
+  VOICE_CONNECT_RADIUS_TILES: z.coerce.number().positive().optional(),
+  VOICE_DISCONNECT_RADIUS_TILES: z.coerce.number().positive().optional(),
   VOICE_MAX_PEERS: z.coerce.number().int().min(1).max(32).default(6),
   VOICE_SCAN_INTERVAL_MS: z.coerce.number().int().min(250).max(5000).default(1000),
 });
@@ -43,6 +45,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   if (parsed.WORLD_DIR !== undefined && parsed.MAP_REGISTRY_PATH !== undefined) {
     throw new Error('WORLD_DIR and MAP_REGISTRY_PATH cannot both be set');
   }
+  if (env.VOICE_CONNECT_RADIUS !== undefined && parsed.VOICE_CONNECT_RADIUS_TILES !== undefined) {
+    throw new Error('VOICE_CONNECT_RADIUS and VOICE_CONNECT_RADIUS_TILES cannot both be set');
+  }
+  if (env.VOICE_DISCONNECT_RADIUS !== undefined && parsed.VOICE_DISCONNECT_RADIUS_TILES !== undefined) {
+    throw new Error('VOICE_DISCONNECT_RADIUS and VOICE_DISCONNECT_RADIUS_TILES cannot both be set');
+  }
+
+  const connectRadius = parsed.VOICE_CONNECT_RADIUS_TILES !== undefined
+    ? parsed.VOICE_CONNECT_RADIUS_TILES * TILE_SIZE
+    : parsed.VOICE_CONNECT_RADIUS;
+  const disconnectRadius = parsed.VOICE_DISCONNECT_RADIUS_TILES !== undefined
+    ? parsed.VOICE_DISCONNECT_RADIUS_TILES * TILE_SIZE
+    : parsed.VOICE_DISCONNECT_RADIUS;
 
   const WORLD_ROOT = parsed.WORLD_DIR !== undefined
     ? resolve(parsed.WORLD_DIR)
@@ -58,6 +73,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 
   const config: AppConfig = {
     ...parsed,
+    VOICE_CONNECT_RADIUS: connectRadius,
+    VOICE_DISCONNECT_RADIUS: disconnectRadius,
     WORLD_DIR: parsed.WORLD_DIR,
     WORLD_ROOT,
     MAP_REGISTRY_PATH,
