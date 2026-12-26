@@ -27,25 +27,34 @@ export function createPrivateAreaInteraction(context: Context) {
       overlap(area, to) <= overlap(area, from) + 1e-8;
   });
   const syncPlayer = (sessionId: string, player: Player) => {
-    player.privateAreaId = '';
-    if (!player.connected) return;
-    for (const area of areas(player.mapId)) {
-      const state = stateFor(player.mapId, area.id)!;
-      const inside = contains(area, player.x, player.y);
-      if (!inside) {
-        // `false` records an invitation; only an occupant (`true`) loses membership on exit.
-        if (state.members.get(sessionId) === true) {
-          state.members.delete(sessionId);
-          if (!state.members.size) reset(state);
-        }
-        continue;
-      }
-      if (!state.locked || state.members.has(sessionId)) {
-        state.members.set(sessionId, true);
-        state.resetAt = 0;
-        player.privateAreaId = area.id;
+    const previousAreaId = player.privateAreaId;
+    const mapAreas = areas(player.mapId).flatMap(area => {
+      const state = stateFor(player.mapId, area.id);
+      return state ? [{ area, state }] : [];
+    });
+    let selected: { area: Zone; state: PrivateAreaState } | undefined;
+    if (player.connected) {
+      const admissible = mapAreas
+        .filter(({ area, state }) => contains(area, player.x, player.y) && (!state.locked || state.members.has(sessionId)))
+        .sort((a, b) => (a.area.id < b.area.id ? -1 : a.area.id > b.area.id ? 1 : 0));
+      const active = admissible.filter(({ state }) => state.members.get(sessionId) === true);
+      selected = active[0] ?? admissible.find(({ area }) => area.id === previousAreaId) ?? admissible[0];
+    }
+    for (const { area, state } of mapAreas) {
+      if (area.id === selected?.area.id) continue;
+      // `false` records an invitation; only an occupant (`true`) loses membership on exit.
+      if (state.members.get(sessionId) === true) {
+        state.members.delete(sessionId);
+        if (!state.members.size) reset(state);
       }
     }
+    if (!selected) {
+      player.privateAreaId = '';
+      return;
+    }
+    selected.state.members.set(sessionId, true);
+    selected.state.resetAt = 0;
+    player.privateAreaId = selected.area.id;
   };
   const reset = (state: PrivateAreaState) => { state.locked = false; state.members.clear(); state.resetAt = 0; };
   const tick = (now = Date.now()) => {
