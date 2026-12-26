@@ -8,9 +8,24 @@ export { contains, polygonArea, overlapArea, areasOverlap } from './geometry.js'
 export type { Point, Rect, Area } from './geometry.js';
 
 export const TILE_SIZE = 16;
+export const MIN_TILE_SIZE = 8;
+export const MAX_TILE_SIZE = 64;
+export const PLAYER_SPEED_TILES = 150 / TILE_SIZE;
+export const PLAYER_FOOTPRINT_TILES = { width: 0.75, height: 0.5 } as const;
+/** Scale physics parameters linearly with tileSize so movement and footprint keep constant tile proportions. */
+export function physicsFor(tileSize: number) {
+  return {
+    speed: tileSize * PLAYER_SPEED_TILES,
+    footprint: {
+      width: tileSize * PLAYER_FOOTPRINT_TILES.width,
+      height: tileSize * PLAYER_FOOTPRINT_TILES.height,
+    },
+    alignmentStep: tileSize * 0.25,
+  };
+}
 // Ground footprint ends at the foot anchor; sprite dimensions never affect physics.
-export const PLAYER_FOOTPRINT = { width: 12, height: 8 } as const;
-export const PLAYER_SPEED = 150;
+export const PLAYER_FOOTPRINT = physicsFor(TILE_SIZE).footprint;
+export const PLAYER_SPEED = physicsFor(TILE_SIZE).speed;
 export const TICK_MS = 50;
 export type TypedProperty = { type: string; propertytype?: string; value: unknown };
 export type Zone = Area & {
@@ -38,7 +53,7 @@ export type VariantSelector = Point & {
 export type VariantTarget = Rect & { id: string; gid: number; variants: Record<string, number> };
 export type ActionAnchor = ActionObject | VariantSelector;
 export type WorldMap = {
-  width: number; height: number;
+  width: number; height: number; tileSize: number;
   spawns: Record<string, Point>;
   collisions: Area[]; zones: Zone[];
   actions: ActionObject[]; selectors: VariantSelector[]; variantTargets: VariantTarget[];
@@ -67,9 +82,10 @@ const layerSchema = z.object({
 const tiledSemanticsSchema = z.object({
   orientation: z.literal('orthogonal'), infinite: z.literal(false),
   width: z.number().int().positive(), height: z.number().int().positive(),
-  tilewidth: z.literal(TILE_SIZE), tileheight: z.literal(TILE_SIZE),
+  tilewidth: z.number().int().min(MIN_TILE_SIZE).max(MAX_TILE_SIZE),
+  tileheight: z.number().int().min(MIN_TILE_SIZE).max(MAX_TILE_SIZE),
   layers: z.array(z.unknown()),
-}).passthrough();
+}).passthrough().refine(m => m.tilewidth === m.tileheight, 'Map tiles must be square (tilewidth === tileheight)');
 const identifier = z.string().trim().min(1).max(128);
 const actionPropertiesSchema = z.object({
   action: actionNameSchema, facing: facingSchema.optional(),
@@ -90,14 +106,15 @@ interactionDefinitions.register('attachment', { validate: zone => { attachmentSo
 /** Extract authoritative semantics without imposing renderer-specific Tiled restrictions. */
 export function parseWorldMap(raw: unknown, definitions = interactionDefinitions): WorldMap {
   const map = tiledSemanticsSchema.parse(raw);
+  const tileSize = map.tilewidth;
   const authoredObjects = new Map<number, Record<string, unknown>>();
   const duplicateObjectIds = new Set<number>();
   const semanticLayers = new Map<string, { objects: unknown[]; x: number; y: number }>();
   const visit = (rawLayers: unknown[], parent: Point) => {
     for (const rawLayer of rawLayers) {
       const layer = layerSchema.parse(rawLayer);
-      const position = { x: parent.x + layer.offsetx + layer.x * (layer.type === 'tilelayer' ? TILE_SIZE : 1),
-        y: parent.y + layer.offsety + layer.y * (layer.type === 'tilelayer' ? TILE_SIZE : 1) };
+      const position = { x: parent.x + layer.offsetx + layer.x * (layer.type === 'tilelayer' ? tileSize : 1),
+        y: parent.y + layer.offsety + layer.y * (layer.type === 'tilelayer' ? tileSize : 1) };
       if (layer.type === 'objectgroup') for (const value of layer.objects ?? []) {
         const parsedObject = z.record(z.string(), z.unknown()).safeParse(value);
         if (!parsedObject.success) continue;
@@ -204,22 +221,40 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
   const visualOwners = new Set(selectors.map(selector => selector.targetObjectId));
   for (const zone of zones.filter(zone => zone.kind === 'attachment')) {
     const source = attachmentSourcePropertiesSchema.parse(zone.properties);
-    if (source.visualObjectId === undefined) continue;
+    if (source.visualObjectId === undefined) {
+      if (source.visualX !== undefined && source.visualY !== undefined) {
+        if (source.visualX % tileSize !== 0 || source.visualY % tileSize !== 0)
+          throw new Error('Source visual positions must align to the tile grid');
+        if (source.visualWidth === undefined || source.visualHeight === undefined) {
+          zone.properties = {
+            ...zone.properties,
+            visualWidth: source.visualWidth ?? tileSize,
+            visualHeight: source.visualHeight ?? tileSize,
+          };
+        }
+      }
+      continue;
+    }
     const id = String(source.visualObjectId);
-    if (source.visualGid !== undefined || source.visualX !== undefined || source.visualY !== undefined)
+    if (source.visualGid !== undefined || source.visualX !== undefined || source.visualY !== undefined ||
+      source.visualWidth !== undefined || source.visualHeight !== undefined)
       throw new Error('Attachment visualObjectId cannot be combined with manual visual coordinates');
     if (visualOwners.has(id) || ids.has(id) || duplicateObjectIds.has(source.visualObjectId))
       throw new Error('Attachment visual must reference its own decorative tile object');
     visualOwners.add(id);
     const target = z.object({ id: tiledIdSchema, gid: gidSchema.positive(),
-      x: z.number().finite(), y: z.number().finite(), width: z.literal(TILE_SIZE), height: z.literal(TILE_SIZE),
+      x: z.number().finite(), y: z.number().finite(), width: z.number().positive(), height: z.number().positive(),
       rotation: z.literal(0).default(0),
     }).passthrough().parse(authoredObjects.get(source.visualObjectId));
     for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template']) {
       if (target[shape] !== undefined && target[shape] !== false) throw new Error('Attachment visual must be an upright tile object');
     }
     // Orthogonal Tiled tile objects use a bottom-left origin; the renderer uses top-left pixels.
-    zone.properties = { ...zone.properties, visualGid: target.gid, visualX: target.x, visualY: target.y - target.height };
+    zone.properties = {
+      ...zone.properties,
+      visualGid: target.gid, visualX: target.x, visualY: target.y - target.height,
+      visualWidth: target.width, visualHeight: target.height,
+    };
     attachmentSourcePropertiesSchema.parse(zone.properties);
   }
   const privateAreas = zones.filter(zone => zone.kind === 'privateArea');
@@ -227,12 +262,19 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
     if (areasOverlap(area, other))
       throw new Error('Private areas must not overlap');
   }
-  const world: WorldMap = { width: map.width * TILE_SIZE, height: map.height * TILE_SIZE, spawns, collisions, zones, actions, selectors, variantTargets };
+  const world: WorldMap = {
+    width: map.width * tileSize, height: map.height * tileSize, tileSize,
+    spawns, collisions, zones, actions, selectors, variantTargets,
+  };
   for (const zone of zones.filter(zone => zone.kind === 'attachment')) {
     const visual = attachmentSourcePropertiesSchema.parse(zone.properties);
-    if (visual.visualX !== undefined && visual.visualY !== undefined &&
-      (visual.visualX + TILE_SIZE > world.width || visual.visualY + TILE_SIZE > world.height))
-      throw new Error('Attachment source visual must stay inside map bounds');
+    if (visual.visualX !== undefined && visual.visualY !== undefined) {
+      const visualWidth = visual.visualWidth ?? tileSize;
+      const visualHeight = visual.visualHeight ?? tileSize;
+      if (visual.visualX < 0 || visual.visualY < 0 ||
+        visual.visualX + visualWidth > world.width || visual.visualY + visualHeight > world.height)
+        throw new Error('Attachment source visual must stay inside map bounds');
+    }
   }
   for (const obj of [...collisions, ...zones, ...variantTargets]) {
     if (obj.width <= 0 || obj.height <= 0 || obj.x < 0 || obj.y < 0 ||
@@ -244,7 +286,7 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
     if (!canStand(world, object.x, object.y) || !canStand(world, object.x + object.offsetX, object.y + object.offsetY)) {
       throw new Error('Action anchor and its offset must stay inside walkable area');
     }
-    const tile = `${object.action}:${Math.floor(object.x / TILE_SIZE)},${Math.floor(object.y / TILE_SIZE)}`;
+    const tile = `${object.action}:${Math.floor(object.x / tileSize)},${Math.floor(object.y / tileSize)}`;
     if (actionTiles.has(tile)) throw new Error('Only one anchor per action and grid tile is supported');
     actionTiles.add(tile);
   }
@@ -302,11 +344,12 @@ export function validateWorldRegistry(registry: WorldRegistry): WorldRegistry {
 }
 
 /** Activation requires positive-area overlap of the ground footprint and the anchor's tile. */
-export function standsOnAction(object: ActionAnchor, position: Point): boolean {
-  const x = Math.floor(object.x / TILE_SIZE) * TILE_SIZE;
-  const y = Math.floor(object.y / TILE_SIZE) * TILE_SIZE;
-  return position.x + PLAYER_FOOTPRINT.width / 2 > x && position.x - PLAYER_FOOTPRINT.width / 2 < x + TILE_SIZE &&
-    position.y > y && position.y - PLAYER_FOOTPRINT.height < y + TILE_SIZE;
+export function standsOnAction(object: ActionAnchor, position: Point, tileSize = TILE_SIZE): boolean {
+  const { footprint } = physicsFor(tileSize);
+  const x = Math.floor(object.x / tileSize) * tileSize;
+  const y = Math.floor(object.y / tileSize) * tileSize;
+  return position.x + footprint.width / 2 > x && position.x - footprint.width / 2 < x + tileSize &&
+    position.y > y && position.y - footprint.height < y + tileSize;
 }
 /** Resolve the nearest overlapping anchor before checking facing or occupancy; ties use stable IDs. */
 export function findActionAnchor(map: WorldMap, position: Point & { actionTargetId?: string; action?: string }, action?: string): ActionAnchor | undefined {
@@ -319,7 +362,7 @@ export function findActionAnchor(map: WorldMap, position: Point & { actionTarget
     position.x === anchor.x + anchor.offsetX && position.y === anchor.y + anchor.offsetY);
   if (active) return active;
   for (const anchor of anchors) {
-    if ((action === undefined ? !isCharacterAction(anchor.action) : anchor.action !== action) || !standsOnAction(anchor, position)) continue;
+    if ((action === undefined ? !isCharacterAction(anchor.action) : anchor.action !== action) || !standsOnAction(anchor, position, map.tileSize)) continue;
     const next = (anchor.x - position.x) ** 2 + (anchor.y - position.y) ** 2;
     if (next < distance || (next === distance && nearest && anchor.id < nearest.id)) { nearest = anchor; distance = next; }
   }
@@ -330,7 +373,8 @@ export function actionFacingMatches(anchor: ActionAnchor, facing: string): boole
 }
 /** A short alignment must obey the same walls and admission checks along its entire segment. */
 export function canAlignAction(map: WorldMap, from: Point, to: Point, permitted: (position: Point) => boolean = () => true): boolean {
-  const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (Math.min(PLAYER_FOOTPRINT.width, PLAYER_FOOTPRINT.height) / 2)));
+  const { alignmentStep } = physicsFor(map.tileSize);
+  const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / alignmentStep));
   for (let step = 1; step <= steps; step++) {
     const position = { x: from.x + (to.x - from.x) * step / steps, y: from.y + (to.y - from.y) * step / steps };
     if (!canStand(map, position.x, position.y) || !permitted(position)) return false;
@@ -338,14 +382,16 @@ export function canAlignAction(map: WorldMap, from: Point, to: Point, permitted:
   return true;
 }
 export function canStand(map: WorldMap, x: number, y: number): boolean {
-  const halfWidth = PLAYER_FOOTPRINT.width / 2;
-  const top = y - PLAYER_FOOTPRINT.height;
+  const { footprint } = physicsFor(map.tileSize);
+  const halfWidth = footprint.width / 2;
+  const top = y - footprint.height;
   return x >= halfWidth && top >= 0 && x <= map.width - halfWidth && y <= map.height &&
-    !map.collisions.some(area => overlapArea(area, { x: x - halfWidth, y: top, width: PLAYER_FOOTPRINT.width, height: PLAYER_FOOTPRINT.height }) > 1e-8);
+    !map.collisions.some(area => overlapArea(area, { x: x - halfWidth, y: top, width: footprint.width, height: footprint.height }) > 1e-8);
 }
 export function stepMovement(map: WorldMap, position: Point, input: MovementInput, deltaMs: number, permitted: (position: Point) => boolean = () => true): Point {
+  const { speed } = physicsFor(map.tileSize);
   const length = Math.hypot(input.x, input.y) || 1;
-  const distance = PLAYER_SPEED * Math.min(Math.max(deltaMs, 0), TICK_MS) / 1000;
+  const distance = speed * Math.min(Math.max(deltaMs, 0), TICK_MS) / 1000;
   const next = { x: position.x, y: position.y };
   const x = next.x + input.x / length * distance;
   if (canStand(map, x, next.y) && permitted({ x, y: next.y })) next.x = x;
@@ -362,7 +408,9 @@ export const worldRegistryResponseSchema = z.object({
   maps: z.array(z.object({
     id: identifier, url: z.string().min(1), defaultSpawn: identifier,
     world: z.object({
-      width: z.number().positive(), height: z.number().positive(), spawns: z.record(identifier, pointSchema),
+      width: z.number().positive(), height: z.number().positive(),
+      tileSize: z.number().int().min(MIN_TILE_SIZE).max(MAX_TILE_SIZE),
+      spawns: z.record(identifier, pointSchema),
       collisions: z.array(areaSchema),
       zones: z.array(areaSchema.extend({ id: identifier, kind: identifier, resourceId: z.string(), properties: z.record(z.string(), z.unknown()),
         typedProperties: z.record(z.string(), z.object({ type: z.string(), propertytype: z.string().optional(), value: z.unknown() })).optional() })),
