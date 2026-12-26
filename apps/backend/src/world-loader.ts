@@ -11,6 +11,19 @@ import {
   type WorldRegistry,
 } from '@impartation/shared';
 import { normalizeTiledMap, normalizeTiledTileset, resolveTiledProject } from './tiled-normalizer.js';
+import {
+  WORLD_IMAGE_EXTENSIONS,
+  WORLD_TILED_DATA_EXTENSIONS,
+  assertSafeWorldFile,
+  resolveSafeWorldPath,
+  resolveWorldRoot,
+} from './world-assets.js';
+
+export const MAX_WORLD_ASSETS = 2000;
+
+export interface LoadWorldRegistryOptions {
+  worldRoot?: string;
+}
 
 const jsonObject = z.record(z.string(), z.unknown());
 const tilesetReference = z.object({ firstgid: z.number().int().positive(), source: z.string().optional() }).passthrough();
@@ -19,30 +32,77 @@ const tilesetImages = z.object({
 }).passthrough();
 
 /** Resolve render assets independently of authoritative geometry validation. */
-export function loadWorldRegistry(path: string, definitions?: InteractionRegistry<InteractionDefinition>) {
-  const input = mapRegistrySchema.parse(JSON.parse(readFileSync(path, 'utf8')));
-  const projectPath = resolveTiledProject(path, input.project);
+export function loadWorldRegistry(
+  path: string,
+  definitions?: InteractionRegistry<InteractionDefinition>,
+  options?: LoadWorldRegistryOptions,
+) {
+  const resolvedPath = resolve(path);
+  const worldRoot = resolveWorldRoot(options?.worldRoot ?? dirname(resolvedPath));
+  const registryFile = assertSafeWorldFile(worldRoot, resolvedPath, {
+    kind: 'world registry',
+    allowedExtensions: WORLD_TILED_DATA_EXTENSIONS,
+  });
+  const input = mapRegistrySchema.parse(JSON.parse(readFileSync(registryFile, 'utf8')));
+  const projectPath = resolveTiledProject(registryFile, input.project, worldRoot);
   const renderMaps = new Map<string, Record<string, unknown>>();
   const assets = new Map<string, string>();
-  const registry: WorldRegistry = { spaces: input.spaces, maps: input.maps.map(entry => {
-    const file = resolve(dirname(path), entry.file);
+  const covers = new Map<string, string>();
+  let totalAssets = 0;
+
+  const spaces = input.spaces.map(space => {
+    if (space.cover.startsWith('/') || /^https?:\/\//i.test(space.cover)) {
+      return space;
+    }
+    if (totalAssets >= MAX_WORLD_ASSETS) {
+      throw new Error(`World exceeds maximum asset limit of ${MAX_WORLD_ASSETS}`);
+    }
+    const coverPath = resolveSafeWorldPath(worldRoot, worldRoot, space.cover, {
+      kind: `space cover for "${space.id}"`,
+      allowedExtensions: WORLD_IMAGE_EXTENSIONS,
+    });
+    covers.set(space.id, coverPath);
+    totalAssets += 1;
+    return { ...space, cover: `/api/world/covers/${encodeURIComponent(space.id)}` };
+  });
+
+  const registry: WorldRegistry = { spaces, maps: input.maps.map(entry => {
+    const file = resolveSafeWorldPath(worldRoot, dirname(registryFile), entry.file, {
+      kind: `map "${entry.id}"`,
+      allowedExtensions: WORLD_TILED_DATA_EXTENSIONS,
+    });
     const raw: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    const render = normalizeTiledMap(raw, file, projectPath);
+    const render = normalizeTiledMap(raw, file, projectPath, worldRoot);
     const base = `/api/maps/${encodeURIComponent(entry.id)}`;
     let assetIndex = 0;
-    const asset = (value: string, directory: string) => {
+    const asset = (value: string, directory: string, kind: string) => {
+      if (totalAssets >= MAX_WORLD_ASSETS) {
+        throw new Error(`World exceeds maximum asset limit of ${MAX_WORLD_ASSETS}`);
+      }
+      const resolvedAsset = resolveSafeWorldPath(worldRoot, directory, value, {
+        kind,
+        allowedExtensions: WORLD_IMAGE_EXTENSIONS,
+      });
       const key = `${entry.id}/${assetIndex++}`;
-      assets.set(key, resolve(directory, value));
+      assets.set(key, resolvedAsset);
+      totalAssets += 1;
       return `${base}/assets/${key.slice(key.lastIndexOf('/') + 1)}`;
     };
     const references = z.array(tilesetReference).parse(render.tilesets ?? []);
     render.tilesets = references.map(reference => {
-      const sourceFile = reference.source ? resolve(dirname(file), reference.source) : file;
-      const rawTileset = reference.source ? JSON.parse(readFileSync(sourceFile, 'utf8')) : reference;
-      const data = tilesetImages.parse(normalizeTiledTileset(rawTileset, sourceFile, projectPath));
+      const sourceFile = reference.source
+        ? resolveSafeWorldPath(worldRoot, dirname(file), reference.source, {
+            kind: `Tiled tileset`,
+            allowedExtensions: WORLD_TILED_DATA_EXTENSIONS,
+          })
+        : file;
+      const rawTileset: unknown = reference.source ? JSON.parse(readFileSync(sourceFile, 'utf8')) : reference;
+      const data = tilesetImages.parse(normalizeTiledTileset(rawTileset, sourceFile, projectPath, worldRoot));
       delete data.source;
-      if (data.image) data.image = asset(data.image, dirname(sourceFile));
-      if (data.tiles) data.tiles = data.tiles.map(tile => tile.image ? { ...tile, image: asset(tile.image, dirname(sourceFile)) } : tile);
+      if (data.image !== undefined) data.image = asset(data.image, dirname(sourceFile), `tileset image in map "${entry.id}"`);
+      if (data.tiles) data.tiles = data.tiles.map(tile => tile.image !== undefined
+        ? { ...tile, image: asset(tile.image, dirname(sourceFile), `tile image in map "${entry.id}"`) }
+        : tile);
       return { ...data, firstgid: reference.firstgid };
     });
     // External JSON tilesets must be expanded before resolving authored local variant tile IDs.
@@ -74,7 +134,7 @@ export function loadWorldRegistry(path: string, definitions?: InteractionRegistr
     // Image layers can appear anywhere, including groups. Other Tiled metadata is retained.
     const rewriteLayers = (layers: unknown[]): unknown[] => layers.map(value => {
       const layer = jsonObject.parse(value);
-      if (typeof layer.image === 'string') layer.image = asset(layer.image, dirname(file));
+      if (typeof layer.image === 'string') layer.image = asset(layer.image, dirname(file), `image layer in map "${entry.id}"`);
       if (Array.isArray(layer.layers)) layer.layers = rewriteLayers(layer.layers);
       return layer;
     });
@@ -82,5 +142,5 @@ export function loadWorldRegistry(path: string, definitions?: InteractionRegistr
     renderMaps.set(entry.id, render);
     return { id: entry.id, defaultSpawn: entry.defaultSpawn, url: `${base}/map.json`, world };
   }) };
-  return { registry: validateWorldRegistry(registry), renderMaps, assets };
+  return { registry: validateWorldRegistry(registry), renderMaps, assets, covers, worldRoot };
 }
