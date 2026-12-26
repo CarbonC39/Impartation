@@ -3,8 +3,14 @@ import { z } from 'zod';
 import { spaceIdSchema } from './world.js';
 
 export const ROOM_NAME = 'space';
+/** Terminal close: the account connection was closed by moderation or suspension. */
+export const SPACE_ACCOUNT_CLOSED_CLOSE_CODE = 4011;
 /** Terminal close: another connection has taken this account's seat in the Space. */
 export const SPACE_REPLACED_CLOSE_CODE = 4012;
+/** Terminal close: the account session expired or was revoked. */
+export const SPACE_IDENTITY_EXPIRED_CLOSE_CODE = 4013;
+/** Terminal close: no accessible spawn point remained on reconnect. */
+export const SPACE_NO_SPAWN_CLOSE_CODE = 4014;
 export const AVATARS = ['mint', 'amber', 'violet'] as const;
 export const avatarSchema = z.enum(AVATARS);
 import { APPEARANCE_ASSETS } from './appearanceAssets.generated.js';

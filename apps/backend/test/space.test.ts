@@ -9,7 +9,7 @@ import { WebSocketClient } from '@colyseus/ws-transport';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 import { rmSync } from 'node:fs';
 import { createRoomWorldFixture } from './world-fixture.js';
-import { CHARACTER_ACTION_NAMES, DEFAULT_APPEARANCE, type Zone } from '@impartation/shared';
+import { CHARACTER_ACTION_NAMES, DEFAULT_APPEARANCE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, type Zone } from '@impartation/shared';
 
 process.env.DATABASE_PATH = ':memory:';
 const fixture = createRoomWorldFixture();
@@ -358,7 +358,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     assert.equal((await alice.request('activateAction', { action: 'sit', animated: false })).ok, false);
     assert.equal(player.action, 'none');
     assert.equal(authoritative.state.worldObjects.get('lobby')?.objects.get('lobby-seat-1')?.occupiedBy, '');
-    assert.equal(await left, 4003);
+    assert.equal(await left, SPACE_IDENTITY_EXPIRED_CLOSE_CODE);
   });
   test('chat is broadcast as text with server identity, bounded length, and rate limiting', async () => {
     const alice = await join('Alice');
@@ -716,7 +716,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const result = await alice.request('boardPost', { resourceId: 'message-wall', text: 'revoked' });
     assert.equal(result.ok, false);
     assert.deepEqual(db.prepare('SELECT count(*) AS count FROM board_notes').get(), { count: 0 });
-    assert.equal(await left, 4003);
+    assert.equal(await left, SPACE_IDENTITY_EXPIRED_CLOSE_CODE);
     assert.equal((await fetch(endpoint + '/api/me', { headers: { Cookie: cookie } })).status, 401);
     await assert.rejects(sdk(cookie).joinOrCreate('space', { name: 'revoked', avatar: 'mint', spaceId: 'main' }));
   });
@@ -739,8 +739,8 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const kicked = await fetch(`${endpoint}/api/admin/users/${encodeURIComponent(userId)}/kick`, { method: 'POST',
       headers: { Cookie: adminCookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }) });
     assert.equal(kicked.status, 200, await kicked.clone().text());
-    assert.equal(await mainLeft, 4011);
-    assert.equal(await otherLeft, 4011);
+    assert.equal(await mainLeft, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
+    assert.equal(await otherLeft, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
     await assert.rejects(sdk(userCookie).reconnect(mainToken));
     await assert.rejects(sdk(userCookie).reconnect(otherToken));
     const fresh = await join('跨空间访客', 'mint', userCookie);
@@ -759,8 +759,8 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const otherLeft = new Promise<number>(resolve => other.onLeave.once(resolve));
     // A separate CLI process only writes this shared SQLite queue; it cannot emit server events.
     db.prepare('INSERT INTO moderation_commands (user_id, created_at) VALUES (?, ?)').run(account.id, Date.now());
-    assert.equal(await mainLeft, 4011);
-    assert.equal(await otherLeft, 4011);
+    assert.equal(await mainLeft, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
+    assert.equal(await otherLeft, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
     assert.equal((await me(cookie)).id, account.id);
     const fresh = await join('CLI target', 'mint', cookie);
     await delay(1100);
@@ -779,7 +779,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const suspended = await fetch(`${endpoint}/api/admin/users/${encodeURIComponent(userId)}/suspend`, { method: 'POST',
       headers: { Cookie: adminCookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }) });
     assert.equal(suspended.status, 200, await suspended.clone().text());
-    assert.equal(await left, 4011);
+    assert.equal(await left, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
     await assert.rejects(sdk(userCookie).joinOrCreate('space', { name: 'Paused', avatar: 'mint', spaceId: 'main' }));
     const unsuspended = await fetch(`${endpoint}/api/admin/users/${encodeURIComponent(userId)}/unsuspend`, { method: 'POST',
       headers: { Cookie: adminCookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }) });
@@ -911,7 +911,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     second.onMessage('chat', () => {}); second.onError(() => {});
     await second.waitForInitialState();
     assert.notEqual(first.sessionId, second.sessionId);
-    assert.equal(await firstLeft, 4012);
+    assert.equal(await firstLeft, SPACE_REPLACED_CLOSE_CODE);
     await assert.rejects(sdk(cookie).reconnect(firstToken));
     await until(() => authoritative.state.players.size === 1 && authoritative.state.players.has(second.sessionId));
     assert.equal(otherSpace.connection.isOpen, true);
@@ -922,7 +922,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     connections.push(third);
     third.onMessage('chat', () => {}); third.onError(() => {});
     await third.waitForInitialState();
-    assert.equal(await secondLeft, 4012);
+    assert.equal(await secondLeft, SPACE_REPLACED_CLOSE_CODE);
     await until(() => authoritative.state.players.size === 1 && authoritative.state.players.has(third.sessionId));
     assert.equal(third.state.players.size, 1);
     assert.equal(otherSpace.connection.isOpen, true);
@@ -980,7 +980,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
       connections.push(ownerReplacement);
       ownerReplacement.onMessage('chat', () => {}); ownerReplacement.onError(() => {});
       await ownerReplacement.waitForInitialState();
-      assert.equal(await aliceLeft, 4012);
+      assert.equal(await aliceLeft, SPACE_REPLACED_CLOSE_CODE);
       await until(() => authoritative.state.players.size === 1 && authoritative.state.players.has(ownerReplacement.sessionId));
       assert.equal(ownerReplacement.roomId, alice.roomId);
       await assert.rejects(join('Charlie'), /Space is full/);
