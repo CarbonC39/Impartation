@@ -22,6 +22,8 @@ export const attachmentSourcePropertiesSchema = z.object({
   visualGid: z.number().int().positive().optional(),
   visualX: z.number().finite().nonnegative().optional(),
   visualY: z.number().finite().nonnegative().optional(),
+  visualWidth: z.number().finite().positive().optional(),
+  visualHeight: z.number().finite().positive().optional(),
 }).superRefine((source, ctx) => {
   if (source.mode !== 'multiple-unlimited-random' && source.attachmentIds.length !== 1)
     ctx.addIssue({ code: 'custom', message: 'Single attachment sources require exactly one attachment' });
@@ -30,8 +32,6 @@ export const attachmentSourcePropertiesSchema = z.object({
   const visualFields = [source.visualGid, source.visualX, source.visualY];
   if (visualFields.some(value => value !== undefined) && visualFields.some(value => value === undefined))
     ctx.addIssue({ code: 'custom', message: 'Source visuals require visualGid, visualX and visualY together' });
-  if (source.visualObjectId === undefined && (source.visualX !== undefined && source.visualX % 16 !== 0 || source.visualY !== undefined && source.visualY % 16 !== 0))
-    ctx.addIssue({ code: 'custom', message: 'Source visual positions must align to the tile grid' });
 });
 export type AttachmentSourceProperties = z.output<typeof attachmentSourcePropertiesSchema>;
 export const takeAttachmentSchema = z.object({ sourceId: z.string().trim().min(1).max(128) }).strict();

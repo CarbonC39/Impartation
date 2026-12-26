@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import type { Room } from '@colyseus/sdk';
-import { APPEARANCE_ASSETS, APPEARANCE_LAYERS, ATTACHMENTS, TICK_MS, attachmentSource, attachmentSourceKey, type AttachmentId, type SpaceProtocol, type RegisteredMap, type MovementInput } from '@impartation/shared';
+import { APPEARANCE_ASSETS, APPEARANCE_LAYERS, ATTACHMENTS, TICK_MS, TILE_SIZE, attachmentSource, attachmentSourceKey, type AttachmentId, type SpaceProtocol, type RegisteredMap, type MovementInput, type Zone } from '@impartation/shared';
 import { avatarDefinition, characterAppearance, characterFacing, characterFrame, jumpSample, layerAssetIds, layerAssets, tintNumber } from './characters';
 import { WorldObjectVisuals } from './worldObjectVisuals';
 import { CharacterStatus, preloadStatusTextures, prepareStatusTextures } from './characterStatus';
@@ -10,6 +10,10 @@ import { YSortedTiles } from './ySortedTiles';
 
 type PlayerVisual = { sprite: Phaser.GameObjects.Sprite; cameraAnchor: Phaser.GameObjects.Zone; layers: Phaser.GameObjects.Sprite[]; attachment: Phaser.GameObjects.Sprite; status: CharacterStatus;
   groundX: number; groundY: number; animation: string; elapsed: number };
+type AttachmentSourceVisual = {
+  image: Phaser.GameObjects.Image; tileset: Phaser.Tilemaps.Tileset;
+  baseGid: number; displayedGid: number; animated: boolean; width: number; height: number;
+};
 type ChatBubble = { text: string; expiresAt: number };
 export type SceneHooks = {
   connected(): boolean;
@@ -29,18 +33,21 @@ export class SpaceScene extends Phaser.Scene {
   private sprites = new Map<string, PlayerVisual>();
   private objectVisuals?: WorldObjectVisuals;
   private sortedTiles?: YSortedTiles;
-  private attachmentSourceLayers = new Map<string, Phaser.Tilemaps.TilemapLayer | Phaser.Tilemaps.TilemapGPULayer>();
+  private attachmentSourceVisuals = new Map<string, AttachmentSourceVisual>();
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private inputElapsed = 0;
   private lastInput = '';
   private bubbles = new Map<string, ChatBubble>();
-  private tileWidth = 16;
-  private tileHeight = 16;
+  private tileWidth = TILE_SIZE;
+  private tileHeight = TILE_SIZE;
+  private characterScale = 1;
   private privateAreaMask?: Phaser.GameObjects.Image;
   private privateAreaMaskCanvas?: Phaser.Textures.CanvasTexture;
   private privateAreaMaskTexture = '';
   private displayedPrivateArea = '';
+  private activePrivateArea?: Zone;
   private privateAreaMaskTarget = 0;
+  private privateAreaMaskKey = '';
   private animationElapsed = 0;
   private canvasTiles: { tile: Phaser.Tilemaps.Tile; gid: number; tileset: Phaser.Tilemaps.Tileset }[] = [];
 
@@ -73,6 +80,7 @@ export class SpaceScene extends Phaser.Scene {
     const layouts = tiledLayerLayout(this.renderMap.layers, map.tileWidth, map.tileHeight);
     this.tileWidth = map.tileWidth;
     this.tileHeight = map.tileHeight;
+    this.characterScale = this.tileHeight / TILE_SIZE;
     const zoom = cameraZoom(this.tileWidth, this.tileHeight);
     this.cameras.main.setZoom(zoom);
     const tiles = this.renderMap.tilesets.flatMap((tileset, index) => {
@@ -116,18 +124,28 @@ export class SpaceScene extends Phaser.Scene {
     }
     for (const zone of this.mapEntry.world.zones) {
       if (zone.kind !== 'attachment') continue;
-      const { visualGid, visualX, visualY } = attachmentSource(zone);
+      const { visualGid, visualX, visualY, visualWidth, visualHeight } = attachmentSource(zone);
       if (visualGid === undefined || visualX === undefined || visualY === undefined) continue;
-      const visual = map.createBlankLayer(`__attachment_${zone.id}`, tiles, visualX, visualY, 1, 1);
-      if (!visual) throw new Error(`Unable to render attachment source: ${zone.id}`);
-      visual.putTileAt(visualGid, 0, 0);
-      visual.setDepth(0.01);
-      trackCanvasAnimations(visual);
-      this.attachmentSourceLayers.set(zone.id, visual);
+      const tileset = tiles.find(set => set.containsTileIndex(visualGid));
+      if (!tileset) throw new Error(`Unable to render attachment source: ${zone.id}`);
+      const frame = this.attachmentSourceFrame(tileset, visualGid);
+      const width = visualWidth ?? this.tileWidth;
+      const height = visualHeight ?? this.tileHeight;
+      const image = this.add.image(visualX, visualY, frame.texture, frame.name)
+        .setName(`__attachment_${zone.id}`)
+        .setOrigin(0, 0)
+        .setDisplaySize(width, height)
+        .setDepth(0.01);
+      const data: unknown = tileset.getTileData(visualGid);
+      const animated = Boolean(data && typeof data === 'object' && 'animation' in data);
+      this.attachmentSourceVisuals.set(zone.id, { image, tileset, baseGid: visualGid, displayedGid: visualGid, animated, width, height });
     }
     this.privateAreaMaskTexture = `private-area-mask:${this.mapEntry.id}:${++privateAreaMaskSequence}`;
     this.objectVisuals = new WorldObjectVisuals(this, this.mapEntry.world, tiles);
     this.cameras.main.setBounds(0, 0, this.mapEntry.world.width, this.mapEntry.world.height);
+    const syncPrivateAreaMask = () => this.syncPrivateAreaMask(this.cameras.main);
+    this.cameras.main.on(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, syncPrivateAreaMask);
+    this.scale.on(Phaser.Scale.Events.RESIZE, syncPrivateAreaMask);
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,E', false) as Record<string, Phaser.Input.Keyboard.Key>;
     const canvas = this.game.canvas;
     canvas.tabIndex = 0;
@@ -140,24 +158,49 @@ export class SpaceScene extends Phaser.Scene {
     window.addEventListener('blur', stop);
     const visibility = () => { if (document.hidden) stop(); };
     document.addEventListener('visibilitychange', visibility);
-    this.events.once('shutdown', () => {
+    let tornDown = false;
+    const teardown = () => {
+      if (tornDown) return;
+      tornDown = true;
+      this.events.off('shutdown', teardown);
+      this.events.off('destroy', teardown);
+      this.cameras?.main?.off(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, syncPrivateAreaMask);
+      this.scale?.off(Phaser.Scale.Events.RESIZE, syncPrivateAreaMask);
       this.objectVisuals?.destroy();
+      this.objectVisuals = undefined;
       this.sortedTiles?.destroy();
+      this.sortedTiles = undefined;
+      for (const visual of this.attachmentSourceVisuals.values()) visual.image.destroy();
+      this.attachmentSourceVisuals.clear();
+      for (const sprite of this.sprites.values()) {
+        for (const layer of sprite.layers) layer.destroy();
+        sprite.cameraAnchor.destroy();
+        sprite.attachment.destroy();
+        sprite.status.destroy();
+      }
+      this.sprites.clear();
+      this.bubbles.clear();
       this.privateAreaMask?.destroy();
       this.privateAreaMask = undefined;
       this.privateAreaMaskCanvas = undefined;
-      if (this.privateAreaMaskTexture && this.textures.exists(this.privateAreaMaskTexture)) this.textures.remove(this.privateAreaMaskTexture);
-      this.attachmentSourceLayers.clear();
+      this.activePrivateArea = undefined;
+      this.displayedPrivateArea = '';
+      this.privateAreaMaskTarget = 0;
+      this.privateAreaMaskKey = '';
+      if (this.privateAreaMaskTexture && this.textures?.exists(this.privateAreaMaskTexture)) this.textures.remove(this.privateAreaMaskTexture);
       this.canvasTiles = [];
       canvas.removeEventListener('pointerdown', focusCanvas);
       window.removeEventListener('blur', stop);
       document.removeEventListener('visibilitychange', visibility);
-    });
+    };
+    this.events.once('shutdown', teardown);
+    this.events.once('destroy', teardown);
   }
   refreshCameraZoom() {
     const zoom = cameraZoom(this.tileWidth, this.tileHeight);
     this.cameras.main.setZoom(zoom);
     for (const sprite of this.sprites.values()) sprite.status.setZoom(zoom);
+    this.syncPrivateAreaMask(this.cameras.main);
   }
   stopInput() {
     this.input?.keyboard?.resetKeys();
@@ -171,19 +214,31 @@ export class SpaceScene extends Phaser.Scene {
     const players = this.room.state?.players;
     if (!players) return;
     this.objectVisuals?.update(this.room.state.worldObjects.get(this.mapEntry.id), this.animationElapsed);
-    for (const [sourceId, layer] of this.attachmentSourceLayers)
-      layer.setVisible(!this.room.state.attachmentSources.get(attachmentSourceKey(this.mapEntry.id, sourceId))?.holder);
+    for (const [sourceId, visual] of this.attachmentSourceVisuals) {
+      const visible = !this.room.state.attachmentSources.get(attachmentSourceKey(this.mapEntry.id, sourceId))?.holder;
+      visual.image.setVisible(visible);
+      if (!visible || !visual.animated) continue;
+      const gid = visual.tileset.getAnimatedTileId(visual.baseGid, this.animationElapsed) ?? visual.baseGid;
+      if (gid === visual.displayedGid) continue;
+      const frame = this.attachmentSourceFrame(visual.tileset, gid);
+      visual.image.setTexture(frame.texture, frame.name).setDisplaySize(visual.width, visual.height);
+      visual.displayedGid = gid;
+    }
     const namesVisible = this.hooks.namesVisible();
+    const characterScale = this.characterScale;
     for (const [id, player] of players) {
       if (player.mapId !== this.mapEntry.id) continue;
       let sprite = this.sprites.get(id);
       if (!sprite) {
         const avatar = avatarDefinition(player.avatar);
         const layers = APPEARANCE_LAYERS.map(() => this.add.sprite(player.x, player.y, APPEARANCE_ASSETS.body[0])
-          .setOrigin(avatar.groundAnchor.x / avatar.frameWidth, avatar.groundAnchor.y / avatar.frameHeight));
+          .setOrigin(avatar.groundAnchor.x / avatar.frameWidth, avatar.groundAnchor.y / avatar.frameHeight)
+          .setScale(characterScale));
         const character = layers[0]!.setName(id);
         const attachment = this.add.sprite(player.x, player.y, APPEARANCE_ASSETS.body[0])
-          .setOrigin(avatar.groundAnchor.x / avatar.frameWidth, avatar.groundAnchor.y / avatar.frameHeight).setVisible(false);
+          .setOrigin(avatar.groundAnchor.x / avatar.frameWidth, avatar.groundAnchor.y / avatar.frameHeight)
+          .setScale(characterScale)
+          .setVisible(false);
         const cameraAnchor = this.add.zone(player.x, player.y, 1, 1);
         if (id === this.room.sessionId) this.cameras.main.startFollow(cameraAnchor, true);
         const status = new CharacterStatus(this, id, id === this.room.sessionId, this.cameras.main.zoom);
@@ -202,7 +257,7 @@ export class SpaceScene extends Phaser.Scene {
       const animation = `${player.avatar}:${facing}:${motion}:${action}:${player.actionAnimated}`;
       sprite.elapsed = animation === sprite.animation ? sprite.elapsed + delta : 0;
       sprite.animation = animation;
-      const visualOffsetY = player.action === 'jump' ? jumpSample(sprite.elapsed).offsetY : 0;
+      const visualOffsetY = player.action === 'jump' ? jumpSample(sprite.elapsed).offsetY * characterScale : 0;
       const visualY = sprite.groundY - visualOffsetY;
       sprite.cameraAnchor.setPosition(sprite.groundX, sprite.groundY);
       sprite.sprite.setPosition(sprite.groundX, visualY);
@@ -222,7 +277,9 @@ export class SpaceScene extends Phaser.Scene {
       sprite.attachment.setVisible(Boolean(asset)).setDepth(sprite.groundY);
       if (asset) sprite.attachment.setTexture(`attachment:${attachmentId}`, renderedFrame)
         .setPosition(sprite.groundX, visualY).setAlpha(player.connected ? 1 : 0.35);
-      sprite.status.update(sprite.groundX, sprite.groundY + 1, sprite.groundY - avatar.groundAnchor.y - 1 - visualOffsetY, {
+      const footY = sprite.groundY + characterScale;
+      const headY = sprite.groundY - avatar.groundAnchor.y * characterScale - characterScale - visualOffsetY;
+      sprite.status.update(sprite.groundX, footY, headY, {
         name: player.name, nameVisible: namesVisible, connected: player.connected,
         bubble: this.bubbles.get(id)?.text,
         typing: player.connected && player.typing && id !== this.room.sessionId,
@@ -274,46 +331,110 @@ export class SpaceScene extends Phaser.Scene {
       this.inputElapsed = 0;
     }
   }
+  private attachmentSourceFrame(tileset: Phaser.Tilemaps.Tileset, gid: number) {
+    const coordinates = tileset.getTileTextureCoordinates(gid);
+    if (!tileset.image || !coordinates || !('x' in coordinates) || !('y' in coordinates)
+      || typeof coordinates.x !== 'number' || typeof coordinates.y !== 'number')
+      throw new Error(`Unable to render attachment source tile: ${gid}`);
+    const texture = this.textures.get(tileset.image.key);
+    const name = `attachment-source:${tileset.firstgid}:${gid}`;
+    if (!texture.has(name)) texture.add(name, 0, coordinates.x, coordinates.y, tileset.tileWidth, tileset.tileHeight);
+    return { texture: texture.key, name };
+  }
+  private syncPrivateAreaMask(camera: Phaser.Cameras.Scene2D.Camera = this.cameras.main) {
+    const area = this.activePrivateArea;
+    if (!area) return;
+    if (this.privateAreaMask && !this.privateAreaMask.visible && this.privateAreaMaskTarget === 0) return;
+    const vw = Math.max(1, Math.ceil(camera.width));
+    const vh = Math.max(1, Math.ceil(camera.height));
+    if (!this.privateAreaMaskCanvas) {
+      this.privateAreaMaskCanvas = this.textures.createCanvas(this.privateAreaMaskTexture, vw, vh) ?? undefined;
+    } else if (this.privateAreaMaskCanvas.width !== vw || this.privateAreaMaskCanvas.height !== vh) {
+      this.privateAreaMaskCanvas.setSize(vw, vh);
+      this.privateAreaMask?.setSizeToFrame();
+    }
+    const texture = this.privateAreaMaskCanvas;
+    if (!texture) {
+      this.privateAreaMaskTarget = 0;
+      this.activePrivateArea = undefined;
+      return;
+    }
+    const mask = this.privateAreaMask ??= this.add.image(0, 0, this.privateAreaMaskTexture)
+      .setName('private-area-mask')
+      .setScrollFactor(0)
+      .setDepth(Number.MAX_SAFE_INTEGER)
+      .setAlpha(0);
+    // Align mask image to integer position so Canvas roundPixels never drifts, and set displayOrigin so
+    // texture (0, 0) maps to viewport (0, 0) under scrollFactor(0) + scale(1 / zoom) in WebGL & Canvas.
+    const originX = camera.width * camera.originX;
+    const originY = camera.height * camera.originY;
+    const posX = Math.floor(originX);
+    const posY = Math.floor(originY);
+    const screenOriginX = originX - camera.zoomX * (originX - posX);
+    const screenOriginY = originY - camera.zoomY * (originY - posY);
+    mask.setPosition(posX, posY)
+      .setDisplayOrigin(Math.round(screenOriginX), Math.round(screenOriginY))
+      .setScale(1 / camera.zoomX, 1 / camera.zoomY);
+
+    const key = `${area.id}:${vw}:${vh}:${camera.scrollX}:${camera.scrollY}:${camera.zoomX}:${camera.zoomY}:${camera.originX}:${camera.originY}`;
+    if (key === this.privateAreaMaskKey) return;
+    this.privateAreaMaskKey = key;
+
+    const context = texture.getContext();
+    context.save();
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, vw, vh);
+    context.fillStyle = 'rgba(0, 0, 0, 0.48)';
+    context.beginPath();
+    context.rect(0, 0, vw, vh);
+    // Exact Camera.preRender() world-to-viewport transform: applyITRS(originX, originY, 0, zoom) * translate(-scroll - origin).
+    context.translate(originX, originY);
+    context.scale(camera.zoomX, camera.zoomY);
+    context.translate(-camera.scrollX - originX, -camera.scrollY - originY);
+    if (area.polygon) {
+      context.moveTo(area.polygon[0]!.x, area.polygon[0]!.y);
+      for (const point of area.polygon.slice(1)) context.lineTo(point.x, point.y);
+      context.closePath();
+    } else {
+      context.rect(area.x, area.y, area.width, area.height);
+    }
+    context.fill('evenodd');
+    context.restore();
+    texture.refresh();
+  }
   private updatePrivateAreaMask(privateAreaId: string, delta: number) {
     if (privateAreaId !== this.displayedPrivateArea) {
       this.displayedPrivateArea = privateAreaId;
-      const area = privateAreaId && this.mapEntry.world.zones.find(zone => zone.kind === 'privateArea' && zone.id === privateAreaId);
+      const area = privateAreaId ? this.mapEntry.world.zones.find(zone => zone.kind === 'privateArea' && zone.id === privateAreaId) : undefined;
       if (!area) {
         this.privateAreaMaskTarget = 0;
       } else {
-        this.privateAreaMaskCanvas ??= this.textures.createCanvas(this.privateAreaMaskTexture,
-          this.mapEntry.world.width, this.mapEntry.world.height) ?? undefined;
-        const texture = this.privateAreaMaskCanvas;
-        if (!texture) {
-          this.privateAreaMaskTarget = 0;
-        } else {
-          const context = texture.getContext();
-          context.clearRect(0, 0, this.mapEntry.world.width, this.mapEntry.world.height);
-          context.fillStyle = 'rgba(0, 0, 0, 0.48)';
-          context.beginPath();
-          context.rect(0, 0, this.mapEntry.world.width, this.mapEntry.world.height);
-          if (area.polygon) {
-            context.moveTo(area.polygon[0]!.x, area.polygon[0]!.y);
-            for (const point of area.polygon.slice(1)) context.lineTo(point.x, point.y);
-            context.closePath();
-          } else {
-            context.rect(area.x, area.y, area.width, area.height);
-          }
-          context.fill('evenodd');
-          texture.refresh();
-          this.privateAreaMask ??= this.add.image(0, 0, this.privateAreaMaskTexture).setName('private-area-mask')
-            .setOrigin(0).setDepth(Number.MAX_SAFE_INTEGER).setAlpha(0);
-          this.privateAreaMask.setVisible(true);
-          this.privateAreaMaskTarget = 1;
-        }
+        this.activePrivateArea = area;
+        this.privateAreaMaskTarget = 1;
+        this.privateAreaMaskKey = '';
+        this.syncPrivateAreaMask(this.cameras.main);
+        this.privateAreaMask?.setVisible(true);
       }
     }
     const mask = this.privateAreaMask;
-    if (!mask || mask.alpha === this.privateAreaMaskTarget) return;
+    if (!mask) return;
+    if (mask.visible || this.privateAreaMaskTarget > 0) this.syncPrivateAreaMask(this.cameras.main);
+    if (mask.alpha === this.privateAreaMaskTarget) {
+      if (mask.alpha === 0 && mask.visible) {
+        mask.setVisible(false);
+        this.activePrivateArea = undefined;
+        this.privateAreaMaskKey = '';
+      }
+      return;
+    }
     const distance = this.privateAreaMaskTarget - mask.alpha;
     const step = delta / 240;
     const alpha = Math.abs(distance) <= step ? this.privateAreaMaskTarget : mask.alpha + Math.sign(distance) * step;
     mask.setAlpha(alpha);
-    if (alpha === 0) mask.setVisible(false);
+    if (alpha === 0) {
+      mask.setVisible(false);
+      this.activePrivateArea = undefined;
+      this.privateAreaMaskKey = '';
+    }
   }
 }

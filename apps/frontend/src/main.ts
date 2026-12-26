@@ -1,7 +1,7 @@
 import { currentZones } from '@impartation/shared';
 import Phaser from 'phaser';
 import { Client, CloseCode, type Room } from '@colyseus/sdk';
-import { ROOM_NAME, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
+import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
 import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
 import { SpaceScene } from './SpaceScene';
@@ -26,7 +26,7 @@ import { ChatLayout } from './chatLayout';
 import { PanelAnchor, PanelLayout } from './panelLayout';
 import { mountPrejoin, type VoicePlan } from './prejoin';
 import { fillMicrophoneSelect, preferredMicrophone, setPreferredMicrophone } from './microphone';
-import { automaticCameraZoom, cameraZoomPreference, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, setCameraZoomPreference } from './cameraZoom';
+import { automaticCameraZoom, CAMERA_ZOOM_STEP, cameraZoomPreference, formatCameraZoom, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, setCameraZoomPreference } from './cameraZoom';
 import { setRangeFill } from './range';
 import { leaveConnection, watchConnection, type ConnectionState } from './connection';
 import { OccupancyPoller } from './occupancy';
@@ -185,13 +185,15 @@ chatToggle.addEventListener('click', () => {
 const cameraZoomInput = element<HTMLInputElement>('camera-zoom');
 const cameraZoomAuto = element<HTMLButtonElement>('camera-zoom-auto');
 const cameraZoomValue = element<HTMLOutputElement>('camera-zoom-value');
-let automaticZoom = automaticCameraZoom(16, 16);
+let automaticZoom = automaticCameraZoom(TILE_SIZE, TILE_SIZE);
 cameraZoomInput.min = String(MIN_CAMERA_ZOOM);
 cameraZoomInput.max = String(MAX_CAMERA_ZOOM);
-element('camera-zoom-ticks').replaceChildren(...Array.from({ length: MAX_CAMERA_ZOOM - MIN_CAMERA_ZOOM + 1 }, (_, index) => {
+cameraZoomInput.step = String(CAMERA_ZOOM_STEP);
+const cameraZoomTicks = [0.5, 1, 2, 3, 4, 5, 6];
+element('camera-zoom-ticks').replaceChildren(...cameraZoomTicks.map(value => {
   const tick = document.createElement('span');
-  tick.textContent = `${MIN_CAMERA_ZOOM + index}x`;
-  tick.style.setProperty('--t', String(index / (MAX_CAMERA_ZOOM - MIN_CAMERA_ZOOM)));
+  tick.textContent = formatCameraZoom(value);
+  tick.style.setProperty('--t', String((value - MIN_CAMERA_ZOOM) / (MAX_CAMERA_ZOOM - MIN_CAMERA_ZOOM)));
   return tick;
 }));
 function renderCameraZoom() {
@@ -200,7 +202,8 @@ function renderCameraZoom() {
   cameraZoomInput.value = String(value);
   setRangeFill(cameraZoomInput);
   cameraZoomAuto.setAttribute('aria-pressed', String(preference === null));
-  cameraZoomValue.value = preference === null ? `自动 · ${value}x` : `${value}x`;
+  const label = formatCameraZoom(value);
+  cameraZoomValue.value = preference === null ? `自动 · ${label}` : label;
   cameraZoomInput.setAttribute('aria-valuetext', cameraZoomValue.value);
 }
 function setCameraZoom(value: number | null) {
@@ -762,7 +765,8 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       },
       speaking: id => voice?.isSpeaking(id) ?? false,
     });
-    voice = new ProximityVoice(room, voiceMic, voiceDisconnect, element('voice-status'));
+    voice = new ProximityVoice(room, voiceMic, voiceDisconnect, element('voice-status'),
+      mapId => worldRegistry?.maps.find(map => map.id === mapId)?.world.tileSize ?? TILE_SIZE);
     voice.setDeafened(!soundOn);
     voice.onDeviceChange = refreshVoiceDevices;
     const actionRoom = room;

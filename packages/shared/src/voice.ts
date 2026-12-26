@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TILE_SIZE } from './world.js';
 
 const peerId = z.string().min(1).max(128);
 const connectionId = z.uuid();
@@ -53,13 +54,19 @@ export function canReceive(from: AudienceContext, to: AudienceContext): boolean 
     (!from.privateAreaId && Boolean(to.privateAreaId)));
 }
 
+/** Scale a 16px-baseline voice radius to preserve the same logical tile range on another tileSize. */
+export function voiceRadiusForTileSize(baseRadius: number, tileSize: number = TILE_SIZE): number {
+  return baseRadius * (tileSize / TILE_SIZE);
+}
+
 export type VoicePosition = AudienceContext & { x: number; y: number; connected: boolean; voiceEnabled: boolean };
 /** Whether the speaker is audible to the listener at this radius. */
-export function canHear(from: VoicePosition | undefined, to: VoicePosition | undefined, radius: number): boolean {
+export function canHear(from: VoicePosition | undefined, to: VoicePosition | undefined, radius: number, tileSize: number = TILE_SIZE): boolean {
   return Boolean(from?.connected && to?.connected && from.voiceEnabled && to.voiceEnabled &&
-    from.mapId === to.mapId && canReceive(from, to) && Math.hypot(from.x - to.x, from.y - to.y) <= radius);
+    from.mapId === to.mapId && canReceive(from, to) &&
+    Math.hypot(from.x - to.x, from.y - to.y) <= voiceRadiusForTileSize(radius, tileSize));
 }
 /** A WebRTC pair is needed if either participant may hear the other's audio. */
-export function canConnectVoice(a: VoicePosition | undefined, b: VoicePosition | undefined, radius: number): boolean {
-  return canHear(a, b, radius) || canHear(b, a, radius);
+export function canConnectVoice(a: VoicePosition | undefined, b: VoicePosition | undefined, radius: number, tileSize: number = TILE_SIZE): boolean {
+  return canHear(a, b, radius, tileSize) || canHear(b, a, radius, tileSize);
 }

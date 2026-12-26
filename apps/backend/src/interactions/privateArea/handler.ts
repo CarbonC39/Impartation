@@ -1,4 +1,4 @@
-import { contains, overlapArea, PLAYER_FOOTPRINT, PRIVATE_AREA_IDLE_MS, MapPrivateAreaState, PrivateAreaState,
+import { contains, overlapArea, physicsFor, TILE_SIZE, PRIVATE_AREA_IDLE_MS, MapPrivateAreaState, PrivateAreaState,
   privateAreaOperationSchema, type PrivateAreaOperationInput, type InteractionResult,
   type Player, type Point, type RegisteredMap, type Zone } from '@impartation/shared';
 import type { InteractionContext, SpaceClient } from '../context.js';
@@ -9,22 +9,25 @@ type Context = InteractionContext & { maps: ReadonlyMap<string, RegisteredMap>; 
 export function createPrivateAreaInteraction(context: Context) {
   const areas = (mapId: string) => context.maps.get(mapId)?.world.zones.filter(zone => zone.kind === 'privateArea') ?? [];
   const stateFor = (mapId: string, areaId: string) => context.state.privateAreas.get(mapId)?.areas.get(areaId);
-  const overlap = (area: Zone, point: Point) => overlapArea(area, { x: point.x - PLAYER_FOOTPRINT.width / 2,
-    y: point.y - PLAYER_FOOTPRINT.height, ...PLAYER_FOOTPRINT });
-  const overlaps = (area: Zone, point: Point) => overlap(area, point) > 1e-8;
+  const footprintFor = (mapId: string) => physicsFor(context.maps.get(mapId)?.world.tileSize ?? TILE_SIZE).footprint;
+  const overlap = (mapId: string, area: Zone, point: Point) => {
+    const footprint = footprintFor(mapId);
+    return overlapArea(area, { x: point.x - footprint.width / 2, y: point.y - footprint.height, ...footprint });
+  };
+  const overlaps = (mapId: string, area: Zone, point: Point) => overlap(mapId, area, point) > 1e-8;
   const canEnter = (mapId: string, sessionId: string, point: Point) => areas(mapId).every(area => {
     const state = stateFor(mapId, area.id);
-    return !overlaps(area, point) || !state?.locked || state.members.has(sessionId);
+    return !overlaps(mapId, area, point) || !state?.locked || state.members.has(sessionId);
   });
   const canMove = (mapId: string, sessionId: string, from: Point, to: Point) => areas(mapId).every(area => {
     const state = stateFor(mapId, area.id);
-    if (!state?.locked || state.members.has(sessionId) || !overlaps(area, to)) return true;
+    if (!state?.locked || state.members.has(sessionId) || !overlaps(mapId, area, to)) return true;
     // A lock may close while an outsider's footprint straddles the border. Allow retreat/sideways movement.
     const sameSide = area.polygon !== undefined || (from.x <= area.x && to.x <= area.x) ||
       (from.x >= area.x + area.width && to.x >= area.x + area.width) ||
       (from.y <= area.y && to.y <= area.y) || (from.y >= area.y + area.height && to.y >= area.y + area.height);
-    return sameSide && !contains(area, from.x, from.y) && !contains(area, to.x, to.y) && overlap(area, from) > 0 &&
-      overlap(area, to) <= overlap(area, from) + 1e-8;
+    return sameSide && !contains(area, from.x, from.y) && !contains(area, to.x, to.y) && overlap(mapId, area, from) > 0 &&
+      overlap(mapId, area, to) <= overlap(mapId, area, from) + 1e-8;
   });
   const syncPlayer = (sessionId: string, player: Player) => {
     const previousAreaId = player.privateAreaId;

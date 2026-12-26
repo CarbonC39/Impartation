@@ -202,8 +202,17 @@ test('attachment visual references use native tile-object GIDs and bottom-left c
   assert.equal(zone.properties.visualGid, 82);
   assert.equal(zone.properties.visualX, 80.5);
   assert.equal(zone.properties.visualY, 88.5);
+  assert.equal(zone.properties.visualWidth, 16);
+  assert.equal(zone.properties.visualHeight, 16);
+  const wideZone = parse([source], [{ ...tile, width: 32, height: 24 }]).zones[0]!;
+  assert.equal(wideZone.properties.visualWidth, 32);
+  assert.equal(wideZone.properties.visualHeight, 24);
+  assert.equal(wideZone.properties.visualX, 64.5);
+  assert.equal(wideZone.properties.visualY, 72.5);
   assert.throws(() => parse([source]), /./, 'missing object rejected');
-  assert.throws(() => parse([source], [{ ...tile, width: 32 }]));
+  assert.throws(() => parse([source], [{ ...tile, width: 0 }]));
+  assert.throws(() => parse([source], [{ ...tile, height: 0 }]));
+  assert.throws(() => parse([source], [{ ...tile, x: 304, width: 32 }]), /stay inside map bounds/);
   assert.throws(() => parse([source], [{ ...tile, gid: 0x80000052 }]));
   assert.throws(() => parse([source], [{ ...tile, y: 8 }]));
   assert.throws(() => parse([{ ...source, properties: properties({ mode: 'single-unique', attachmentIds: 'party-crown',

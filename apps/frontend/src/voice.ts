@@ -1,5 +1,5 @@
 import type { Room } from '@colyseus/sdk';
-import { canConnectVoice, canHear, voiceConfigSchema, voiceCredentialsSchema, type SpaceProtocol, type VoiceConfig, type VoiceCredentials, type VoiceIceCandidate,
+import { canConnectVoice, canHear, TILE_SIZE, voiceConfigSchema, voiceCredentialsSchema, voiceRadiusForTileSize, type SpaceProtocol, type VoiceConfig, type VoiceCredentials, type VoiceIceCandidate,
   type VoiceSignal, type VoiceOffer, type VoiceAnswer, type VoiceEnd } from '@impartation/shared';
 import { audioContext, captureErrorMessage, LevelMeter, microphoneUnavailableReason, openMicrophone,
   setPreferredMicrophone, SPEAKING_HOLD_MS, SPEAKING_LEVEL, streamDevice } from './microphone';
@@ -40,7 +40,8 @@ export class ProximityVoice {
   onDeviceChange?: (deviceId: string) => void;
 
   constructor(private room: Room<SpaceProtocol>, private micButton: HTMLButtonElement,
-    private disconnectButton: HTMLButtonElement, private status: HTMLElement) {
+    private disconnectButton: HTMLButtonElement, private status: HTMLElement,
+    private tileSizeForMap: (mapId: string) => number = () => TILE_SIZE) {
     this.unsubscribers.push(
       room.onMessage('voiceOffer', signal => { void this.onOffer(signal); }),
       room.onMessage('voiceAnswer', signal => { void this.onAnswer(signal); }),
@@ -227,9 +228,10 @@ export class ProximityVoice {
     if (!this.connected || !this.stream || !this.config || !this.room.connection.isOpen) return;
     const own = this.room.state.players.get(this.room.sessionId);
     if (!own?.connected) return;
+    const tileSize = this.tileSizeForMap(own.mapId);
     for (const [id, peer] of this.peers) {
       const other = this.room.state.players.get(id);
-      if (!canConnectVoice(own, other, this.config.disconnectRadius)) { this.closePeer(id, true); continue; }
+      if (!canConnectVoice(own, other, this.config.disconnectRadius, tileSize)) { this.closePeer(id, true); continue; }
       this.updateVolume(peer);
       this.updateOutgoingTrack(peer);
     }
@@ -237,7 +239,7 @@ export class ProximityVoice {
     if (available <= 0) { this.render(); return; }
     const nearby = [...this.room.state.players]
       .filter(([id, other]) => id !== this.room.sessionId && id > this.room.sessionId &&
-        !this.peers.has(id) && !this.pendingPeers.has(id) && canConnectVoice(own, other, this.config!.connectRadius) &&
+        !this.peers.has(id) && !this.pendingPeers.has(id) && canConnectVoice(own, other, this.config!.connectRadius, tileSize) &&
         Date.now() > (this.cooldown.get(id) ?? 0))
       .sort((a, b) => Math.hypot(own.x - a[1].x, own.y - a[1].y) - Math.hypot(own.x - b[1].x, own.y - b[1].y));
     for (const [id] of nearby.slice(0, available)) void this.startOffer(id);
@@ -256,7 +258,8 @@ export class ProximityVoice {
     const track = this.stream!.getAudioTracks()[0];
     const own = this.room.state.players.get(this.room.sessionId);
     const other = this.room.state.players.get(id);
-    const maySend = Boolean(track && own && other && this.config && canHear(own, other, this.config.disconnectRadius));
+    const tileSize = own ? this.tileSizeForMap(own.mapId) : TILE_SIZE;
+    const maySend = Boolean(track && own && other && this.config && canHear(own, other, this.config.disconnectRadius, tileSize));
     const sender = maySend ? connection.addTrack(track!, this.stream!) : connection.addTransceiver('audio', { direction: 'sendrecv' }).sender;
     const peer: Peer = { id, connectionId, connection, audio, sender, candidates: [], localCandidates: [], ready: false,
       trackUpdate: Promise.resolve() };
@@ -313,8 +316,10 @@ export class ProximityVoice {
     const own = this.room.state.players.get(this.room.sessionId);
     const other = this.room.state.players.get(peer.id);
     if (!own || !other || !this.config || own.mapId !== other.mapId) { peer.audio.volume = 0; peer.audio.muted = true; return; }
-    peer.audio.muted = this.deafened || !canHear(other, own, this.config.disconnectRadius);
-    const fraction = Math.min(1, Math.hypot(own.x - other.x, own.y - other.y) / this.config.disconnectRadius);
+    const tileSize = this.tileSizeForMap(own.mapId);
+    peer.audio.muted = this.deafened || !canHear(other, own, this.config.disconnectRadius, tileSize);
+    const disconnectRadius = voiceRadiusForTileSize(this.config.disconnectRadius, tileSize);
+    const fraction = Math.min(1, Math.hypot(own.x - other.x, own.y - other.y) / disconnectRadius);
     peer.audio.volume = Math.max(0, 1 - fraction * fraction);
   }
 
@@ -326,7 +331,8 @@ export class ProximityVoice {
       if (this.peers.get(peer.id) !== peer || !this.config) return;
       const currentOwn = this.room.state.players.get(this.room.sessionId);
       const currentOther = this.room.state.players.get(peer.id);
-      const track = currentOwn && currentOther && canHear(currentOwn, currentOther, this.config.disconnectRadius) ?
+      const tileSize = currentOwn ? this.tileSizeForMap(currentOwn.mapId) : TILE_SIZE;
+      const track = currentOwn && currentOther && canHear(currentOwn, currentOther, this.config.disconnectRadius, tileSize) ?
         this.stream?.getAudioTracks()[0] ?? null : null;
       if (peer.sender.track !== track) await peer.sender.replaceTrack(track);
     }).catch(() => {
