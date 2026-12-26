@@ -492,7 +492,8 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
     }
     return {
       zoom, frame: Number(sprite.frame.name),
-      objectImages: scene.children.list.filter(child => child.type === 'Image').length,
+      objectImages: scene.children.list.filter(child => child.type === 'Image' &&
+        !child.name.startsWith('__ySort_') && !child.name.startsWith('__attachment_')).length,
       targetImages: scene.children.list.filter(child => child.type === 'Image' && (child as Phaser.GameObjects.Image).frame.name === 'world-variant-8').length,
       origin: [sprite.originX, sprite.originY],
       groundAnchor: [sprite.displayOriginX, sprite.displayOriginY],
