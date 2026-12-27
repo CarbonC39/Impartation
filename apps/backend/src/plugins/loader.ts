@@ -7,10 +7,10 @@ import {
   type ClientPluginDescriptor, type PluginManifest, type PluginManifestResponse, type ServerPluginModule,
 } from '@impartation/shared';
 import { loadServerPluginModule, PluginRuntimeError, transpileClientPlugin, type TranspiledClientPlugin } from '../plugin-runtime.js';
-import { assertSafeWorldFile, resolveWorldRoot } from '../world-assets.js';
+import { assertSafeWorldFile, resolveWorldRoot, WORLD_AUDIO_EXTENSIONS } from '../world-assets.js';
 
 export const PLUGIN_STATIC_ASSET_EXTENSIONS = [
-  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.json', '.txt', '.mp3', '.ogg', '.wav', '.woff2',
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.json', '.txt', ...WORLD_AUDIO_EXTENSIONS, '.woff2',
 ] as const;
 export const MAX_PLUGIN_SOURCE_BYTES = 256 * 1024;
 export const MAX_PLUGIN_ASSETS_PER_PLUGIN = 200;

@@ -19,7 +19,7 @@ export const DEFAULT_PLUGIN_KV_QUOTAS: Readonly<PluginKvQuotas> = Object.freeze(
   maxBytesPerPluginSpace: 1024 * 1024,
 });
 
-export type PluginKvErrorCode = 'INVALID_KEY' | 'INVALID_VALUE' | 'QUOTA_EXCEEDED' | 'STALE_WRITE';
+export type PluginKvErrorCode = 'INVALID_KEY' | 'INVALID_VALUE' | 'QUOTA_EXCEEDED' | 'STALE_WRITE' | 'READ_ONLY';
 
 export class PluginKvError extends Error {
   constructor(readonly code: PluginKvErrorCode, message: string = code) {

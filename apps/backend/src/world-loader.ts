@@ -12,6 +12,7 @@ import {
 } from '@impartation/shared';
 import { normalizeTiledMap, normalizeTiledTileset, resolveTiledProject } from './tiled-normalizer.js';
 import {
+  WORLD_AUDIO_EXTENSIONS,
   WORLD_IMAGE_EXTENSIONS,
   WORLD_TILED_DATA_EXTENSIONS,
   assertSafeWorldFile,
@@ -49,6 +50,7 @@ export function loadWorldRegistry(
   const renderMaps = new Map<string, Record<string, unknown>>();
   const assets = new Map<string, string>();
   const covers = new Map<string, string>();
+  const bgms = new Map<string, string>();
   let totalAssets = 0;
 
   const spaces = input.spaces.map(space => {
@@ -146,10 +148,22 @@ export function loadWorldRegistry(
     });
     if (Array.isArray(render.layers)) render.layers = rewriteLayers(render.layers);
     renderMaps.set(entry.id, render);
-    return { id: entry.id, defaultSpawn: entry.defaultSpawn, url: `${base}/map.json`, world };
+    const map = { id: entry.id, defaultSpawn: entry.defaultSpawn, url: `${base}/map.json`, world };
+    if (entry.bgm === undefined) return map;
+
+    if (totalAssets >= MAX_WORLD_ASSETS) {
+      throw new Error(`World exceeds maximum asset limit of ${MAX_WORLD_ASSETS}`);
+    }
+    const bgm = resolveSafeWorldPath(worldRoot, worldRoot, entry.bgm, {
+      kind: `map BGM for "${entry.id}"`,
+      allowedExtensions: WORLD_AUDIO_EXTENSIONS,
+    });
+    bgms.set(entry.id, bgm);
+    totalAssets += 1;
+    return { ...map, bgmUrl: `${base}/bgm`, ...(entry.bgmVolume === undefined ? {} : { bgmVolume: entry.bgmVolume }) };
   }) };
   return {
-    registry: validateWorldRegistry(registry), renderMaps, assets, covers, worldRoot,
+    registry: validateWorldRegistry(registry), renderMaps, assets, covers, bgms, worldRoot,
     includeDefaultEmotes: input.emotes?.includeDefault ?? true,
   };
 }

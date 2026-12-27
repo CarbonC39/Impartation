@@ -309,10 +309,15 @@ export const mapRegistrySchema = z.object({
   project: z.string().min(1).optional(),
   emotes: z.object({ includeDefault: z.boolean().default(true) }).strict().optional(),
   spaces: z.array(spaceDefinitionSchema).min(1),
-  maps: z.array(z.object({ id: identifier, file: z.string().min(1), defaultSpawn: identifier })).min(1),
+  maps: z.array(z.object({
+    id: identifier, file: z.string().min(1), defaultSpawn: identifier,
+    bgm: z.string().min(1).optional(), bgmVolume: z.number().min(0).max(1).optional(),
+  })).min(1),
 });
 export type MapRegistryConfig = z.infer<typeof mapRegistrySchema>;
-export type RegisteredMap = { id: string; url: string; defaultSpawn: string; world: WorldMap };
+export type RegisteredMap = {
+  id: string; url: string; defaultSpawn: string; world: WorldMap; bgmUrl?: string; bgmVolume?: number;
+};
 export type MapCollection = { initialMap: string; maps: RegisteredMap[] };
 export type WorldRegistry = { spaces: SpaceDefinition[]; maps: RegisteredMap[] };
 
@@ -413,6 +418,7 @@ export const worldRegistryResponseSchema = z.object({
   spaces: z.array(spaceDefinitionSchema).min(1),
   maps: z.array(z.object({
     id: identifier, url: z.string().min(1), defaultSpawn: identifier,
+    bgmUrl: z.string().min(1).optional(), bgmVolume: z.number().min(0).max(1).optional(),
     world: z.object({
       width: z.number().positive(), height: z.number().positive(),
       tileSize: z.number().int().min(MIN_TILE_SIZE).max(MAX_TILE_SIZE),

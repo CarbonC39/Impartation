@@ -2,6 +2,7 @@ import { realpathSync, statSync, type Stats } from 'node:fs';
 import { extname, isAbsolute, resolve, sep } from 'node:path';
 
 export const DEFAULT_MAX_ASSET_BYTES = 20 * 1024 * 1024;
+export const WORLD_AUDIO_EXTENSIONS = ['.mp3', '.ogg', '.wav', '.m4a', '.webm'] as const;
 
 export const WORLD_IMAGE_EXTENSIONS = [
   '.png',

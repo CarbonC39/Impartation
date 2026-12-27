@@ -18,11 +18,11 @@ function loadMaxClients(value?: string, expected?: number) {
   return result;
 }
 
-function loadVoiceRadius(values: Partial<Record<'VOICE_CONNECT_RADIUS' | 'VOICE_DISCONNECT_RADIUS', string>>) {
+function loadVoiceRadius(values: NodeJS.ProcessEnv) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  delete env.VOICE_CONNECT_RADIUS;
-  delete env.VOICE_DISCONNECT_RADIUS;
+  delete env.VOICE_CONNECT_RADIUS_TILES;
+  delete env.VOICE_DISCONNECT_RADIUS_TILES;
   Object.assign(env, values);
   return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',
     "const { voiceConfig } = await import('./apps/backend/src/config.ts'); console.log(`${voiceConfig.connectRadius},${voiceConfig.disconnectRadius}`);"],
@@ -77,10 +77,10 @@ test('voice radii default wider and accept environment overrides', () => {
   const defaults = loadVoiceRadius({});
   assert.equal(defaults.status, 0, defaults.stderr);
   assert.match(defaults.stdout, /320,384/);
-  const override = loadVoiceRadius({ VOICE_CONNECT_RADIUS: '512', VOICE_DISCONNECT_RADIUS: '640' });
+  const override = loadVoiceRadius({ VOICE_CONNECT_RADIUS_TILES: '32', VOICE_DISCONNECT_RADIUS_TILES: '40' });
   assert.equal(override.status, 0, override.stderr);
   assert.match(override.stdout, /512,640/);
-  assert.notEqual(loadVoiceRadius({ VOICE_CONNECT_RADIUS: '400', VOICE_DISCONNECT_RADIUS: '300' }).status, 0);
+  assert.notEqual(loadVoiceRadius({ VOICE_CONNECT_RADIUS_TILES: '25', VOICE_DISCONNECT_RADIUS_TILES: '20' }).status, 0);
 });
 
 test('registration mode defaults to open and admin mode disables public registration', () => {

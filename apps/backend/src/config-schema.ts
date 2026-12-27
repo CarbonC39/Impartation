@@ -12,10 +12,8 @@ export const configSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(2567),
   DATABASE_PATH: z.string().default(defaultDatabasePath),
   WORLD_DIR: z.string().trim().min(1).optional(),
-  MAP_REGISTRY_PATH: z.string().trim().min(1).optional(),
   SPACE_MAX_CLIENTS: z.coerce.number().int().min(1).max(65535).default(32),
   FRONTEND_DIST_PATH: z.string().optional(),
-  EXTERNAL_TOOLS: z.string().default('{}'),
   ENABLED_PLUGINS: z.string().default(''),
   OFFICIAL_PLUGINS: z.string().default(DEFAULT_OFFICIAL_PLUGINS),
   IDENTITY_SECRET: z.string().min(32).default(DEFAULT_IDENTITY_SECRET),
@@ -27,17 +25,14 @@ export const configSchema = z.object({
   VOICE_TURN_URLS: z.string().optional(),
   VOICE_TURN_SHARED_SECRET: z.string().min(32).optional(),
   VOICE_TURN_CREDENTIAL_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(3600),
-  VOICE_CONNECT_RADIUS: z.coerce.number().positive().default(320),
-  VOICE_DISCONNECT_RADIUS: z.coerce.number().positive().default(384),
-  VOICE_CONNECT_RADIUS_TILES: z.coerce.number().positive().optional(),
-  VOICE_DISCONNECT_RADIUS_TILES: z.coerce.number().positive().optional(),
+  VOICE_CONNECT_RADIUS_TILES: z.coerce.number().positive().default(20),
+  VOICE_DISCONNECT_RADIUS_TILES: z.coerce.number().positive().default(24),
   VOICE_MAX_PEERS: z.coerce.number().int().min(1).max(32).default(6),
   VOICE_SCAN_INTERVAL_MS: z.coerce.number().int().min(250).max(5000).default(1000),
 });
 
 export type RawAppConfig = z.infer<typeof configSchema>;
-export type AppConfig = Omit<RawAppConfig, 'MAP_REGISTRY_PATH' | 'WORLD_DIR'> & {
-  WORLD_DIR: string | undefined;
+export type AppConfig = RawAppConfig & {
   WORLD_ROOT: string;
   MAP_REGISTRY_PATH: string;
   enabledPlugins: string[];
@@ -57,42 +52,12 @@ export function parseEnabledPlugins(value: string): string[] {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const parsed = configSchema.parse(env);
 
-  if (parsed.WORLD_DIR !== undefined && parsed.MAP_REGISTRY_PATH !== undefined) {
-    throw new Error('WORLD_DIR and MAP_REGISTRY_PATH cannot both be set');
-  }
-  if (env.VOICE_CONNECT_RADIUS !== undefined && parsed.VOICE_CONNECT_RADIUS_TILES !== undefined) {
-    throw new Error('VOICE_CONNECT_RADIUS and VOICE_CONNECT_RADIUS_TILES cannot both be set');
-  }
-  if (env.VOICE_DISCONNECT_RADIUS !== undefined && parsed.VOICE_DISCONNECT_RADIUS_TILES !== undefined) {
-    throw new Error('VOICE_DISCONNECT_RADIUS and VOICE_DISCONNECT_RADIUS_TILES cannot both be set');
-  }
-
-  const connectRadius = parsed.VOICE_CONNECT_RADIUS_TILES !== undefined
-    ? parsed.VOICE_CONNECT_RADIUS_TILES * TILE_SIZE
-    : parsed.VOICE_CONNECT_RADIUS;
-  const disconnectRadius = parsed.VOICE_DISCONNECT_RADIUS_TILES !== undefined
-    ? parsed.VOICE_DISCONNECT_RADIUS_TILES * TILE_SIZE
-    : parsed.VOICE_DISCONNECT_RADIUS;
-
-  const WORLD_ROOT = parsed.WORLD_DIR !== undefined
-    ? resolve(parsed.WORLD_DIR)
-    : parsed.MAP_REGISTRY_PATH !== undefined
-      ? dirname(resolve(parsed.MAP_REGISTRY_PATH))
-      : dirname(defaultMapRegistryPath);
-
-  const MAP_REGISTRY_PATH = parsed.WORLD_DIR !== undefined
-    ? join(WORLD_ROOT, 'registry.json')
-    : parsed.MAP_REGISTRY_PATH !== undefined
-      ? resolve(parsed.MAP_REGISTRY_PATH)
-      : defaultMapRegistryPath;
+  const WORLD_ROOT = resolve(parsed.WORLD_DIR ?? dirname(defaultMapRegistryPath));
 
   const config: AppConfig = {
     ...parsed,
-    VOICE_CONNECT_RADIUS: connectRadius,
-    VOICE_DISCONNECT_RADIUS: disconnectRadius,
-    WORLD_DIR: parsed.WORLD_DIR,
     WORLD_ROOT,
-    MAP_REGISTRY_PATH,
+    MAP_REGISTRY_PATH: join(WORLD_ROOT, 'registry.json'),
     enabledPlugins: parseEnabledPlugins(parsed.ENABLED_PLUGINS),
     officialPlugins: parseEnabledPlugins(parsed.OFFICIAL_PLUGINS),
   };
@@ -109,8 +74,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 
   const voiceConfig = voiceConfigSchema.parse({
     iceServers: JSON.parse(config.VOICE_ICE_SERVERS) as unknown,
-    connectRadius: config.VOICE_CONNECT_RADIUS,
-    disconnectRadius: config.VOICE_DISCONNECT_RADIUS,
+    connectRadius: config.VOICE_CONNECT_RADIUS_TILES * TILE_SIZE,
+    disconnectRadius: config.VOICE_DISCONNECT_RADIUS_TILES * TILE_SIZE,
     maxPeers: config.VOICE_MAX_PEERS,
     scanIntervalMs: config.VOICE_SCAN_INTERVAL_MS,
   });

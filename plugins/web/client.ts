@@ -16,14 +16,12 @@ function parseTool(value: unknown): WebTool | null {
   const mode = value.mode === 'embed' || value.mode === 'external' ? value.mode : undefined;
   const allowSameOrigin = typeof value.allowSameOrigin === 'boolean' ? value.allowSameOrigin : undefined;
   const manualExternalOpen = typeof value.manualExternalOpen === 'boolean' ? value.manualExternalOpen : undefined;
-  const fallback = value.fallback === 'external' ? 'external' : undefined;
   return {
     resourceId: value.resourceId,
     url: value.url,
     ...(mode ? { mode } : {}),
     ...(allowSameOrigin !== undefined ? { allowSameOrigin } : {}),
     ...(manualExternalOpen !== undefined ? { manualExternalOpen } : {}),
-    ...(fallback ? { fallback } : {}),
   };
 }
 
@@ -263,7 +261,7 @@ export default {
         frameEl = frame;
         toolWindowHandle.screen.append(frame);
 
-        const manualExternalOpen = tool.manualExternalOpen ?? (tool.fallback === 'external');
+        const manualExternalOpen = tool.manualExternalOpen === true;
         if (manualExternalOpen) {
           const link = doc.createElement('a');
           link.className = 'tv-link';

@@ -40,18 +40,21 @@ export const pluginManifestResponseSchema = z.object({
 }).strict();
 export type PluginManifestResponse = z.infer<typeof pluginManifestResponseSchema>;
 
-export const pluginRequestOpSchema = z.enum(['open', 'command', 'close', 'resync']);
+export const pluginRequestOpSchema = z.enum(['open', 'command', 'close', 'resync', 'mapState']);
 export type PluginRequestOp = z.infer<typeof pluginRequestOpSchema>;
 
 export const pluginRequestSchema = z.object({
   pluginId: pluginIdSchema,
-  zoneId: z.string().trim().min(1).max(128),
+  zoneId: z.string().trim().min(1).max(128).optional(),
   op: pluginRequestOpSchema,
   command: z.string().trim().min(1).max(64).optional(),
   operationId: z.string().trim().min(1).max(128).optional(),
   payload: z.unknown().optional(),
   sinceRevision: z.number().int().nonnegative().optional(),
-}).strict().refine(request => request.op !== 'command' || request.command !== undefined, {
+}).strict().refine(request => request.op === 'mapState' || request.zoneId !== undefined, {
+  path: ['zoneId'],
+  message: 'A zone ID is required for zone requests',
+}).refine(request => request.op !== 'command' || request.command !== undefined, {
   path: ['command'],
   message: 'A command name is required for command requests',
 });
@@ -121,7 +124,17 @@ export interface PluginRequestContext {
   participants(): PluginStageParticipant[];
   assertStillValid(): Promise<boolean>;
   broadcast(event: string, payload: unknown, revision: number): void;
+  broadcastMap?(event: string, payload: unknown, revision: number): void;
   nextRevision(resourceId: string): number;
+}
+
+export interface PluginMapStateContext {
+  spaceId: string;
+  pluginId: string;
+  actor: PluginActor;
+  mapId: string;
+  zones: readonly Zone[];
+  kv: PluginKvStore;
 }
 
 export interface ServerPluginInitContext {
@@ -137,6 +150,7 @@ type PluginSnapshot = { revision: number; data: unknown };
 type PluginCommandResult = Pick<PluginResponse, 'ok' | 'message' | 'code' | 'revision' | 'data'>;
 
 export interface ServerPluginInstance {
+  onMapState?(ctx: PluginMapStateContext): Promise<unknown> | unknown;
   onOpen?(ctx: PluginRequestContext): Promise<PluginSnapshot> | PluginSnapshot;
   onResync?(ctx: PluginRequestContext, sinceRevision?: number): Promise<PluginSnapshot> | PluginSnapshot;
   onCommand?(ctx: PluginRequestContext, command: string, payload: unknown, operationId?: string):
@@ -187,9 +201,32 @@ export type BuiltinSfxName =
   | 'presenceJoin'
   | 'presenceLeave';
 
+export interface ClientPluginMusicTrack {
+  url: string;
+  loop?: boolean;
+  weight: number;
+}
+
 export interface ClientPluginAudioControls {
   playSfx(name: BuiltinSfxName): void;
   isSfxAudible(): boolean;
+  setMusicTrack?(sourceId: string, track: ClientPluginMusicTrack | null): void;
+}
+
+export type ClientPluginPlayerState = { x: number; y: number; privateAreaId: string };
+
+export interface ClientPluginMapContext {
+  pluginId: string;
+  mapId: string;
+  tileSize: number;
+  zones: readonly Zone[];
+  zonePrivateAreaId(zoneId: string): string;
+  assetUrl(relativePath: string): string;
+  fetchMapState(): Promise<PluginResponse>;
+  onEvent(listener: (event: PluginEventMessage) => void): () => void;
+  onPlayerState(listener: (state: ClientPluginPlayerState) => void): () => void;
+  isConnected(): boolean;
+  audio?: ClientPluginAudioControls;
 }
 
 export interface ClientPluginContext {
@@ -208,6 +245,7 @@ export interface ClientPluginContext {
 }
 
 export interface ClientPluginModule {
+  mountMap?(ctx: ClientPluginMapContext): (() => void) | void;
   entry(zone: Zone): ClientPluginEntryDescriptor;
   mount(body: HTMLElement, controls: ClientPluginModalControls, ctx: ClientPluginContext): (() => void) | void;
 }

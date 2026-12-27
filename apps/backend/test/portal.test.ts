@@ -36,8 +36,7 @@ writeFileSync(join(directory, 'registry.json'), JSON.stringify({ maps: [
   { id: 'home', file: 'home.tmj', defaultSpawn: 'entry' }, { id: 'studio', file: 'studio.tmj', defaultSpawn: 'arrival' },
 ], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home', 'studio'] }] }));
 process.env.DATABASE_PATH = ':memory:';
-process.env.EXTERNAL_TOOLS = '{}';
-process.env.MAP_REGISTRY_PATH = join(directory, 'registry.json');
+process.env.WORLD_DIR = directory;
 const { server } = await import('../src/app.config.js');
 const { db } = await import('../src/db.js');
 const { loadWorldRegistry } = await import('../src/world.js');

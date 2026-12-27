@@ -17,6 +17,7 @@ import { ExternalPluginInteraction } from './plugin/handler';
 export interface InteractionHostDeps {
   modalHost: ModalHost;
   audio?: ClientPluginAudioControls;
+  pluginAudio?: (pluginId: string) => ClientPluginAudioControls;
   toolStage?: ToolStage;
   toolWindow?: ToolWindow;
   entriesContainer: HTMLElement;
@@ -42,7 +43,7 @@ export function createInteractions(
       .register('variantSelector', new VariantSelectorInteraction(room, deps.world, deps.modalHost));
     for (const plugin of deps.plugins ?? []) {
       const handler = new ExternalPluginInteraction(room, deps.modalHost, plugin, {
-        audio: deps.audio,
+        audio: deps.pluginAudio?.(plugin.descriptor.id) ?? deps.audio,
         toolStage: deps.toolStage,
         toolWindow: deps.toolWindow,
       });

@@ -16,5 +16,5 @@ cp "$root/packages/shared/package.json" "$staging/impartation/packages/shared/"
 cp -a "$root/apps/backend/build" "$staging/impartation/apps/backend/"
 cp -a "$root/apps/frontend/dist" "$staging/impartation/apps/frontend/"
 cp -a "$root/packages/shared/dist" "$staging/impartation/packages/shared/"
-cp -a "$root/assets" "$staging/impartation/"
+cp -a "$root/assets" "$root/plugins" "$staging/impartation/"
 tar -C "$staging" -czf "$root/release/impartation.tar.gz" impartation

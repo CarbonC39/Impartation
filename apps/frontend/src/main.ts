@@ -13,6 +13,8 @@ import { createCharacterActions, type CharacterActions } from './interactions/ac
 import { readPreference, writePreference } from './preferences';
 import { ChatAlerts } from './chatAlerts';
 import { AudioMixer, type AudioMixerState } from './audio/mixer';
+import { MusicController } from './audio/music';
+import { PluginMapHost } from './interactions/plugin/mapHost';
 import { StatusController } from './statusController';
 import { PresenceFeed } from './presenceFeed';
 import { SpaceQueueClient } from './spaceQueue';
@@ -82,11 +84,13 @@ const connectionNotice = element('connection-notice');
 const connectionMessage = element('connection-message');
 const reconnectButton = element<HTMLButtonElement>('reconnect');
 let interactions: InteractionDispatcher | undefined;
+let pluginMapHost: PluginMapHost | undefined;
 let actions: CharacterActions | undefined;
 let voice: ProximityVoice | undefined;
 let statusController: StatusController | undefined;
 let presenceFeed: PresenceFeed | undefined;
 const audioMixer = new AudioMixer();
+const musicController = new MusicController(audioMixer);
 const voiceMic = element<HTMLButtonElement>('voice-mic');
 const voiceDisconnect = element<HTMLButtonElement>('voice-disconnect');
 voiceMic.addEventListener('click', () => { void voice?.toggleMic(); voiceMic.blur(); });
@@ -355,9 +359,7 @@ function setChatOpacity(value: number) {
 }
 function savedChatOpacity() {
   const saved = Number(readPreference(CHAT_OPACITY_KEY) ?? Number.NaN);
-  if (Number.isFinite(saved)) return saved;
-  // Earlier versions stored one of three background modes.
-  return { clear: 0, half: 50, solid: 100 }[readPreference('virtual-workspace-chat-mode') ?? ''] ?? 50;
+  return Number.isFinite(saved) ? saved : 50;
 }
 setNamesVisible(namesVisible);
 setChatOpacity(savedChatOpacity());
@@ -392,8 +394,33 @@ function showScreen(id: string) {
   });
   document.body.classList.toggle('map-open', id === 'map-screen');
   document.body.classList.toggle('avatar-open', id === 'avatar-screen');
-  if (id === 'map-screen') { touchPad.refresh(); layoutEditor.refresh(); chatLayout.refresh(); element('theme-panel').hidden = true; element('theme-toggle').setAttribute('aria-expanded', 'false'); }
-  else { emotePicker.close(); emoteAutocomplete.close(); emoteBubbles.clearAll(); toolWindow.close(); toolStage.hide(); modalHost.close(); }
+  if (id === 'map-screen') {
+    touchPad.refresh();
+    layoutEditor.refresh();
+    chatLayout.refresh();
+    element('theme-panel').hidden = true;
+    element('theme-toggle').setAttribute('aria-expanded', 'false');
+    if (connected && room && sceneHost.currentMapId) {
+      const entry = worldRegistry?.maps.find(map => map.id === sceneHost.currentMapId);
+      if (entry && pluginMapHost && pluginMapHost.currentMapId !== entry.id) {
+        musicController.setMapBgm(entry.bgmUrl ?? null, entry.bgmVolume ?? 1);
+        pluginMapHost.enterMap(entry);
+        const own = room.state.players.get(room.sessionId);
+        if (own && own.connected && own.mapId === entry.id) {
+          pluginMapHost.syncPlayerState(own.x, own.y, own.privateAreaId);
+        }
+      }
+    }
+  } else {
+    emotePicker.close();
+    emoteAutocomplete.close();
+    emoteBubbles.clearAll();
+    toolWindow.close();
+    toolStage.hide();
+    modalHost.close();
+    musicController.setMapBgm(null);
+    pluginMapHost?.leaveMap();
+  }
   syncWorldPromptVisibility();
   if (id === 'login-screen') {
     renderWelcome();
@@ -638,6 +665,7 @@ function setConnected(value: boolean) {
   send.disabled = !value;
   messageInput.disabled = !value;
   interactions?.setConnected(value);
+  pluginMapHost?.setConnected(value);
   actions?.setConnected(value);
   emotePicker.setConnected(value);
   renderMapNavigation();
@@ -833,6 +861,9 @@ function setConnectionState(value: ConnectionState, message: string, notify = fa
     modalHost.close();
   }
   if (value === 'disconnected') {
+    musicController.setMapBgm(null);
+    musicController.clearAllPluginTracks();
+    pluginMapHost?.leaveMap();
     emoteBubbles.clearAll();
     toolStage.detachRoom();
     latestOwnAnchor = undefined;
@@ -868,6 +899,10 @@ function cleanup() {
   stopInteractionEntries?.();
   stopInteractionEntries = undefined;
   interactions?.dispose();
+  musicController.setMapBgm(null);
+  musicController.clearAllPluginTracks();
+  pluginMapHost?.dispose();
+  pluginMapHost = undefined;
   voice?.dispose();
   voice = undefined;
   interactions = undefined;
@@ -1079,7 +1114,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     toolStage.attachRoom(room, id => voice?.isSpeaking(id) ?? false);
     interactions = createInteractions(room, {
       modalHost,
-      audio: audioMixer.pluginControls(),
+      pluginAudio: pluginId => musicController.pluginControls(pluginId),
       toolStage,
       toolWindow,
       entriesContainer: zoneEntriesElement,
@@ -1098,6 +1133,13 @@ async function enterWorld(plan: VoicePlan, retry = false) {
         showScreen('avatar-screen');
       },
       plugins: clientPlugins,
+    });
+    pluginMapHost?.dispose();
+    pluginMapHost = new PluginMapHost({
+      room,
+      plugins: clientPlugins,
+      musicController,
+      audioMixer,
     });
     stopInteractionEntries = interactions.onEntriesChanged(() => {
       syncWorldPromptVisibility();
@@ -1185,7 +1227,11 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     room.onStateChange(() => {
       if (room !== activeRoom) return;
       renderMapNavigation();
-      const mapId = activeRoom.state.players.get(activeRoom.sessionId)?.mapId;
+      const own = activeRoom.state.players.get(activeRoom.sessionId);
+      const mapId = own?.mapId;
+      if (own && own.connected && mapId && sceneHost.currentMapId === mapId && pluginMapHost?.currentMapId === mapId) {
+        pluginMapHost.syncPlayerState(own.x, own.y, own.privateAreaId);
+      }
       if (mapId && sceneHost.currentMapId !== mapId && sceneHost.renderingMapId !== mapId) {
         void renderWorld(mapId, activeRoom).catch(error => { status.textContent = `地图加载失败：${String(error)}`; });
       }
@@ -1266,6 +1312,10 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       onRenderSync: (_camera, ownAnchor, playerAnchors) => {
         latestOwnAnchor = ownAnchor;
         emoteBubbles.syncAnchors(playerAnchors);
+        const own = activeRoom.state.players.get(activeRoom.sessionId);
+        if (own && own.connected && own.mapId === entry.id && pluginMapHost?.currentMapId === entry.id) {
+          pluginMapHost.syncPlayerState(own.x, own.y, own.privateAreaId);
+        }
         if (ownAnchor) {
           worldOverlayHost.updateAnchor('zone-prompt', {
             worldX: ownAnchor.x,
@@ -1284,6 +1334,8 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       renderCameraZoom();
     },
     onMapChanged: () => {
+      musicController.setMapBgm(null);
+      pluginMapHost?.leaveMap();
       emotePicker.close();
       emoteAutocomplete.close();
       emoteBubbles.clearAll();
@@ -1293,6 +1345,14 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       voice?.mapChanged();
     },
     onSceneReady: () => {
+      if (document.body.classList.contains('map-open')) {
+        musicController.setMapBgm(entry.bgmUrl ?? null, entry.bgmVolume ?? 1);
+        pluginMapHost?.enterMap(entry);
+        const own = activeRoom.state.players.get(activeRoom.sessionId);
+        if (own && own.connected && own.mapId === entry.id) {
+          pluginMapHost?.syncPlayerState(own.x, own.y, own.privateAreaId);
+        }
+      }
       worldOverlayHost.attachCamera({
         getCamera: () => sceneHost.getCamera(),
         getCanvas: () => sceneHost.getCanvas(),

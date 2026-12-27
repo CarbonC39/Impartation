@@ -135,8 +135,6 @@ export const webToolConfigSchema = z.object({
   url: webToolUrlSchema,
   allowSameOrigin: z.boolean().optional(),
   manualExternalOpen: z.boolean().optional(),
-  // Legacy alias for manualExternalOpen; this never detects iframe failure.
-  fallback: z.literal('external').optional(),
 }).strict();
 export const webToolsConfigSchema = z.record(resourceIdSchema, webToolConfigSchema);
 export const webToolSchema = webToolConfigSchema.safeExtend({ resourceId: resourceIdSchema });

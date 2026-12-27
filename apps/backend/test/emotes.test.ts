@@ -355,7 +355,7 @@ describe('emotes over HTTP and Colyseus WebSocket', { timeout: 30_000 }, () => {
     writeFileSync(join(pack, '开心 (1) 🎉.png'), image);
     writeFileSync(join(pack, 'pack.json'), '{"name":"Custom","pixelArt":true}');
     process.env.DATABASE_PATH = ':memory:';
-    process.env.MAP_REGISTRY_PATH = join(hiddenWorld, 'registry.json');
+    process.env.WORLD_DIR = hiddenWorld;
     const { server } = await import('../src/app.config.js');
     ({ db: database } = await import('../src/db.js'));
     const { loadedEmotes } = await import('../src/emotes/index.js');
