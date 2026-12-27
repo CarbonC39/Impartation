@@ -154,7 +154,7 @@ export default {
 
     const loading = doc.createElement('p');
     loading.className = 'web-plugin-note';
-    loading.textContent = '正在读取工具入口…';
+    loading.textContent = '加载中…';
     root.append(loading);
 
     body.replaceChildren(style, root);
@@ -182,32 +182,7 @@ export default {
     };
 
     const renderUnconfigured = () => {
-      const box = doc.createElement('div');
-      box.className = 'web-plugin-notice';
-
-      const title = doc.createElement('strong');
-      title.textContent = '此区域尚未配置工具地址';
-
-      const hint = doc.createElement('p');
-      hint.className = 'web-plugin-note';
-      const pathCode = doc.createElement('code');
-      pathCode.textContent = '<WORLD_DIR>/plugins/web/config.json';
-      const envCode = doc.createElement('code');
-      envCode.textContent = 'EXTERNAL_TOOLS';
-      const resourceCode = doc.createElement('code');
-      resourceCode.textContent = ctx.zone.resourceId;
-      hint.append(
-        '管理员可在 ',
-        pathCode,
-        '（或兼容环境变量 ',
-        envCode,
-        '）中为资源 ',
-        resourceCode,
-        ' 配置目标链接。',
-      );
-
-      box.append(title, hint);
-      root.replaceChildren(box);
+      renderNotice('这里还没有绑定网页', '需要房主先配置链接');
     };
 
     const renderLinkCard = (parsedUrl: URL) => {
@@ -229,7 +204,7 @@ export default {
 
       const note = doc.createElement('p');
       note.className = 'web-plugin-note';
-      note.textContent = '外部服务独立管理账号与内容，不会传递 Impartation 凭据';
+      note.textContent = '将在新标签页打开外部网站';
 
       const openLink = doc.createElement('a');
       openLink.className = 'primary web-plugin-open-link';
@@ -245,8 +220,8 @@ export default {
     void ctx.open().then(response => {
       if (disposed) return;
       if (!response.ok) {
-        const message = response.message ?? '工具入口加载失败，请稍后重试';
-        renderNotice('工具入口不可用', message);
+        const message = response.message ?? '请稍后重试';
+        renderNotice('暂时无法打开', message);
         controls.setStatus(message);
         return;
       }
@@ -266,8 +241,8 @@ export default {
 
       const parsedUrl = parseHttpUrl(tool.url);
       if (!parsedUrl) {
-        renderNotice('工具地址无效', '仅支持不含内嵌凭据的 http/https 链接。');
-        controls.setStatus('工具地址无效');
+        renderNotice('链接不可用', '这个地址暂时无法打开');
+        controls.setStatus('链接不可用');
         return;
       }
 
@@ -314,8 +289,8 @@ export default {
       renderLinkCard(parsedUrl);
     }).catch(() => {
       if (disposed) return;
-      renderNotice('工具入口加载失败', '请检查连接后重试。');
-      controls.setStatus('工具入口加载失败');
+      renderNotice('暂时无法打开', '连接似乎断开了，请稍后重试');
+      controls.setStatus('加载失败');
     });
 
     return () => {

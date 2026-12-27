@@ -1005,7 +1005,7 @@ test('external web plugin entry renders a safe link card modal and opens an isol
     await expectModalCentered(page, 'plugin-panel-web');
     await expect(modal).toContainText('tools.example');
     await expect(modal).toContainText(url);
-    await expect(modal).toContainText('不会传递 Impartation 凭据');
+    await expect(modal).toContainText('将在新标签页打开外部网站');
     const openLink = modal.getByRole('link', { name: '在新标签页打开', exact: true });
     await expect(openLink).toHaveAttribute('href', url);
     await expect(openLink).toHaveAttribute('target', '_blank');
@@ -1037,8 +1037,8 @@ test('unconfigured web plugin resource shows a cozy notice and keeps the space u
     await zoneEntry(page, '网页工具').click();
     const modal = page.locator('#plugin-panel-web');
     await expect(modal).toBeVisible();
-    await expect(modal).toContainText('此区域尚未配置工具地址');
-    await expect(modal).toContainText('config.json');
+    await expect(modal).toContainText('这里还没有绑定网页');
+    await expect(modal).toContainText('需要房主先配置链接');
     await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
     await page.keyboard.press('Escape');
     await expect(modal).toBeHidden();
