@@ -38,7 +38,7 @@ export type SpaceProtocol = {
   messages: {
     input: (client: unknown, input: MovementInput) => void;
     face: (client: unknown, facing: Facing) => void;
-    chat: (client: unknown, input: { text: string }) => void;
+    chat: (client: unknown, input: { text: string }) => InteractionResult;
     typing: (client: unknown, input: { typing: boolean }) => void;
     status: (client: unknown, input: PlayerStatusInput) => void;
     boardPost: (client: unknown, input: BoardPostInput) => InteractionResult;

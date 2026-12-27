@@ -47,6 +47,7 @@
 | `variantSelector` | point | string `action`（目前为 `sit`）、数值 `targetObjectId`、逗号分隔的 string `variants` | 角色坐下时选择关联图块 |
 | `privateArea` | 矩形或多边形 | 无 | 临时邀请成员并限制进入 |
 | `wardrobe` | 矩形或多边形 | 无 | 打开角色衣柜 |
+| `pomodoro` | 矩形或多边形 | 非空 string `resourceId`（可选整数 `focusMinutes`、`breakMinutes`） | 共享番茄钟计时器 |
 | `Portal` | 矩形或多边形 | string `targetMap`、string `targetSpawn` | 前往同一 Space 中的另一张地图 |
 | `web` | 矩形或多边形 | 非空 string `resourceId` | 打开外部网页入口（官方 `web` 插件） |
 | 插件自定义类型 | 矩形或多边形 | 非空 string `resourceId`（及插件可选属性） | 绑定到已启用外置插件声明的 `zoneKinds` |
@@ -79,6 +80,8 @@
 私密区域初始开放；已进入的成员可邀请在线玩家并锁定或解锁入口。成员走出区域会失去成员资格，锁定后重新进入需要再次受邀；未入场的邀请在区域无人后最多保留 60 秒。区域不替代墙体和碰撞。
 
 `wardrobe` 区域打开角色造型界面。家具应另画在普通瓦片层。
+
+`pomodoro` 区域提供共享番茄钟，可选整数属性 `focusMinutes` 和 `breakMinutes`（范围 `1`–`180`，默认分别为 `25` 和 `5`）。若同一 Space 中有多个区域共享相同的 `resourceId`，每个模式取按 Space 地图顺序、再按 Tiled 对象顺序最先出现的值。
 
 Portal 的 `targetMap` 必须是当前 Space 可用地图的 ID，`targetSpawn` 必须是该地图已有的出生点名称。若多个 Space 共用一张地图，该地图上的 Portal 对每个 Space 都必须有效。
 

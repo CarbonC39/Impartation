@@ -88,6 +88,7 @@ export class ChatEmoteAutocomplete {
   private activeTrigger: EmoteTriggerMatch | null = null;
   private matches: ExpressionMatch[] = [];
   private selectedIndex = 0;
+  private composing = false;
   private opened = false;
   private disposed = false;
 
@@ -104,6 +105,11 @@ export class ChatEmoteAutocomplete {
     const listenerOptions: AddEventListenerOptions = { signal: this.abortController.signal };
 
     this.input.addEventListener('input', () => this.refresh(), listenerOptions);
+    this.input.addEventListener('compositionstart', () => { this.composing = true; }, listenerOptions);
+    this.input.addEventListener('compositionend', () => {
+      this.composing = false;
+      this.refresh();
+    }, listenerOptions);
     this.input.addEventListener('click', () => this.refresh(), listenerOptions);
     this.input.addEventListener('keyup', event => {
       if (
@@ -147,7 +153,7 @@ export class ChatEmoteAutocomplete {
 
   handleKeyDown(event: KeyboardEvent): boolean {
     if (this.disposed || !this.opened || this.matches.length === 0) return false;
-    if (event.isComposing) return false;
+    if (this.composing || event.isComposing || event.keyCode === 229) return false;
 
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -180,6 +186,7 @@ export class ChatEmoteAutocomplete {
   }
 
   refresh(): void {
+    if (this.composing) return;
     if (this.disposed || this.input.disabled) {
       this.close();
       return;
@@ -285,6 +292,7 @@ export class ChatEmoteAutocomplete {
       option.addEventListener('mousedown', event => {
         event.preventDefault();
       });
+      option.addEventListener('pointerdown', event => event.preventDefault());
       option.addEventListener('mouseenter', () => {
         if (this.selectedIndex === index) return;
         this.selectedIndex = index;

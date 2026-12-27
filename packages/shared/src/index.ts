@@ -1,6 +1,6 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 import { z } from 'zod';
-import { spaceIdSchema } from './world.js';
+import { POMODORO_DURATIONS, spaceIdSchema } from './world.js';
 
 export const ROOM_NAME = 'space';
 /** Terminal close: the account connection was closed by moderation or suspension. */
@@ -42,6 +42,18 @@ export const inputSchema = z.object({
   y: z.number().int().min(-1).max(1),
 });
 export const chatSchema = z.object({ text: z.string().trim().min(1).max(500) });
+export const CHAT_COOLDOWN_MS = 500;
+export const clientConfigSchema = z.strictObject({
+  away: z.strictObject({
+    blurDelayMs: z.number().int().min(0).max(60_000).default(1500),
+    idleMs: z.number().int().min(0).max(3_600_000).default(180_000),
+  }).prefault({}),
+  chat: z.strictObject({
+    cooldownMs: z.number().int().min(0).max(10_000).default(CHAT_COOLDOWN_MS),
+  }).prefault({}),
+});
+export type ClientConfig = z.infer<typeof clientConfigSchema>;
+export const DEFAULT_CLIENT_CONFIG = clientConfigSchema.parse({});
 /** Typing indicator: the client refreshes `true` while composing; the server clears it after this long without a refresh. */
 export const typingSchema = z.object({ typing: z.boolean() }).strict();
 export const TYPING_TIMEOUT_MS = 8000;
@@ -71,7 +83,6 @@ export type BoardDeleteInput = z.infer<typeof boardDeleteSchema>;
 export type PomodoroActionInput = z.infer<typeof pomodoroActionSchema>;
 export type InteractionResult = { ok: boolean; message: string };
 export const BOARD_LIMIT = 100;
-export const POMODORO_DURATIONS = { focus: 25 * 60_000, break: 5 * 60_000 } as const;
 export const BoardNote = schema({
   resourceId: t.string(), authorSessionId: t.string(), authorUserId: t.string(), name: t.string(), text: t.string(), createdAt: t.number(),
 }, 'BoardNote');

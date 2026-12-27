@@ -57,6 +57,7 @@ export class EmotePickerController {
   private recentExpressions: RecentExpression[];
   private activeTab: string = EMOJI_TAB_ID;
   private searchQuery = '';
+  private composing = false;
   private connected = false;
   private opened = false;
   private disposed = false;
@@ -109,6 +110,10 @@ export class EmotePickerController {
     this.toggleButton.addEventListener('click', () => {
       if (!this.connected) return;
       this.toggle();
+      if (this.opened) {
+        this.toggleButton.blur();
+        this.focusInput?.();
+      }
       this.onPlayClick?.();
     }, listenerOptions);
 
@@ -122,9 +127,11 @@ export class EmotePickerController {
       this.searchQuery = this.searchInput.value;
       if (this.opened) this.renderBody(false);
     }, listenerOptions);
+    this.searchInput.addEventListener('compositionstart', () => { this.composing = true; }, listenerOptions);
+    this.searchInput.addEventListener('compositionend', () => { this.composing = false; }, listenerOptions);
 
     this.searchInput.addEventListener('keydown', event => {
-      if (event.isComposing) return;
+      if (this.composing || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         this.close();
@@ -136,6 +143,8 @@ export class EmotePickerController {
         if (!first) return;
         event.preventDefault();
         this.insertMatch(first);
+        this.close();
+        this.focusInput?.();
       }
     }, listenerOptions);
 
@@ -434,6 +443,7 @@ export class EmotePickerController {
         }));
         button.append(thumb);
         button.addEventListener('mousedown', event => event.preventDefault());
+        button.addEventListener('pointerdown', event => event.preventDefault());
         button.addEventListener('click', () => this.insertCustomEmote(resolved));
         grid.append(button);
       }
@@ -486,6 +496,7 @@ export class EmotePickerController {
 
         tile.append(glyph, label);
         tile.addEventListener('mousedown', event => event.preventDefault());
+        tile.addEventListener('pointerdown', event => event.preventDefault());
         tile.addEventListener('click', () => this.insertEmoji(match.entry));
         grid.append(tile);
       }
@@ -503,6 +514,7 @@ export class EmotePickerController {
     button.setAttribute('aria-label', `插入表情 ${entry.label}`);
     button.textContent = entry.emoji;
     button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('pointerdown', event => event.preventDefault());
     button.addEventListener('click', () => this.insertEmoji(entry));
     return button;
   }
@@ -542,6 +554,7 @@ export class EmotePickerController {
 
     tile.append(thumb, label);
     tile.addEventListener('mousedown', event => event.preventDefault());
+    tile.addEventListener('pointerdown', event => event.preventDefault());
     tile.addEventListener('click', () => this.insertCustomEmote(resolved));
     return tile;
   }

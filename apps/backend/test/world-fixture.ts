@@ -2,10 +2,14 @@ import { copyFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
+import { createTestMap, type TiledObject } from '../../../packages/shared/test-fixtures/world.js';
 
 /** Stable room geometry independent of the editable product map. */
-export function createRoomWorldFixture({ includePortal = false } = {}) {
+export function createRoomWorldFixture({ includePortal = false, otherMaxClients, extraZones = [] }: {
+  includePortal?: boolean;
+  otherMaxClients?: number;
+  extraZones?: TiledObject[];
+} = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'workspace-room-world-'));
   copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(directory, 'tiles.png'));
   const source = createTestMap();
@@ -17,6 +21,7 @@ export function createRoomWorldFixture({ includePortal = false } = {}) {
       { name: 'offsetY', type: 'float', value: -1 },
     ],
   });
+  source.layers[3].objects.push(...extraZones);
   const map = { ...source, tilesets: source.tilesets.map(tileset => ({ ...tileset,
     image: 'tiles.png',
   })) };
@@ -39,7 +44,7 @@ export function createRoomWorldFixture({ includePortal = false } = {}) {
     ...(includePortal ? [{ id: 'studio', file: 'studio.tmj', defaultSpawn: 'default' }] : []),
   ], spaces: [
     { id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'lobby', maps: includePortal ? ['lobby', 'studio'] : ['lobby'] },
-    { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'lobby', maps: ['lobby'] },
+    { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'lobby', maps: ['lobby'], maxClients: otherMaxClients },
   ] }));
   return { directory, registryPath };
 }

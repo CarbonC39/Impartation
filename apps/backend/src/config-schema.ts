@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { TILE_SIZE, pluginIdSchema, voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
+import { CHAT_COOLDOWN_MS, TILE_SIZE, clientConfigSchema, pluginIdSchema, voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
 
 const DEFAULT_IDENTITY_SECRET = 'development-only-identity-secret-change-before-production';
 const defaultDatabasePath = fileURLToPath(new URL('../../../data/world.sqlite', import.meta.url));
@@ -13,6 +13,10 @@ export const configSchema = z.object({
   DATABASE_PATH: z.string().default(defaultDatabasePath),
   WORLD_DIR: z.string().trim().min(1).optional(),
   SPACE_MAX_CLIENTS: z.coerce.number().int().min(1).max(65535).default(32),
+  RECONNECTION_SECONDS: z.coerce.number().int().min(5).max(300).default(20),
+  PRIVATE_AREA_IDLE_SECONDS: z.coerce.number().int().min(10).max(3600).default(60),
+  AWAY_BLUR_DELAY_MS: z.coerce.number().int().min(0).max(60_000).default(1500),
+  AWAY_IDLE_SECONDS: z.coerce.number().int().min(0).max(3600).default(180),
   FRONTEND_DIST_PATH: z.string().optional(),
   ENABLED_PLUGINS: z.string().default(''),
   OFFICIAL_PLUGINS: z.string().default(DEFAULT_OFFICIAL_PLUGINS),
@@ -85,7 +89,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('Production requires a private IDENTITY_SECRET, IDENTITY_BASE_URL and IDENTITY_TRUSTED_ORIGINS');
   }
 
-  return { config, voiceConfig, voiceTurnUrls };
+  const clientConfig = clientConfigSchema.parse({
+    away: { blurDelayMs: config.AWAY_BLUR_DELAY_MS, idleMs: config.AWAY_IDLE_SECONDS * 1000 },
+    chat: { cooldownMs: CHAT_COOLDOWN_MS },
+  });
+  return { config, clientConfig, voiceConfig, voiceTurnUrls };
 }
 
 export type LoadedConfig = ReturnType<typeof loadConfig>;

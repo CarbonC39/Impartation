@@ -1,5 +1,5 @@
 import type { Room } from '@colyseus/sdk';
-import { pomodoroModeSchema, type SpaceProtocol } from '@impartation/shared';
+import { pomodoroDurationsFor, pomodoroModeSchema, type SpaceProtocol } from '@impartation/shared';
 import type { ModalControls, ModalHost } from '../../overlay/modalHost';
 import { ModalInteraction } from '../panel';
 
@@ -7,6 +7,8 @@ interface MountedPomodoroView {
   status: HTMLParagraphElement;
   time: HTMLOutputElement;
   mode: HTMLSelectElement;
+  focusOption: HTMLOptionElement;
+  breakOption: HTMLOptionElement;
   start: HTMLButtonElement;
   pause: HTMLButtonElement;
   resume: HTMLButtonElement;
@@ -18,7 +20,8 @@ export class PomodoroInteraction extends ModalInteraction {
   private serverTime = 0;
   private receivedAt = 0;
 
-  constructor(room: Room<SpaceProtocol>, modalHost: ModalHost) {
+  constructor(room: Room<SpaceProtocol>, modalHost: ModalHost,
+    private readonly durationsByResource?: ReadonlyMap<string, ReturnType<typeof pomodoroDurationsFor>>) {
     super(room, modalHost, {
       id: 'pomodoro',
       label: '共享计时',
@@ -48,7 +51,6 @@ export class PomodoroInteraction extends ModalInteraction {
     const time = doc.createElement('output');
     time.id = 'pomodoro-time';
     time.setAttribute('aria-label', '剩余时间');
-    time.textContent = '25:00';
 
     const controlsRow = doc.createElement('div');
     controlsRow.className = 'timer-controls';
@@ -59,10 +61,8 @@ export class PomodoroInteraction extends ModalInteraction {
     mode.id = 'pomodoro-mode';
     const focusOption = doc.createElement('option');
     focusOption.value = 'focus';
-    focusOption.textContent = '专注 · 25 分钟';
     const breakOption = doc.createElement('option');
     breakOption.value = 'break';
-    breakOption.textContent = '休息 · 5 分钟';
     mode.append(focusOption, breakOption);
     modeLabel.append(mode);
 
@@ -106,7 +106,7 @@ export class PomodoroInteraction extends ModalInteraction {
       }, options);
     }
 
-    this.mountedView = { status, time, mode, start, pause, resume, reset };
+    this.mountedView = { status, time, mode, focusOption, breakOption, start, pause, resume, reset };
     const interval = setInterval(() => this.render(), 250);
 
     return () => {
@@ -125,10 +125,13 @@ export class PomodoroInteraction extends ModalInteraction {
       this.receivedAt = performance.now();
     }
     if (!this.current) return;
+    const durations = this.durationsByResource?.get(this.current.resourceId) ?? pomodoroDurationsFor(this.current);
+    view.focusOption.text = `专注 · ${durations.focus / 60_000} 分钟`;
+    view.breakOption.text = `休息 · ${durations.break / 60_000} 分钟`;
     const timer = this.room.state?.pomodoros?.get(this.current.resourceId);
     const labels: Record<string, string> = { idle: '准备开始', running: '进行中', paused: '已暂停', finished: '本轮完成' };
     const now = this.serverTime + (this.connected ? performance.now() - this.receivedAt : 0);
-    const remaining = timer?.status === 'running' ? Math.max(0, timer.endsAt - now) : (timer?.remainingMs ?? 25 * 60_000);
+    const remaining = timer?.status === 'running' ? Math.max(0, timer.endsAt - now) : (timer?.remainingMs ?? durations.focus);
     const seconds = Math.ceil(remaining / 1000);
     view.time.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
     view.status.textContent = timer

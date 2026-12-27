@@ -1163,6 +1163,8 @@ test('shared pomodoro starts, pauses, resumes and resets from its map panel', as
   const observer = await observe();
   try {
     await walkTo(page, observer, 'E2ETimerAlice', 'pomodoro');
+    await expect(page.locator('#pomodoro-mode option[value="focus"]')).toHaveText('专注 · 25 分钟');
+    await expect(page.locator('#pomodoro-mode option[value="break"]')).toHaveText('休息 · 5 分钟');
     await page.locator('#pomodoro-mode').selectOption('break');
     await page.locator('#pomodoro-start').click();
     await expect(page.locator('#pomodoro-status')).toHaveText('休息 · 进行中');
@@ -1354,53 +1356,73 @@ test('two browser guests render their avatars and exchange plain-text chat throu
   } finally { if (observer.connection.isOpen) await observer.leave(); await bob.close(); }
 });
 
-test('keyboard moves the player; chat takes every key until Enter, Esc or Tab returns to the map', async ({ page }) => {
+test('chat keeps focus after sending and returns to movement on empty Enter, Esc or Tab', async ({ page }) => {
   test.setTimeout(45000);
   await enter(page, 'E2EMovement');
   const observer = await observe();
   try {
     const player = [...observer.state.players.values()].find(player => player.name === 'E2EMovement')!;
     const x = player.x;
+    const message = page.locator('#message');
+    const canvas = page.locator('#game canvas');
     await page.bringToFront();
-    await page.locator('#message').fill('移动前发送一条消息');
+    await message.fill('移动前发送一条消息');
     await page.locator('#send').click();
-    await page.locator('#game canvas').click({ position: { x: 352, y: 384 } });
+    await expect(page.locator('#messages')).toContainText('移动前发送一条消息');
+    await expect(message).toHaveValue('');
+    await expect(message).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(canvas).toBeFocused();
     await page.keyboard.down('d');
     await expect.poll(() => player.x).toBeGreaterThan(x);
     await page.keyboard.up('d');
-    await page.locator('#message').focus();
+    await message.focus();
     await page.waitForTimeout(350); // Server input expires at 250ms.
     const stopped = player.x;
     await page.keyboard.down('d');
     await page.waitForTimeout(350);
     await page.keyboard.up('d');
     expect(player.x).toBe(stopped);
-    await expect(page.locator('#message')).toHaveValue('d');
+    await expect(message).toHaveValue('d');
 
     // Inside chat every key edits text: arrow keys move the caret and never walk.
     await page.keyboard.down('ArrowLeft');
     await page.waitForTimeout(350);
     await page.keyboard.up('ArrowLeft');
     expect(player.x).toBe(stopped);
-    expect(await page.locator('#message').evaluate(input => (input as HTMLInputElement).selectionStart)).toBe(0);
+    expect(await message.evaluate(input => (input as HTMLInputElement).selectionStart)).toBe(0);
 
     // Esc hands the keyboard back to the map and keeps the draft.
+    await page.locator('#emote-toggle').click();
+    await expect(message).toBeFocused();
+    await expect(page.locator('#emote-picker')).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.locator('#message')).not.toBeFocused();
-    await expect(page.locator('#message')).toHaveValue('d');
+    await expect(page.locator('#emote-picker')).toBeHidden();
+    await expect(message).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(canvas).toBeFocused();
+    await expect(message).toHaveValue('d');
     const resumed = player.x;
     await page.keyboard.down('d');
     await expect.poll(() => player.x).toBeGreaterThan(resumed);
     await page.keyboard.up('d');
 
-    // Enter opens chat; Enter sends and returns straight to walking.
+    // Enter opens chat and keeps it focused after each accepted message.
     await page.keyboard.press('Enter');
-    await expect(page.locator('#message')).toBeFocused();
-    await page.locator('#message').fill('发完继续走');
+    await expect(message).toBeFocused();
+    await message.fill('发完继续聊');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#messages')).toContainText('发完继续聊');
+    await expect(message).toHaveValue('');
+    await expect(message).toBeFocused();
     await page.waitForTimeout(550); // Server chat cooldown.
+    await page.keyboard.type('紧接着发第二条');
     await page.keyboard.press('Enter');
-    await expect(page.locator('#messages')).toContainText('发完继续走');
-    await expect(page.locator('#message')).not.toBeFocused();
+    await expect(page.locator('#messages')).toContainText('紧接着发第二条');
+    await expect(message).toHaveValue('');
+    await expect(message).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(canvas).toBeFocused();
     const afterSend = player.x;
     await page.keyboard.down('d');
     await expect.poll(() => player.x).toBeGreaterThan(afterSend);
@@ -1408,9 +1430,11 @@ test('keyboard moves the player; chat takes every key until Enter, Esc or Tab re
 
     // Tab also leaves the chat instead of moving focus to the send button.
     await page.keyboard.press('Enter');
-    await expect(page.locator('#message')).toBeFocused();
+    await page.locator('#emote-toggle').click();
+    await expect(message).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(page.locator('#game canvas')).toBeFocused();
+    await expect(page.locator('#emote-picker')).toBeHidden();
+    await expect(canvas).toBeFocused();
   } finally { if (observer.connection.isOpen) await observer.leave(); }
 });
 

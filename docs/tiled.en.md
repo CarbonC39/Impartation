@@ -25,7 +25,7 @@ Example registry:
     {
       "id": "main",
       "name": "Main Hall",
-      "cover": "/covers/main.png",
+      "cover": "covers/main.png",
       "initialMap": "lobby",
       "maps": ["lobby"]
     }
@@ -47,8 +47,10 @@ Put interaction objects in the `interactions` layer and set their Tiled `class` 
 | `variantSelector` | Point | string `action` (currently `sit`), numeric `targetObjectId`, comma-separated string `variants` | Select linked furniture tiles while sitting |
 | `privateArea` | Rectangle or polygon | None | Temporarily invite members and restrict entry |
 | `wardrobe` | Rectangle or polygon | None | Open the character wardrobe |
+| `pomodoro` | Rectangle or polygon | non-empty string `resourceId` (optional int `focusMinutes`, `breakMinutes`) | Shared Pomodoro timer |
 | `Portal` | Rectangle or polygon | string `targetMap`, string `targetSpawn` | Travel to another map in the same Space |
 | `web` | Rectangle or polygon | non-empty string `resourceId` | Open an external webpage entry |
+| Plugin custom types | Rectangle or polygon | non-empty string `resourceId` (plus optional plugin properties) | Bound to `zoneKinds` declared by an enabled external plugin |
 | `attachment` | Rectangle or polygon | string `mode`, string `attachmentIds` | Take a character attachment |
 
 ### Action anchors and furniture selection
@@ -79,6 +81,8 @@ Private areas are open initially. Members inside can invite online players and l
 
 A `wardrobe` area opens the character appearance editor. Draw furniture separately on regular tile layers.
 
+A `pomodoro` area provides a shared Pomodoro timer with optional integer properties `focusMinutes` and `breakMinutes` (`1`–`180`, defaults `25` and `5`). If multiple zones in a Space share the same `resourceId`, the first authored value per mode in Space map order, then Tiled object order, wins.
+
 A Portal's `targetMap` must be available in the current Space, and `targetSpawn` must name a spawn in that map. If multiple Spaces share a map, every Portal on it must be valid for each Space.
 
 ### External tools
@@ -99,11 +103,11 @@ Attachments must use IDs registered by the project. For a tile that disappears w
 
 1. Insert a tile on a decorative object layer such as `attachment-visuals`, then drag it into position.
 2. Add an **object** property named `visualObjectId` to the attachment source area and select that tile object with Tiled's object picker.
-3. Use an upright, unflipped 16×16 atlas tile. Positions need not align to the grid; group and object-layer offsets are supported. Each visual belongs to one source and cannot also be a variant target.
+3. Use an upright, unflipped atlas tile (matching the map's `tileSize` or tileset size) placed inside the map bounds. Positions need not align to the grid; group and object-layer offsets are supported. Each visual belongs to one source and cannot also be a variant target.
 
 Do not also provide manual GID/X/Y properties or duplicate the visual on a static tile layer. Tiled supplies the global GID and bottom-left position; the project converts that position for rendering. Move the referenced tile object to reposition the source visual.
 
-Legacy maps may continue using manual properties. To hide a map tile while a unique attachment is taken, set integer properties `visualGid`, `visualX`, and `visualY` on the source object and remove the corresponding tile from the static tile layer. X/Y are map pixel coordinates aligned to the 16-pixel grid; all three properties are required together. Coordinates identify the top-left corner starting at `(0, 0)`; column 6, row 4 is `(80, 48)`. `visualGid` is the map-global GID, calculated as `tileset.firstgid + Tiled local tile ID`, rather than the local ID. Each tileset has its own `firstgid`.
+Legacy maps may continue using manual properties. To hide a map tile while a unique attachment is taken, set integer properties `visualGid`, `visualX`, and `visualY` (optional `visualWidth`, `visualHeight`, defaulting to the map's `tileSize`) on the source object and remove the corresponding tile from the static tile layer. X/Y are map pixel coordinates aligned to the map's `tileSize` grid; all three properties are required together. Coordinates identify the top-left corner starting at `(0, 0)` (for example, on a `16×16` map column 6, row 4 is `(80, 48)`). `visualGid` is the map-global GID, calculated as `tileset.firstgid + Tiled local tile ID`, rather than the local ID. Each tileset has its own `firstgid`.
 
 ## Rendering and validation
 
@@ -115,7 +119,7 @@ Optional boolean tile-layer properties:
 | `ySort = true` | Sort world-space horizontal band bottoms against player feet; preserve Tiled layer order within each band |
 | `abovePlayers = true` | Always above players; do not also enable `ySort` |
 
-Y-sorted content is drawn in world-space horizontal bands, each 16 pixels high. Tiles crossing a band boundary are cropped into separate fragments. Each band retains Tiled layer order, so shifted wall decorations cannot lose half their pixels behind an adjacent row from another layer. Positive, negative, fractional, and multi-tile X/Y offsets and nested group offsets are supported, along with tile flips, rotations, opacity, and animation. Tile-layer `x` and `y` use tile units; group `x` and `y` and all `offsetx` and `offsety` values use pixels. X does not contribute to Y depth.
+Y-sorted content is drawn in world-space horizontal bands, each one map `tileSize` high. Tiles crossing a band boundary are cropped into separate fragments. Each band retains Tiled layer order, so shifted wall decorations cannot lose half their pixels behind an adjacent row from another layer. Positive, negative, fractional, and multi-tile X/Y offsets and nested group offsets are supported, along with tile flips, rotations, opacity, and animation. Tile-layer `x` and `y` use tile units; group `x` and `y` and all `offsetx` and `offsety` values use pixels. X does not contribute to Y depth.
 
 A numeric `sortOffsetY` property (int or float, default `0`, in map pixels) deliberately changes depth: sorting Y = the world band's bottom Y + `sortOffsetY`. Positive values bring content forward; negative values move it backward, changing its overlap with other layers and players. Layer and group offsets need no reverse compensation. Multi-row objects still interleave with players by band, rather than sorting as a single object at a bottom anchor.
 

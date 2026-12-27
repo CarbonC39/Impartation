@@ -2,7 +2,7 @@ import { defineServer, defineRoom } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import express from 'express';
 import { toNodeHandler } from 'better-auth/node';
-import { config, voiceConfig } from './config.js';
+import { config, clientConfig, voiceConfig } from './config.js';
 import { issueVoiceCredentials } from './voice-credentials.js';
 import { worldRegistry, renderMaps, worldAssets, worldCovers, worldBgms } from './world.js';
 import { loadWebToolsConfig, validateWebTools } from './interactions/web/config.js';
@@ -76,6 +76,7 @@ export const server = defineServer({
       res.sendFile(file);
     });
     app.get('/api/occupancy', (_req, res) => { res.json(SpaceRoom.occupancy()); });
+    app.get('/api/client-config', (_req, res) => { res.json(clientConfig); });
     app.get('/api/voice-config', (_req, res) => { res.json(voiceConfig); });
     app.get('/api/voice-credentials', async (req, res) => {
       const headers = new Headers();

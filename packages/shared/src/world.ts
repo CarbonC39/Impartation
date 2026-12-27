@@ -94,11 +94,42 @@ const actionPropertiesSchema = z.object({
 });
 export type InteractionDefinition = { validate(zone: Zone): void };
 export const portalPropertiesSchema = z.object({ targetMap: identifier, targetSpawn: identifier });
+export const POMODORO_DURATIONS = { focus: 25 * 60_000, break: 5 * 60_000 } as const;
+export const pomodoroPropertiesSchema = z.strictObject({
+  resourceId: identifier.optional(),
+  focusMinutes: z.number().int().min(1).max(180).optional(),
+  breakMinutes: z.number().int().min(1).max(180).optional(),
+});
+export function pomodoroDurationsFor(zone?: Pick<Zone, 'properties'>): { focus: number; break: number } {
+  const { focusMinutes, breakMinutes } = pomodoroPropertiesSchema.parse(zone?.properties ?? {});
+  return {
+    focus: focusMinutes === undefined ? POMODORO_DURATIONS.focus : focusMinutes * 60_000,
+    break: breakMinutes === undefined ? POMODORO_DURATIONS.break : breakMinutes * 60_000,
+  };
+}
+
+/** The first authored value per mode wins in Space map order, then Tiled object order. */
+export function pomodoroDurationsByResource(worlds: readonly WorldMap[]) {
+  const properties = new Map<string, z.infer<typeof pomodoroPropertiesSchema>>();
+  for (const world of worlds) for (const zone of world.zones) {
+    if (zone.kind !== 'pomodoro') continue;
+    const authored = pomodoroPropertiesSchema.parse(zone.properties);
+    const existing = properties.get(zone.resourceId);
+    properties.set(zone.resourceId, {
+      focusMinutes: existing?.focusMinutes ?? authored.focusMinutes,
+      breakMinutes: existing?.breakMinutes ?? authored.breakMinutes,
+    });
+  }
+  return new Map([...properties].map(([id, values]) => [id, pomodoroDurationsFor({ properties: values })]));
+}
+
 export function createBaseInteractionDefinitions(): InteractionRegistry<InteractionDefinition> {
   const definitions = new InteractionRegistry<InteractionDefinition>();
-  for (const kind of ['board', 'pomodoro']) {
-    definitions.register(kind, { validate: zone => { identifier.parse(zone.resourceId); } });
-  }
+  definitions.register('board', { validate: zone => { identifier.parse(zone.resourceId); } });
+  definitions.register('pomodoro', { validate: zone => {
+    identifier.parse(zone.resourceId);
+    pomodoroPropertiesSchema.parse(zone.properties);
+  } });
   definitions.register('wardrobe', { validate: zone => { z.object({}).parse(zone.properties); } });
   definitions.register('privateArea', { validate: zone => { z.object({}).parse(zone.properties); } });
   definitions.register('Portal', { validate: zone => { portalPropertiesSchema.parse(zone.properties); } });
@@ -302,6 +333,7 @@ export const spaceIdSchema = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9_
 export const spaceDefinitionSchema = z.object({
   id: spaceIdSchema, name: z.string().trim().min(1).max(128), description: z.string().optional(),
   cover: z.string().min(1), initialMap: identifier, maps: z.array(identifier).min(1),
+  maxClients: z.number().int().min(1).max(65535).optional(),
 }).strict();
 export type SpaceDefinition = z.infer<typeof spaceDefinitionSchema>;
 

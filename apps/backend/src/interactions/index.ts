@@ -7,8 +7,8 @@ import { createVariantSelectorInteraction } from './variantSelector/handler.js';
 import { createActionInteraction, type ActionContext } from './action/handler.js';
 import { createAttachmentInteraction } from './attachment/handler.js';
 
-export function createInteractions(context: ActionContext) {
-  const access = createPrivateAreaInteraction(context);
+export function createInteractions(context: ActionContext & { privateAreaIdleMs?: number }) {
+  const access = createPrivateAreaInteraction(context, context.privateAreaIdleMs);
   const composed = { ...context, access };
   return { ...registerServerInteractions({
     board: createBoardInteraction(context),

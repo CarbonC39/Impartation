@@ -2,7 +2,30 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AVATARS, DEFAULT_APPEARANCE, joinSchema, spaceJoinSchema, inputSchema, chatSchema, typingSchema, playerStatusSchema, boardPostSchema,
   boardDeleteSchema, pomodoroActionSchema, activateActionSchema, CHARACTER_ACTION_NAMES,
-  selectVariantSchema, canHear, canConnectVoice, voiceOfferSchema, voiceIceCandidateSchema, voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
+  selectVariantSchema, canHear, canConnectVoice, voiceOfferSchema, voiceIceCandidateSchema, voiceConfigSchema, voiceCredentialsSchema,
+  createBaseInteractionDefinitions, pomodoroDurationsFor, pomodoroPropertiesSchema, spaceDefinitionSchema, type Zone } from '@impartation/shared';
+
+test('authored Pomodoro zones validate resource IDs and bounded integer durations', () => {
+  const definition = createBaseInteractionDefinitions().get('pomodoro')!;
+  const zone: Zone = { id: 'desk', kind: 'pomodoro', resourceId: 'timer', properties: { focusMinutes: 1, breakMinutes: 180 },
+    x: 0, y: 0, width: 16, height: 16 };
+  definition.validate(zone);
+  assert.deepEqual(pomodoroDurationsFor(zone), { focus: 60_000, break: 10_800_000 });
+  assert.deepEqual(pomodoroDurationsFor(), { focus: 1_500_000, break: 300_000 });
+  assert.deepEqual(pomodoroDurationsFor({ properties: { focusMinutes: 8 } }), { focus: 480_000, break: 300_000 });
+  assert.throws(() => definition.validate({ ...zone, resourceId: '' }));
+  for (const value of [{ focusMinutes: 0 }, { breakMinutes: 181 }, { focusMinutes: 1.5 }, { breakMinutes: '5' }]) {
+    assert.equal(pomodoroPropertiesSchema.safeParse(value).success, false);
+    assert.throws(() => definition.validate({ ...zone, properties: value }));
+  }
+});
+
+test('authored Space capacity accepts optional bounded integers', () => {
+  const space = { id: 'room', name: 'Room', maps: ['map'], initialMap: 'map', cover: 'cover.png' };
+  assert.equal(spaceDefinitionSchema.parse(space).maxClients, undefined);
+  for (const maxClients of [1, 65535]) assert.equal(spaceDefinitionSchema.parse({ ...space, maxClients }).maxClients, maxClients);
+  for (const maxClients of [0, 1.5, 65536, '16']) assert.equal(spaceDefinitionSchema.safeParse({ ...space, maxClients }).success, false);
+});
 
 test('voice payloads bound signaling size and reject malformed targets and ICE configuration', () => {
   const connectionId = '550e8400-e29b-41d4-a716-446655440000';

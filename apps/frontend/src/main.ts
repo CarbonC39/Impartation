@@ -1,6 +1,6 @@
 import { currentZones } from '@impartation/shared';
 import { Client, CloseCode, type Room } from '@colyseus/sdk';
-import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, parseChatEmotes, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
+import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, DEFAULT_CLIENT_CONFIG, appearanceSchema, joinSchema, chatSchema, clientConfigSchema, parseChatEmotes, pomodoroDurationsByResource, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
 import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
 import { drawAppearancePreview } from './appearancePreview';
@@ -719,6 +719,79 @@ async function quickTravel(mapId: string) {
 const mapNavigationToggle = element<HTMLButtonElement>('map-navigation-toggle');
 const mapNavigationPanel = element('map-navigation-panel');
 const settingsPanel = element('settings-panel');
+const awayBlurDelay = element<HTMLSelectElement>('away-blur-delay');
+const awayIdleTimeout = element<HTMLSelectElement>('away-idle-timeout');
+let clientConfig = DEFAULT_CLIENT_CONFIG;
+let clientConfigRequest: Promise<void> | undefined;
+
+function bindSwitch(id: string, key: string, onChange: (enabled: boolean) => void) {
+  const button = element<HTMLButtonElement>(id);
+  const enabled = () => button.getAttribute('aria-checked') === 'true';
+  button.setAttribute('aria-checked', String(readPreference(key) !== 'false'));
+  button.addEventListener('click', () => {
+    const next = !enabled();
+    button.setAttribute('aria-checked', String(next));
+    writePreference(key, String(next));
+    onChange(next);
+    button.blur();
+  });
+  return enabled;
+}
+
+function bindTimeoutPreference(select: HTMLSelectElement, key: string) {
+  const saved = readPreference(key);
+  select.value = saved !== null && [...select.options].some(option => option.value === saved) ? saved : 'default';
+  select.addEventListener('change', () => {
+    writePreference(key, select.value);
+    updateAwaySettings();
+    select.blur();
+  });
+}
+
+const awayBlurEnabled = bindSwitch('away-blur-switch', 'virtual-workspace-away-on-blur', updateAwaySettings);
+const presenceSoundEnabled = bindSwitch('presence-sound-switch', 'virtual-workspace-presence-sound',
+  enabled => presenceFeed?.setSoundEnabled(enabled));
+const presenceFeedVisible = bindSwitch('presence-feed-switch', 'virtual-workspace-presence-feed',
+  visible => presenceFeed?.setVisible(visible));
+bindTimeoutPreference(awayBlurDelay, 'virtual-workspace-away-blur-delay-ms');
+bindTimeoutPreference(awayIdleTimeout, 'virtual-workspace-away-idle-seconds');
+updateAwaySettings();
+
+function awaySettings() {
+  return {
+    blurEnabled: awayBlurEnabled(),
+    blurDelayMs: awayBlurDelay.value === 'default' ? clientConfig.away.blurDelayMs : Number(awayBlurDelay.value),
+    idleMs: awayIdleTimeout.value === 'default' ? clientConfig.away.idleMs : Number(awayIdleTimeout.value) * 1000,
+  };
+}
+
+function updateAwaySettings() {
+  const { blurDelayMs, idleMs } = clientConfig.away;
+  const blurDefault = awayBlurDelay.querySelector('option[value="default"]');
+  const idleDefault = awayIdleTimeout.querySelector('option[value="default"]');
+  if (blurDefault) {
+    blurDefault.textContent = `默认（${blurDelayMs === 0 ? '立即' : `${blurDelayMs / 1000} 秒`}）`;
+  }
+  if (idleDefault) {
+    const duration = idleMs % 60_000 === 0 ? `${idleMs / 60_000} 分钟` : `${idleMs / 1000} 秒`;
+    idleDefault.textContent = `默认（${idleMs === 0 ? '关闭' : duration}）`;
+  }
+  awayBlurDelay.disabled = !awayBlurEnabled();
+  statusController?.updateConfig(awaySettings());
+}
+
+function loadClientConfig() {
+  clientConfigRequest ??= fetch('/api/client-config', { signal: AbortSignal.timeout(5000) })
+    .then(async response => {
+      if (!response.ok) throw new Error('Client config unavailable');
+      clientConfig = clientConfigSchema.parse(await response.json());
+      updateAwaySettings();
+    })
+    .catch(() => { clientConfigRequest = undefined; });
+}
+
+loadClientConfig();
+
 function shouldShowWorldPrompt(): boolean {
   return document.body.classList.contains('map-open')
     && !modalHost.isOpen()
@@ -974,6 +1047,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     plan.stream = undefined;
   };
   try {
+    loadClientConfig();
     await identityReady;
     if (!isCurrentJoin()) { stopPlannedStream(); return; }
     if (!currentProfile) throw new Error('登录已失效，请重新登录');
@@ -1119,6 +1193,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       toolWindow,
       entriesContainer: zoneEntriesElement,
       world: () => worldRegistry?.maps.find(map => map.id === nativeRoom.state.players.get(nativeRoom.sessionId)?.mapId)?.world,
+      pomodoroDurations: pomodoroDurationsByResource(worldRegistry.maps.map(map => map.world)),
       openWardrobe: () => {
         toolWindow.close();
         toolStage.hide();
@@ -1192,6 +1267,8 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     presenceFeed = new PresenceFeed({
       onLine: text => appendChat(text, 'chat-system chat-presence'),
       audioMixer,
+      soundEnabled: presenceSoundEnabled(),
+      visible: presenceFeedVisible(),
     });
     room.onMessage('presence', event => {
       if (room !== nativeRoom) return;
@@ -1199,6 +1276,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     });
     statusController?.dispose();
     statusController = new StatusController({
+      ...awaySettings(),
       initialFocus: focusMode,
       isConnected: () => connected && room === nativeRoom && nativeRoom.connection.isOpen,
       sendStatus: next => {
@@ -1378,15 +1456,27 @@ reconnectButton.addEventListener('click', () => {
   void enterWorld({ enabled: false, muted: true }, true);
 });
 element('connection-refresh').addEventListener('click', () => window.location.reload());
-// Chat focus works like a game chat line: Enter on the map opens it, Enter sends and hands the
-// keyboard back to the map, and Esc or Tab leave it without sending (the draft is kept).
-// While it has focus, every key edits text, so arrow keys move the caret as usual.
+// Enter on the map opens chat. Empty Enter, Escape and Tab return to movement.
 function focusMap() {
   messageInput.blur();
   sceneHost.getCanvas()?.focus();
 }
+let chatComposing = false;
+let chatCompositionEndedAt = -Infinity;
+messageInput.addEventListener('compositionstart', () => { chatComposing = true; });
+messageInput.addEventListener('compositionend', () => {
+  chatComposing = false;
+  chatCompositionEndedAt = performance.now();
+});
+function isChatComposition(event: Event) {
+  return chatComposing || ('isComposing' in event && event.isComposing === true)
+    || ('keyCode' in event && event.keyCode === 229) || performance.now() - chatCompositionEndedAt < 30;
+}
 messageInput.addEventListener('keydown', event => {
-  if (event.isComposing) return;
+  if (isChatComposition(event)) {
+    event.stopPropagation();
+    return;
+  }
   if (emoteAutocomplete.handleKeyDown(event)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
@@ -1417,6 +1507,17 @@ let shareTyping = readPreference('virtual-workspace-share-typing') !== 'false';
 let typingSent = false;
 let typingSentAt = 0;
 let typingIdle: number | undefined;
+const chatFeedback = element<HTMLParagraphElement>('chat-feedback');
+let chatFeedbackTimer: number | undefined;
+let chatDraftRevision = 0;
+let chatSending: Room<SpaceProtocol> | undefined;
+function setChatFeedback(message = '') {
+  window.clearTimeout(chatFeedbackTimer);
+  chatFeedbackTimer = undefined;
+  chatFeedback.textContent = message;
+  chatFeedback.hidden = !message;
+  if (message) chatFeedbackTimer = window.setTimeout(() => setChatFeedback(), 2500);
+}
 function sendTyping(typing: boolean) {
   if (typing === typingSent && (!typing || performance.now() - typingSentAt < TYPING_REFRESH_MS)) return;
   typingSent = typing;
@@ -1434,6 +1535,8 @@ function stopTyping() {
   sendTyping(false);
 }
 messageInput.addEventListener('input', () => {
+  chatDraftRevision++;
+  setChatFeedback();
   if (!shareTyping || !messageInput.value.trim()) { stopTyping(); return; }
   sendTyping(true);
   window.clearTimeout(typingIdle);
@@ -1451,18 +1554,41 @@ element<HTMLButtonElement>('typing-switch').addEventListener('click', event => {
   setShareTyping(!shareTyping);
   (event.currentTarget as HTMLButtonElement).blur();
 });
-element<HTMLFormElement>('chat-form').addEventListener('submit', event => {
+send.addEventListener('pointerdown', event => event.preventDefault());
+send.addEventListener('mousedown', event => event.preventDefault());
+element<HTMLFormElement>('chat-form').addEventListener('submit', async event => {
   event.preventDefault();
-  if (!connected || !room) return;
-  const payload = chatSchema.safeParse({ text: messageInput.value });
+  const activeRoom = room;
+  if (isChatComposition(event) || !connected || !activeRoom || chatSending === activeRoom) return;
+  const draft = messageInput.value;
+  const payload = chatSchema.safeParse({ text: draft });
   if (!payload.success) return;
+  chatSending = activeRoom;
+  const revision = chatDraftRevision;
+  const focusedAtSubmit = document.activeElement;
   emoteAutocomplete.close();
   emotePicker.close();
-  room.send('chat', payload.data);
-  messageInput.value = '';
-  // The server clears typing when it accepts the message; keep local state in step.
-  window.clearTimeout(typingIdle);
-  typingIdle = undefined;
-  typingSent = false;
-  focusMap();
+  try {
+    const result = await activeRoom.request('chat', payload.data);
+    if (room !== activeRoom) return;
+    if (result.ok) {
+      if (chatDraftRevision === revision && messageInput.value === draft) {
+        messageInput.value = '';
+        resetTyping();
+      } else if (typingSent) {
+        // The server cleared the earlier hint when it accepted the sent draft.
+        typingSent = false;
+        sendTyping(true);
+      }
+      setChatFeedback();
+    } else {
+      setChatFeedback(result.message);
+    }
+  } catch {
+    if (room === activeRoom) setChatFeedback('发送失败，请检查连接后重试');
+  } finally {
+    if (chatSending === activeRoom) chatSending = undefined;
+    if (room === activeRoom && connected
+      && (document.activeElement === focusedAtSubmit || document.activeElement === messageInput)) messageInput.focus();
+  }
 });

@@ -31,12 +31,23 @@ Board posts are stored by `(Space ID, resourceId)`. Keep Space IDs unchanged to 
 | `spaces[].cover` | Cover image path relative to `WORLD_DIR` (served at `/api/world/covers/<spaceId>`) |
 | `spaces[].initialMap` | Initial map for the Space; must be listed in `maps` |
 | `spaces[].maps` | Map IDs available in the Space |
+| `spaces[].maxClients` | Optional per-Space concurrent client cap overriding `SPACE_MAX_CLIENTS` (default `32`) |
 
 The order of `spaces` determines the start-page order. Multiple Spaces can reference one map, but their runtime state remains separate. Every Portal destination must be available in that Space's map list.
 
+Common runtime and away-status environment variables (configured in `.env` or Compose `environment`):
+
+| Variable | Description |
+| --- | --- |
+| `SPACE_MAX_CLIENTS` | Default per-Space client cap (overridden by `spaces[].maxClients`) |
+| `RECONNECTION_SECONDS` | Seconds to hold a disconnected account's seat (`5`–`300`, default `20`) |
+| `PRIVATE_AREA_IDLE_SECONDS` | Seconds to keep pending invitations after a private area empties (`10`–`3600`, default `60`) |
+| `AWAY_BLUR_DELAY_MS` | Default delay before marking a user away after window blur (`0`–`60000` ms, default `1500`) |
+| `AWAY_IDLE_SECONDS` | Default idle timeout before marking a user away (`0`–`3600` s, default `180`; `0` disables) |
+
 When adding a map, deploy the `.tmj`, referenced tilesets, and images with their relative directory structure intact, then register the map and add it to the target Space. Also deploy referenced files for JSON Object Templates or `.tiled-project`. Restart the backend after changing the registry, map, or tileset.
 
-Space and map IDs are stable identifiers; change display names without changing IDs. Covers are frontend static resources: for example, `/space-covers/main.png` maps to `space-covers/main.png` in the frontend directory. Updating the backend map directory does not update frontend covers.
+Space and map IDs are stable identifiers; change display names without changing IDs.
 
 ## Compose example
 
@@ -119,6 +130,6 @@ Then use a browser to check the Space list, cover, spawn, collision, interaction
 | `ENOENT` or registry parse error | `WORLD_DIR`, mount paths, `validate:world`, and file permissions |
 | Invalid Portal destination | Space map list, destination map ID, and spawn name |
 | Map image 404 | Relative `.tmj`/`.tsj` paths, case sensitivity, and mounted files |
-| Cover 404 | Frontend static directory; covers are not published by the map API |
+| Cover 404 | Whether the `spaces[].cover` relative path exists as a regular file inside `WORLD_DIR` (served at `/api/world/covers/<spaceId>`) |
 | Old map still appears | Backend restart, browser refresh, and the actual map directory read by the backend |
 | Old posts missing | Whether the Space ID changed; separate Spaces do not share posts |

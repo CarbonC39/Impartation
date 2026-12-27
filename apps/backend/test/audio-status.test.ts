@@ -357,6 +357,47 @@ describe('PresenceFeed', () => {
     sentAt: 1000 + index,
   });
 
+  test('sound and visibility can be toggled independently and hiding cancels the pending batch', () => {
+    const timers = new FakeTimers();
+    const lines: string[] = [];
+    const chimes: string[] = [];
+    const feed = new PresenceFeed({
+      soundEnabled: false,
+      visible: false,
+      onLine: text => lines.push(text),
+      audioMixer: { playSfx: name => { chimes.push(name); return true; } },
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+    });
+
+    feed.push(makeEvent('join', 'u1', 'Hidden'));
+    assert.equal(timers.pendingCount, 0);
+    assert.deepEqual(chimes, []);
+    feed.setVisible(true);
+    feed.push(makeEvent('join', 'u2', 'Silent'));
+    timers.advance(1200);
+    assert.deepEqual(lines, ['Silent 加入了空间']);
+    assert.deepEqual(chimes, []);
+
+    feed.setSoundEnabled(true);
+    feed.push(makeEvent('join', 'u3', 'Pending'));
+    assert.equal(timers.pendingCount, 1);
+    feed.setVisible(false);
+    assert.equal(timers.pendingCount, 0);
+    feed.push(makeEvent('leave', 'u4', 'Sound only'));
+    feed.setVisible(true);
+    timers.advance(1200);
+    assert.deepEqual(lines, ['Silent 加入了空间']);
+    assert.deepEqual(chimes, ['presenceLeave']);
+
+    feed.push(makeEvent('join', 'u5', 'Visible'));
+    feed.setSoundEnabled(false);
+    timers.advance(1200);
+    assert.deepEqual(lines, ['Silent 加入了空间', 'Visible 加入了空间']);
+    assert.deepEqual(chimes, ['presenceLeave']);
+    feed.dispose();
+  });
+
   test('formats single join/leave and coalesces 2-person and 3+-person bursts within the batch window', () => {
     assert.equal(formatPresenceBatch('join', ['小明']), '小明 加入了空间');
     assert.equal(formatPresenceBatch('leave', ['小明']), '小明 离开了空间');
@@ -448,6 +489,45 @@ class FakeStatusDocument extends EventTarget implements StatusControllerDocument
 }
 
 describe('StatusController', () => {
+  test('disabled blur and zero idle schedule no timers, and settings changes replace pending timers', () => {
+    const timers = new FakeTimers();
+    const win = new EventTarget();
+    const doc = new FakeStatusDocument();
+    const changes: boolean[] = [];
+    const controller = new StatusController({
+      blurEnabled: false, blurDelayMs: 100, idleMs: 0, targetWindow: win, targetDocument: doc,
+      setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
+      onChange: status => changes.push(status.away),
+    });
+    doc.focused = false;
+    win.dispatchEvent(new Event('blur'));
+    assert.equal(timers.pendingCount, 0);
+    timers.advance(100);
+    assert.equal(controller.isAway(), false);
+
+    controller.updateConfig({ blurEnabled: true });
+    timers.advance(50);
+    controller.updateConfig({ blurDelayMs: 200 });
+    timers.advance(199);
+    assert.equal(controller.isAway(), false);
+    timers.advance(1);
+    assert.equal(controller.isAway(), true);
+    controller.updateConfig({ blurEnabled: false, idleMs: 400 });
+    assert.equal(controller.isAway(), false);
+
+    timers.advance(100);
+    controller.updateConfig({ idleMs: 50 });
+    timers.advance(49);
+    assert.equal(controller.isAway(), false);
+    timers.advance(1);
+    assert.equal(controller.isAway(), true);
+    controller.updateConfig({ idleMs: -1 });
+    win.dispatchEvent(new Event('pointerdown'));
+    assert.deepEqual(changes, [true, false, true, false]);
+    assert.equal(timers.pendingCount, 0);
+    controller.dispose();
+  });
+
   test('debounces window blur/hidden, clears away immediately on focus, and handles idle timeout/activity', () => {
     const timers = new FakeTimers();
     const win = new EventTarget();

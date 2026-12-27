@@ -1,5 +1,5 @@
 import type { Room } from '@colyseus/sdk';
-import { InteractionRegistry, type ClientPluginAudioControls, type SpaceProtocol, type WorldMap } from '@impartation/shared';
+import { InteractionRegistry, type ClientPluginAudioControls, type SpaceProtocol, type WorldMap, type pomodoroDurationsByResource } from '@impartation/shared';
 import type { ModalHost } from '../overlay/modalHost';
 import type { ToolStage } from '../overlay/toolStage';
 import type { ToolWindow } from '../overlay/toolWindow';
@@ -22,6 +22,7 @@ export interface InteractionHostDeps {
   toolWindow?: ToolWindow;
   entriesContainer: HTMLElement;
   world(): WorldMap | undefined;
+  pomodoroDurations?: ReturnType<typeof pomodoroDurationsByResource>;
   openWardrobe(): void;
   plugins?: readonly LoadedClientPlugin[];
 }
@@ -35,7 +36,7 @@ export function createInteractions(
   if (deps) {
     registry
       .register('board', new BoardInteraction(room, deps.modalHost))
-      .register('pomodoro', new PomodoroInteraction(room, deps.modalHost))
+      .register('pomodoro', new PomodoroInteraction(room, deps.modalHost, deps.pomodoroDurations))
       .register('Portal', new PortalInteraction(room))
       .register('attachment', new AttachmentInteraction(room, deps.modalHost))
       .register('privateArea', new PrivateAreaInteraction(room, deps.modalHost))

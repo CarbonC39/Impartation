@@ -15,6 +15,7 @@ npm run test:e2e
 | `npm test` | Node tests for protocol, storage, configuration, HTTP, and WebSocket behavior |
 | `npm run typecheck` | Strict type checking for workspaces and E2E code |
 | `npm run check` | Type checking, Node tests, and production builds |
+| `npm run validate:world` | Static validation of world directory, registry, maps, assets, and plugins (no plugin execution) |
 | `npm run test:e2e` | Chromium browser tests against a production build |
 | `npm run check:all` | Runs `check`, then browser tests |
 
@@ -26,7 +27,7 @@ nix-shell -p chromium --run 'PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromi
 
 ## Coverage
 
-Node tests cover shared protocol and input validation, Tiled parsing and map rules, authoritative movement and interaction permissions, account and admin actions, SQLite migrations, Space/Portal isolation, WebRTC signaling, and tool configuration.
+Node tests cover shared protocol and input validation, client configuration parsing, Tiled parsing and square `tileSize` (8–64) scaling rules, world asset resolution and the `validate:world` CLI, plugin runtime/host and `plugin_kv` isolation, emote catalog and frontend rendering logic, presence/away status and audio mixer/BGM jukebox, authoritative movement and interaction permissions, account and admin actions, SQLite migrations, Space/Portal isolation, WebRTC signaling, and external web tool configuration.
 
 Browser tests cover account flows, map and character rendering, movement and actions, chat and built-in interactions, Space navigation, reconnects, external tool entries, and proximity voice. Tests use temporary databases and maps and do not modify product maps. Test files are in `apps/backend/test/` and `apps/frontend/e2e/`.
 

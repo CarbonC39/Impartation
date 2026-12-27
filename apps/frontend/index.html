@@ -160,6 +160,28 @@
             </div>
             <button id="names-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>显示昵称</button>
             <button id="typing-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>让别人看到我正在输入</button>
+            <h2>暂离状态</h2>
+            <button id="away-blur-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>切走窗口时标为暂离</button>
+            <label class="settings-field">切走后延迟
+              <select id="away-blur-delay">
+                <option value="default">跟随默认</option>
+                <option value="0">立即</option>
+                <option value="1500">1.5 秒</option>
+                <option value="5000">5 秒</option>
+                <option value="15000">15 秒</option>
+                <option value="30000">30 秒</option>
+              </select>
+            </label>
+            <label class="settings-field">无操作自动暂离
+              <select id="away-idle-timeout">
+                <option value="default">跟随默认</option>
+                <option value="60">1 分钟</option>
+                <option value="180">3 分钟</option>
+                <option value="300">5 分钟</option>
+                <option value="600">10 分钟</option>
+                <option value="0">关闭</option>
+              </select>
+            </label>
             <h2>音量</h2>
             <div class="zoom-field">
               <div class="zoom-head"><label for="volume-master">总音量</label><output id="volume-master-value" for="volume-master">100%</output></div>
@@ -179,6 +201,8 @@
             </div>
             <h2>消息提醒</h2>
             <button id="chat-sound-alert-switch" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>消息音效</button>
+            <button id="presence-sound-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>进离房提示音</button>
+            <button id="presence-feed-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>聊天栏显示进离房</button>
             <button id="chat-notification-switch" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>浏览器通知</button>
             <p id="chat-alert-status" class="hint" role="status" aria-live="polite" hidden></p>
             <div class="zoom-field"><div class="zoom-head"><label for="chat-opacity">聊天栏不透明度</label><output id="chat-opacity-value" for="chat-opacity">50%</output></div><div class="zoom-track"><input id="chat-opacity" class="range" type="range" min="0" max="100" step="1" /><div class="zoom-ticks" aria-hidden="true"><span style="--t: 0">0%</span><span style="--t: 0.5">50%</span><span style="--t: 1">100%</span></div></div></div>
@@ -189,7 +213,7 @@
             <button id="layout-edit" class="secondary touch-only" type="button">调整按键布局</button>
           </section>
           <div id="map-layout"><div class="map-stage"><div id="game" aria-label="空间地图，使用 WASD 或方向键移动"><div class="empty-room"><p>加载地图中…</p></div></div><div id="world-overlay" class="world-overlay" aria-label="世界内提示"></div></div>
-            <aside class="chat-card" id="chat-card" data-mode="half" aria-label="聊天"><span id="chat-resize" class="chat-resize" title="拖动调整大小" aria-hidden="true"></span><div class="chat-heading" id="chat-drag" title="拖动移动聊天框，双击复原"><h2>聊天</h2><span id="chat-unread" class="chat-unread" hidden></span><button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="true" aria-controls="chat-body" aria-label="折叠聊天">收起</button></div><div id="chat-body" class="chat-body"><ol id="messages" role="log" aria-live="polite" aria-label="聊天消息"></ol><form id="chat-form"><label for="message">消息</label><div class="compose"><input id="message" maxlength="500" autocomplete="off" placeholder="输入消息" required disabled /><button id="emote-toggle" class="secondary emote-compose-btn" type="button" aria-expanded="false" aria-controls="emote-picker" aria-label="选择表情" title="表情" disabled>😊</button><button id="send" type="submit" class="primary" disabled>发送</button></div></form></div></aside>
+            <aside class="chat-card" id="chat-card" data-mode="half" aria-label="聊天"><span id="chat-resize" class="chat-resize" title="拖动调整大小" aria-hidden="true"></span><div class="chat-heading" id="chat-drag" title="拖动移动聊天框，双击复原"><h2>聊天</h2><span id="chat-unread" class="chat-unread" hidden></span><button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="true" aria-controls="chat-body" aria-label="折叠聊天">收起</button></div><div id="chat-body" class="chat-body"><ol id="messages" role="log" aria-live="polite" aria-label="聊天消息"></ol><form id="chat-form"><label for="message">消息</label><div class="compose"><input id="message" maxlength="500" autocomplete="off" placeholder="输入消息，:搜表情" required disabled /><button id="emote-toggle" class="secondary emote-compose-btn" type="button" aria-expanded="false" aria-controls="emote-picker" aria-label="选择表情" title="表情" disabled>😊</button><button id="send" type="submit" class="primary" disabled>发送</button></div><p id="chat-feedback" class="chat-feedback" role="status" aria-live="polite" hidden></p></form></div></aside>
             <div id="touch-controls" class="touch-controls" aria-label="方向键：按住或滑动移动；拖动中间可移动，双击中间调整大小和布局"><span class="touch-key touch-up" data-move="up" role="img" aria-label="向上"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span><span class="touch-key touch-left" data-move="left" role="img" aria-label="向左"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span><span id="touch-grip" class="touch-key touch-center" title="拖动移动 · 双击调整布局" aria-label="拖动移动方向键，双击调整大小和布局"><svg viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" d="M1 1h2v2H1zM5 1h2v2H5zM1 5h2v2H1zM5 5h2v2H5z"/></svg></span><span class="touch-key touch-right" data-move="right" role="img" aria-label="向右"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span><span class="touch-key touch-down" data-move="down" role="img" aria-label="向下"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span></div>
           </div>
           <div id="touch-hint" class="touch-hint" role="status" hidden></div>

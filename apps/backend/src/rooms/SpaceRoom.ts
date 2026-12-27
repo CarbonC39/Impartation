@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Room, validate, ClientState, CloseCode, ServerError, type AuthContext } from '@colyseus/core';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSchema, typingSchema, playerStatusSchema, TYPING_TIMEOUT_MS, stepMovement, currentZone, currentZones,
-  TILE_SIZE, TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
+  CHAT_COOLDOWN_MS, TILE_SIZE, TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
   voiceIceCandidateSchema, voiceEndSchema, type VoiceOffer, type VoiceAnswer, type VoiceIceCandidate, type VoiceEnd,
   type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone,
-  type PlayerStatusInput, type PluginRequest, type PluginResponse } from '@impartation/shared';
+  type PlayerStatusInput, type PluginRequest, type PluginResponse, type InteractionResult } from '@impartation/shared';
 import { worldRegistry, worlds as allMaps } from '../world.js';
 import { createInteractions } from '../interactions/index.js';
 import type { SpaceClient } from '../interactions/context.js';
@@ -25,13 +25,12 @@ const STATUS_REFILL_MS = 100;
 
 export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; metadata: { spaceId: string } }> {
   state = new SpaceState();
-  maxClients = config.SPACE_MAX_CLIENTS;
   // The supported deployment is one backend process. Claim before the first await in onCreate.
   private static instances = new Map<string, SpaceRoom>();
   private maps = new Map<string, RegisteredMap>();
   private worldMaps: WorldMap[] = [];
   private initialMap = '';
-  reconnectionSeconds = 20;
+  reconnectionSeconds = config.RECONNECTION_SECONDS;
   private identities = new Map<string, Identity>();
   // A connection slot is claimed on admission and held through reconnect attempts.
   // Each Space has one live room, so this map enforces userId + this Space ID.
@@ -68,6 +67,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   );
   private interactions = createInteractions({
     state: this.state, maps: this.maps, worlds: this.worldMaps,
+    privateAreaIdleMs: config.PRIVATE_AREA_IDLE_SECONDS * 1000,
     authorize: client => this.authorize(client), check: (client, kind, resource) => this.checkInteraction(client, kind, resource),
     resetMovement: client => this.movementInputs.delete(client.sessionId),
     onMapChanged: client => {
@@ -136,7 +136,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         online++;
         counts.set(player.mapId, counts.get(player.mapId)! + 1);
       }
-      return { id: space.id, online, capacity: room?.maxClients ?? config.SPACE_MAX_CLIENTS,
+      return { id: space.id, online, capacity: room?.maxClients ?? space.maxClients ?? config.SPACE_MAX_CLIENTS,
         maps: space.maps.map(id => ({ id, online: counts.get(id)! })) };
     }) };
   }
@@ -222,11 +222,14 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       const player = this.state.players.get(client.sessionId);
       if (player?.connected) player.facing = facing;
     }),
-    chat: validate(chatSchema, async (client: SpaceClient, { text }: { text: string }) => {
-      if (!await this.authorize(client)) return;
+    chat: { format: chatSchema, handler: async (client: SpaceClient, { text }: { text: string }): Promise<InteractionResult> => {
+      if (!await this.authorize(client)) return { ok: false, message: '身份已失效，请重新连接' };
       const player = this.state.players.get(client.sessionId);
+      if (!player?.connected) return { ok: false, message: '身份已失效，请重新连接' };
       const now = Date.now();
-      if (!player || now - (this.lastChat.get(client.sessionId) ?? 0) < 500) return;
+      if (now - (this.lastChat.get(client.sessionId) ?? -Infinity) < CHAT_COOLDOWN_MS) {
+        return { ok: false, message: '发送太快了，请稍后再试' };
+      }
       this.lastChat.set(client.sessionId, now);
       this.setTyping(client.sessionId, false);
       const message: ChatMessage = { id: randomUUID(), sessionId: client.sessionId, name: player.name, text, sentAt: now,
@@ -235,7 +238,8 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         const listener = this.state.players.get(target.sessionId);
         if (listener?.connected && canReceive(player, listener)) target.send('chat', message);
       }
-    }),
+      return { ok: true, message: '' };
+    } },
     typing: validate(typingSchema, async (client: SpaceClient, { typing }: { typing: boolean }) => {
       if (!await this.authorize(client)) return;
       this.setTyping(client.sessionId, typing);
@@ -320,6 +324,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.commandCursor = (db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM moderation_commands').get() as { id: number }).id;
     this.state.spaceId = space.id;
     this.metadata = { spaceId: space.id };
+    this.maxClients = space.maxClients ?? config.SPACE_MAX_CLIENTS;
     this.initialMap = space.initialMap;
     for (const id of space.maps) {
       const map = allMaps.get(id)!;

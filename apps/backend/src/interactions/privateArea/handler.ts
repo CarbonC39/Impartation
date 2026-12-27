@@ -10,7 +10,7 @@ type Context = InteractionContext & {
 };
 
 /** Temporary spatial contexts. Membership belongs to a verified live connection, never to an owner. */
-export function createPrivateAreaInteraction(context: Context) {
+export function createPrivateAreaInteraction(context: Context, privateAreaIdleMs = PRIVATE_AREA_IDLE_MS) {
   const areas = (mapId: string) => context.maps.get(mapId)?.world.zones.filter(zone => zone.kind === 'privateArea') ?? [];
   const stateFor = (mapId: string, areaId: string) => context.state.privateAreas.get(mapId)?.areas.get(areaId);
   const footprintFor = (mapId: string) => physicsFor(context.maps.get(mapId)?.world.tileSize ?? TILE_SIZE).footprint;
@@ -76,7 +76,7 @@ export function createPrivateAreaInteraction(context: Context) {
       });
       if (active) state.resetAt = 0;
       else if (!state.members.size) reset(state);
-      else if (!state.resetAt) state.resetAt = now + PRIVATE_AREA_IDLE_MS;
+      else if (!state.resetAt) state.resetAt = now + privateAreaIdleMs;
       else if (now >= state.resetAt) reset(state);
     }
   };

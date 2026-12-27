@@ -47,8 +47,19 @@ registry 包含 `maps` 和有序的 `spaces` 数组，可选 `project`（指向 
 | `spaces[].cover` | 相对世界目录的封面路径（如 `covers/main.png`），由后端在 `/api/world/covers/<spaceId>` 提供；也兼容旧式 `/` 开头的静态路径 |
 | `spaces[].initialMap` | 该 Space 的初始地图，须包含在 `maps` 中 |
 | `spaces[].maps` | 该 Space 可进入的地图 ID 列表 |
+| `spaces[].maxClients` | 可选：该 Space 的同时在线人数上限，覆盖全局 `SPACE_MAX_CLIENTS`（默认 `32`） |
 
 `spaces` 数组顺序决定开始页顺序。多个 Space 可以引用同一张地图，但运行状态互相隔离。每个 Space 内的 Portal 目标也必须在其地图列表中。
+
+常用运行与暂离环境变量（可在 `.env` / Compose `environment` 中配置）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `SPACE_MAX_CLIENTS` | 全局单 Space 默认人数上限（可被 `spaces[].maxClients` 覆盖） |
+| `RECONNECTION_SECONDS` | 断线后为账号保留席位的秒数（`5`–`300`，默认 `20`） |
+| `PRIVATE_AREA_IDLE_SECONDS` | 私密区无人后保留未入场邀请的秒数（`10`–`3600`，默认 `60`） |
+| `AWAY_BLUR_DELAY_MS` | 切走浏览器窗口后标为暂离的默认延迟毫秒数（`0`–`60000`，默认 `1500`） |
+| `AWAY_IDLE_SECONDS` | 无操作自动标为暂离的默认秒数（`0`–`3600`，默认 `180`，`0` 表示关闭） |
 
 新增地图时，将 `.tmj`、它引用的 tileset、图块图片和封面图片保持相对目录结构放在同一个世界目录内，然后在 `registry.json` 登记地图并加入目标 Space。使用 JSON Object Template 或 `.tiled-project` 时也要部署其引用文件。所有资源路径必须位于世界目录之内，不要使用绝对路径或越界软链接。更改 registry、地图、tileset 或封面后重启后端。
 

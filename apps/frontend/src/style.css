@@ -309,6 +309,11 @@ body.zen-mode #emote-autocomplete { display: none !important; }
 .map-navigation-feedback { min-height: 1.4em; font-size: 13px; color: var(--ink2); }
 .map-navigation-feedback:empty { display: none; }
 .settings-panel h2 { font-size: 16px; }
+.settings-panel h2:not(:first-child) { padding-top: 10px; border-top: 2px dashed var(--soft); }
+.settings-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 700; }
+.settings-field select { min-height: 40px; padding: 6px 8px; border: 0; background: var(--field); box-shadow: var(--px-flat); }
+.settings-field select:disabled, .mic-field select:disabled { opacity: .5; cursor: default; }
+.settings-field:has(select:disabled), .mic-field:has(select:disabled) { color: var(--ink2); opacity: .72; }
 .zoom-field { display: flex; flex-direction: column; gap: 6px; }
 .zoom-head { display: flex; justify-content: space-between; align-items: baseline; }
 .zoom-head output { font-family: var(--pixel); font-size: 13px; color: var(--ink2); }
@@ -401,6 +406,11 @@ body.zen-mode #emote-autocomplete { display: none !important; }
 .compose input { min-height: 40px; padding: 8px 10px; font-size: 14px; background: color-mix(in srgb, var(--field) 75%, transparent); text-shadow: none; }
 .compose button { min-height: 40px; padding: 0 14px; text-shadow: none; }
 .compose .emote-compose-btn { padding: 0 8px; }
+.chat-feedback { margin: 2px 0 0; padding: 3px 8px; font-size: 12px; font-weight: 700; line-height: 1.4;
+  color: #4a3d60; background: color-mix(in srgb, #fff0b0 92%, var(--panel));
+  box-shadow: 0 -1px 0 var(--line), 0 1px 0 var(--line), -1px 0 0 var(--line), 1px 0 0 var(--line);
+  text-shadow: none; overflow-wrap: anywhere; }
+.chat-feedback:empty { display: none; }
 
 /* A translucent action list stays at the lower right and can collapse to its heading. */
 .positional-controls { position: fixed; z-index: 5; right: 16px; bottom: 16px; width: min(250px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; background: color-mix(in srgb, var(--panel) 78%, transparent); box-shadow: var(--px-sm); }

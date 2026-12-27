@@ -1,3 +1,5 @@
+import { DEFAULT_CLIENT_CONFIG } from '@impartation/shared';
+
 export interface PlayerStatusSnapshot {
   readonly away: boolean;
   readonly focus: boolean;
@@ -15,6 +17,7 @@ export interface StatusControllerDocument {
 
 export interface StatusControllerOptions {
   initialFocus?: boolean;
+  blurEnabled?: boolean;
   blurDelayMs?: number;
   idleMs?: number;
   isConnected?: () => boolean;
@@ -26,8 +29,6 @@ export interface StatusControllerOptions {
   clearTimeout?: (handle: ReturnType<typeof globalThis.setTimeout>) => void;
 }
 
-const DEFAULT_BLUR_DELAY_MS = 1500;
-const DEFAULT_IDLE_MS = 180_000;
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
 
 /**
@@ -37,8 +38,9 @@ const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as con
 export class StatusController {
   private readonly win?: StatusControllerWindow;
   private readonly doc?: StatusControllerDocument;
-  private readonly blurDelayMs: number;
-  private readonly idleMs: number;
+  private blurEnabled: boolean;
+  private blurDelayMs: number;
+  private idleMs: number;
   private readonly isConnected: () => boolean;
   private readonly sendStatus?: (status: PlayerStatusSnapshot) => void;
   private readonly onChange?: (status: PlayerStatusSnapshot) => void;
@@ -47,6 +49,7 @@ export class StatusController {
   private readonly abortController = new AbortController();
 
   private blurAway = false;
+  private windowBlurred = false;
   private idleAway = false;
   private focus: boolean;
   private lastAway = false;
@@ -62,8 +65,9 @@ export class StatusController {
     this.doc = options.targetDocument === null
       ? undefined
       : options.targetDocument ?? (typeof document !== 'undefined' ? document : undefined);
-    this.blurDelayMs = Math.max(0, options.blurDelayMs ?? DEFAULT_BLUR_DELAY_MS);
-    this.idleMs = Math.max(0, options.idleMs ?? DEFAULT_IDLE_MS);
+    this.blurEnabled = options.blurEnabled ?? true;
+    this.blurDelayMs = Math.max(0, options.blurDelayMs ?? DEFAULT_CLIENT_CONFIG.away.blurDelayMs);
+    this.idleMs = Math.max(0, options.idleMs ?? DEFAULT_CLIENT_CONFIG.away.idleMs);
     this.isConnected = options.isConnected ?? (() => true);
     this.sendStatus = options.sendStatus;
     this.onChange = options.onChange;
@@ -100,6 +104,26 @@ export class StatusController {
 
   getState(): PlayerStatusSnapshot {
     return { away: this.isAway(), focus: this.focus };
+  }
+
+  updateConfig(patch: { blurEnabled?: boolean; blurDelayMs?: number; idleMs?: number }): void {
+    if (this.disposed) return;
+    const blurEnabled = patch.blurEnabled ?? this.blurEnabled;
+    const blurDelayMs = Math.max(0, patch.blurDelayMs ?? this.blurDelayMs);
+    const idleMs = Math.max(0, patch.idleMs ?? this.idleMs);
+    if (blurEnabled !== this.blurEnabled || blurDelayMs !== this.blurDelayMs) {
+      this.blurEnabled = blurEnabled;
+      this.blurDelayMs = blurDelayMs;
+      this.clearBlurTimer();
+      if (!blurEnabled) this.blurAway = false;
+      else if (this.doc ? this.doc.hidden || !this.doc.hasFocus() : this.windowBlurred) this.scheduleBlurAway();
+    }
+    if (idleMs !== this.idleMs) {
+      this.idleMs = idleMs;
+      if (idleMs === 0) this.idleAway = false;
+      this.resetIdleTimer();
+    }
+    this.emitIfChanged();
   }
 
   setFocus(value: boolean): void {
@@ -141,11 +165,13 @@ export class StatusController {
 
   private readonly handleWindowBlur = (): void => {
     if (this.disposed) return;
+    this.windowBlurred = true;
     this.scheduleBlurAway();
   };
 
   private readonly handleWindowFocus = (): void => {
     if (this.disposed) return;
+    this.windowBlurred = false;
     if (this.doc?.hidden) return;
     this.clearBlurTimer();
     this.blurAway = false;
@@ -177,7 +203,7 @@ export class StatusController {
   };
 
   private scheduleBlurAway(): void {
-    if (this.blurAway || this.blurTimer !== undefined) return;
+    if (!this.blurEnabled || this.blurAway || this.blurTimer !== undefined) return;
     this.blurTimer = this.scheduleTimeout(() => {
       this.blurTimer = undefined;
       if (this.disposed) return;
@@ -195,7 +221,7 @@ export class StatusController {
 
   private resetIdleTimer(): void {
     this.clearIdleTimer();
-    if (this.disposed) return;
+    if (this.disposed || this.idleMs <= 0 || this.idleAway) return;
     this.idleTimer = this.scheduleTimeout(() => {
       this.idleTimer = undefined;
       if (this.disposed) return;

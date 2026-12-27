@@ -17,8 +17,8 @@ const protocolMatches: { [K in keyof SpaceProtocol['messages']]: Same<Payload<Sp
   voiceEnabled: true, voiceOffer: true, voiceAnswer: true, voiceIceCandidate: true, voiceEnd: true,
   'plugin:request': true,
 };
-const responseMatches: { [K in 'boardPost' | 'boardDelete' | 'pomodoro' | 'portal' | 'quickTravel' | 'activateAction' | 'selectVariant' | 'privateArea' | 'cancelAction' | 'takeAttachment' | 'clearAttachment' | 'plugin:request']: Same<Result<SpaceProtocol['messages'][K]>, Result<SpaceRoom['messages'][K]>> } = {
-  selectVariant: true, privateArea: true, cancelAction: true, boardPost: true, boardDelete: true, pomodoro: true, portal: true, activateAction: true,
+const responseMatches: { [K in 'chat' | 'boardPost' | 'boardDelete' | 'pomodoro' | 'portal' | 'quickTravel' | 'activateAction' | 'selectVariant' | 'privateArea' | 'cancelAction' | 'takeAttachment' | 'clearAttachment' | 'plugin:request']: Same<Result<SpaceProtocol['messages'][K]>, Result<SpaceRoom['messages'][K]>> } = {
+  chat: true, selectVariant: true, privateArea: true, cancelAction: true, boardPost: true, boardDelete: true, pomodoro: true, portal: true, activateAction: true,
   takeAttachment: true, clearAttachment: true, quickTravel: true,
   'plugin:request': true,
 };

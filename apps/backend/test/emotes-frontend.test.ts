@@ -25,8 +25,10 @@ import {
 } from '../../frontend/src/emotes/catalog.js';
 import {
   applyEmoteCompletion,
+  ChatEmoteAutocomplete,
   findEmoteTrigger,
 } from '../../frontend/src/emotes/autocomplete.js';
+import { EmotePickerController } from '../../frontend/src/emotes/picker.js';
 import { renderChatMessageNode } from '../../frontend/src/emotes/render.js';
 import {
   EmoteBubbleManager,
@@ -62,11 +64,16 @@ class FakeElement {
   readonly nodeType = 1;
   readonly tagName: string;
   readonly style: Record<string, string> = {};
+  readonly dataset: Record<string, string> = {};
   readonly attributes = new Map<string, string>();
   readonly listeners = new Map<string, Set<(event: Event) => void>>();
   readonly childNodes: Array<FakeElement | FakeTextNode> = [];
   parentElement: FakeElement | null = null;
   hidden = false;
+  disabled = false;
+  value = '';
+  maxLength = 500;
+  selectionStart: number | null = null;
   title = '';
   type = '';
   src = '';
@@ -130,6 +137,19 @@ class FakeElement {
     }
   }
 
+  replaceChildren(...nodes: FakeElement[]): void {
+    this.textContent = '';
+    for (const node of nodes) {
+      this.append(...(node.tagName === '#FRAGMENT' ? [...node.childNodes] : [node]));
+    }
+  }
+
+  focus(): void { this.ownerDocument.activeElement = this; }
+  blur(): void {
+    if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null;
+  }
+  setSelectionRange(start: number): void { this.selectionStart = start; }
+
   replaceWith(replacement: FakeElement): void {
     const parent = this.parentElement;
     if (!parent) return;
@@ -157,9 +177,14 @@ class FakeElement {
     set.add(listener);
   }
 
-  dispatch(type: string): void {
-    const event = new Event(type);
-    for (const listener of [...(this.listeners.get(type) ?? [])]) {
+  dispatch(type: string): Event {
+    const event = new Event(type, { cancelable: true });
+    this.dispatchEvent(event);
+    return event;
+  }
+
+  dispatchEvent(event: Event): void {
+    for (const listener of [...(this.listeners.get(event.type) ?? [])]) {
       listener(event);
     }
   }
@@ -200,6 +225,7 @@ class FakeElement {
 
 class FakeDocument {
   readonly body: FakeElement;
+  activeElement: FakeElement | null = null;
 
   constructor() {
     this.body = new FakeElement('body', this);
@@ -212,6 +238,12 @@ class FakeDocument {
   createTextNode(text: string): FakeTextNode {
     return new FakeTextNode(text);
   }
+
+  createDocumentFragment(): FakeElement {
+    return new FakeElement('#fragment', this);
+  }
+
+  addEventListener(): void {}
 }
 
 class FakeTimers {
@@ -483,6 +515,80 @@ test('findEmoteTrigger and applyEmoteCompletion handle half-width/full-width col
     applyEmoteCompletion('喝杯 ：咖啡', t3, { kind: 'emoji', entry: coffeeEmoji }),
     { value: '喝杯 ☕', cursor: 4 },
   );
+});
+
+test('autocomplete refreshes on CJK IME commit and pointer selection preserves input focus', () => {
+  const doc = new FakeDocument();
+  const input = doc.createElement('input');
+  const popup = doc.createElement('div');
+  const catalog = new EmoteCatalog(makeSampleManifest());
+  const autocomplete = new ChatEmoteAutocomplete({
+    input: input as unknown as HTMLInputElement,
+    popup: popup as unknown as HTMLElement,
+    getCatalog: () => catalog,
+  });
+  input.focus();
+  input.value = ':wav';
+  input.dispatch('input');
+  assert.equal(autocomplete.isOpen(), true);
+  input.dispatch('compositionstart');
+  input.value = '：开心';
+  const enter = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter', isComposing: false, keyCode: 13 }) as KeyboardEvent;
+  assert.equal(autocomplete.handleKeyDown(enter), false);
+  assert.equal(input.value, '：开心');
+  input.dispatch('compositionend');
+  const option = popup.findAllByClass('emote-ac-item')[0]!;
+  assert.ok(option.textContent.includes('开心'));
+  assert.equal(autocomplete.handleKeyDown(Object.assign(new Event('keydown'), { key: 'Enter', keyCode: 229 }) as KeyboardEvent), false);
+  assert.equal(option.dispatch('pointerdown').defaultPrevented, true);
+  assert.equal(doc.activeElement, input);
+  option.dispatch('click');
+  assert.equal(autocomplete.isOpen(), false);
+  assert.equal(doc.activeElement, input);
+  autocomplete.dispose();
+});
+
+test('picker toggle and search selection restore chat focus, and expression buttons cancel pointer focus', () => {
+  const doc = new FakeDocument();
+  const input = doc.createElement('input');
+  const toggle = doc.createElement('button');
+  const panel = doc.createElement('div');
+  const inserted: string[] = [];
+  const picker = new EmotePickerController({
+    toggleButton: toggle as unknown as HTMLButtonElement,
+    pickerElement: panel as unknown as HTMLElement,
+    anchorElement: panel as unknown as HTMLElement,
+    catalog: new EmoteCatalog(makeSampleManifest()),
+    onInsert: snippet => inserted.push(snippet),
+    focusInput: () => {
+      assert.notEqual(doc.activeElement, toggle);
+      input.focus();
+    },
+  });
+  picker.setConnected(true);
+  toggle.focus();
+  toggle.dispatch('click');
+  assert.equal(picker.isOpen(), true);
+  assert.equal(doc.activeElement, input);
+  assert.equal(panel.findAllByClass('emote-emoji-btn')[0]!.dispatch('pointerdown').defaultPrevented, true);
+
+  const search = panel.findAllByClass('emote-search')[0]!;
+  search.focus();
+  search.value = 'wave';
+  search.dispatch('input');
+  const customResult = panel.findAllByTag('button').find(button => button.dataset.emoteId === 'pixel:wave')!;
+  assert.equal(customResult.dispatch('pointerdown').defaultPrevented, true);
+  const searchEnter = (keyCode: number) => Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter', keyCode });
+  search.dispatch('compositionstart');
+  search.dispatchEvent(searchEnter(13));
+  search.dispatch('compositionend');
+  search.dispatchEvent(searchEnter(229));
+  assert.deepEqual(inserted, []);
+  search.dispatchEvent(searchEnter(13));
+  assert.deepEqual(inserted, [':wave:']);
+  assert.equal(picker.isOpen(), false);
+  assert.equal(doc.activeElement, input);
+  picker.dispose();
 });
 
 test('renderChatMessageNode renders text-only, single-emote, and mixed messages safely with zero HTML injection', () => {

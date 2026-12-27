@@ -1,4 +1,4 @@
 import { loadConfig } from './config-schema.js';
 
 export { loadConfig } from './config-schema.js';
-export const { config, voiceConfig, voiceTurnUrls } = loadConfig(process.env);
+export const { config, clientConfig, voiceConfig, voiceTurnUrls } = loadConfig(process.env);

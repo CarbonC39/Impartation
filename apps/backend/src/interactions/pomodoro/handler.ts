@@ -1,7 +1,8 @@
-import { Pomodoro, POMODORO_DURATIONS, pomodoroActionSchema, type PomodoroActionInput, type InteractionResult } from '@impartation/shared';
+import { Pomodoro, pomodoroActionSchema, pomodoroDurationsByResource, type PomodoroActionInput, type InteractionResult } from '@impartation/shared';
 import type { InteractionContext, SpaceClient } from '../context.js';
 
 export function createPomodoroInteraction(context: InteractionContext) {
+  let durationsByResource: ReturnType<typeof pomodoroDurationsByResource>;
   function updateTimers() {
     const now = Date.now();
     context.state.serverTime = now;
@@ -16,8 +17,9 @@ export function createPomodoroInteraction(context: InteractionContext) {
 
   return {
     initialize() {
-      for (const world of context.worlds) for (const zone of world.zones) {
-        if (zone.kind === 'pomodoro' && !context.state.pomodoros.has(zone.resourceId)) context.state.pomodoros.set(zone.resourceId, new Pomodoro());
+      durationsByResource = pomodoroDurationsByResource(context.worlds);
+      for (const [id, durations] of durationsByResource) {
+        context.state.pomodoros.set(id, new Pomodoro({ remainingMs: durations.focus }));
       }
       updateTimers();
     },
@@ -29,12 +31,13 @@ export function createPomodoroInteraction(context: InteractionContext) {
         if (error) return { ok: false, message: error };
         updateTimers();
         const timer = context.state.pomodoros.get(input.resourceId)!;
+        const durations = durationsByResource.get(input.resourceId)!;
         const now = Date.now();
         switch (input.action) {
           case 'start':
             if (timer.status === 'running' || timer.status === 'paused') return { ok: false, message: '计时已开始，请暂停或重置' };
             timer.mode = input.mode;
-            timer.remainingMs = POMODORO_DURATIONS[input.mode];
+            timer.remainingMs = durations[input.mode];
             timer.endsAt = now + timer.remainingMs;
             timer.status = 'running';
             break;
@@ -51,7 +54,7 @@ export function createPomodoroInteraction(context: InteractionContext) {
             break;
           case 'reset':
             timer.mode = input.mode;
-            timer.remainingMs = POMODORO_DURATIONS[input.mode];
+            timer.remainingMs = durations[input.mode];
             timer.endsAt = 0;
             timer.status = 'idle';
             break;

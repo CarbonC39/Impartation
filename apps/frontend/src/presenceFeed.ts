@@ -10,6 +10,8 @@ export interface PresenceFeedAudio {
 export interface PresenceFeedOptions {
   onLine: (text: string, kind: PresenceEventKind) => void;
   audioMixer?: PresenceFeedAudio;
+  soundEnabled?: boolean;
+  visible?: boolean;
   batchWindowMs?: number;
   setTimeout?: (fn: () => void, ms: number) => ReturnType<typeof globalThis.setTimeout>;
   clearTimeout?: (handle: ReturnType<typeof globalThis.setTimeout>) => void;
@@ -40,11 +42,15 @@ export class PresenceFeed {
   private readonly cancelTimeout: (handle: ReturnType<typeof globalThis.setTimeout>) => void;
 
   private pending?: PendingBatch;
+  private soundEnabled: boolean;
+  private visible: boolean;
   private disposed = false;
 
   constructor(options: PresenceFeedOptions) {
     this.onLine = options.onLine;
     this.audioMixer = options.audioMixer;
+    this.soundEnabled = options.soundEnabled ?? true;
+    this.visible = options.visible ?? true;
     this.batchWindowMs = Math.max(0, options.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS);
     this.scheduleTimeout = options.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
     this.cancelTimeout = options.clearTimeout ?? (handle => globalThis.clearTimeout(handle));
@@ -52,6 +58,10 @@ export class PresenceFeed {
 
   push(event: PresenceEvent): void {
     if (this.disposed) return;
+    if (!this.visible) {
+      this.playSound(event.kind);
+      return;
+    }
     const displayName = event.name.trim() || '访客';
 
     if (this.pending && this.pending.kind !== event.kind) {
@@ -78,20 +88,36 @@ export class PresenceFeed {
     }
   }
 
+  setSoundEnabled(enabled: boolean): void {
+    this.soundEnabled = enabled;
+  }
+
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    if (!visible) this.clearPending();
+  }
+
   flush(): void {
     if (this.disposed || !this.pending) return;
     const batch = this.pending;
-    this.pending = undefined;
-    this.cancelTimeout(batch.timer);
+    this.clearPending();
     if (batch.entries.length === 0) return;
     const text = formatPresenceBatch(batch.kind, batch.entries.map(entry => entry.name));
     this.onLine(text, batch.kind);
-    this.audioMixer?.playSfx(batch.kind === 'join' ? 'presenceJoin' : 'presenceLeave', { social: true });
+    this.playSound(batch.kind);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearPending();
+  }
+
+  private playSound(kind: PresenceEventKind): void {
+    if (this.soundEnabled) this.audioMixer?.playSfx(kind === 'join' ? 'presenceJoin' : 'presenceLeave', { social: true });
+  }
+
+  private clearPending(): void {
     if (this.pending) {
       this.cancelTimeout(this.pending.timer);
       this.pending = undefined;
