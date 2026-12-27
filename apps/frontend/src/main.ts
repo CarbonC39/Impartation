@@ -12,6 +12,9 @@ import './style.css';
 import { createCharacterActions, type CharacterActions } from './interactions/actions';
 import { readPreference, writePreference } from './preferences';
 import { ChatAlerts } from './chatAlerts';
+import { AudioMixer, type AudioMixerState } from './audio/mixer';
+import { StatusController } from './statusController';
+import { PresenceFeed } from './presenceFeed';
 import { SpaceQueueClient } from './spaceQueue';
 import { mountThemePanel } from './theme';
 import { Wardrobe } from './wardrobe';
@@ -75,24 +78,102 @@ const reconnectButton = element<HTMLButtonElement>('reconnect');
 let interactions: InteractionDispatcher | undefined;
 let actions: CharacterActions | undefined;
 let voice: ProximityVoice | undefined;
+let statusController: StatusController | undefined;
+let presenceFeed: PresenceFeed | undefined;
+const audioMixer = new AudioMixer();
 const voiceMic = element<HTMLButtonElement>('voice-mic');
 const voiceDisconnect = element<HTMLButtonElement>('voice-disconnect');
 voiceMic.addEventListener('click', () => { void voice?.toggleMic(); voiceMic.blur(); });
 voiceDisconnect.addEventListener('click', () => { voice?.disable(); voiceDisconnect.blur(); });
-// Speaker button: a per-browser switch for all incoming sound, kept across visits.
+// Speaker button and 3-track volume sliders backed by the unified AudioMixer.
 const soundToggle = element<HTMLButtonElement>('sound-toggle');
-let soundOn = readPreference('virtual-workspace-sound-off') !== 'true';
-function setSoundOn(on: boolean) {
-  soundOn = on;
-  writePreference('virtual-workspace-sound-off', String(!on));
+const volumeMasterInput = element<HTMLInputElement>('volume-master');
+const volumeVoiceInput = element<HTMLInputElement>('volume-voice');
+const volumeMusicInput = element<HTMLInputElement>('volume-music');
+const volumeSfxInput = element<HTMLInputElement>('volume-sfx');
+const volumeMasterValue = element<HTMLOutputElement>('volume-master-value');
+const volumeVoiceValue = element<HTMLOutputElement>('volume-voice-value');
+const volumeMusicValue = element<HTMLOutputElement>('volume-music-value');
+const volumeSfxValue = element<HTMLOutputElement>('volume-sfx-value');
+
+function syncVolumeSlider(input: HTMLInputElement, output: HTMLOutputElement, gain: number) {
+  const percent = Math.round(gain * 100);
+  input.value = String(percent);
+  setRangeFill(input);
+  output.value = `${percent}%`;
+}
+function renderAudioControls(state: AudioMixerState) {
+  const on = !state.muted;
   const label = on ? '关闭声音' : '开启声音';
   soundToggle.setAttribute('aria-pressed', String(on));
   soundToggle.setAttribute('aria-label', label);
   soundToggle.title = label;
-  voice?.setDeafened(!on);
+  syncVolumeSlider(volumeMasterInput, volumeMasterValue, state.master);
+  syncVolumeSlider(volumeVoiceInput, volumeVoiceValue, state.voice);
+  syncVolumeSlider(volumeMusicInput, volumeMusicValue, state.music);
+  syncVolumeSlider(volumeSfxInput, volumeSfxValue, state.sfx);
+  voice?.setVoiceGain(audioMixer.effectiveVoiceGain());
 }
-setSoundOn(soundOn);
-soundToggle.addEventListener('click', () => { setSoundOn(!soundOn); soundToggle.blur(); });
+audioMixer.subscribe(renderAudioControls);
+renderAudioControls(audioMixer.getState());
+soundToggle.addEventListener('click', () => { audioMixer.toggleMuted(); soundToggle.blur(); });
+for (const [input, apply] of [
+  [volumeMasterInput, (value: number) => audioMixer.setMasterVolume(value)],
+  [volumeVoiceInput, (value: number) => audioMixer.setVoiceVolume(value)],
+  [volumeMusicInput, (value: number) => audioMixer.setMusicVolume(value)],
+  [volumeSfxInput, (value: number) => audioMixer.setSfxVolume(value)],
+] as const) {
+  input.addEventListener('input', () => apply(Number(input.value) / 100));
+  input.addEventListener('change', () => input.blur());
+}
+
+const focusToggle = element<HTMLButtonElement>('focus-toggle');
+let focusMode = false;
+function renderFocusToggle(enabled: boolean) {
+  focusMode = enabled;
+  focusToggle.setAttribute('aria-pressed', String(enabled));
+  focusToggle.title = enabled ? '关闭专注免打扰' : '专注免打扰';
+  audioMixer.setFocusDnd(enabled);
+}
+renderFocusToggle(false);
+focusToggle.addEventListener('click', () => {
+  if (statusController) {
+    statusController.toggleFocus();
+  } else {
+    renderFocusToggle(!focusMode);
+  }
+  audioMixer.playSfx('uiClick');
+  focusToggle.blur();
+});
+
+const ZEN_MODE_KEY = 'virtual-workspace-zen-mode';
+const zenToggle = element<HTMLButtonElement>('zen-toggle');
+const zenExit = element<HTMLButtonElement>('zen-exit');
+let zenMode = readPreference(ZEN_MODE_KEY) === 'true';
+function setZenMode(enabled: boolean) {
+  zenMode = enabled;
+  writePreference(ZEN_MODE_KEY, String(enabled));
+  document.body.classList.toggle('zen-mode', enabled);
+  zenToggle.setAttribute('aria-pressed', String(enabled));
+  if (enabled) {
+    settingsPanel.hidden = true;
+    settingsToggle.setAttribute('aria-expanded', 'false');
+    mapNavigationPanel.hidden = true;
+    mapNavigationToggle.setAttribute('aria-expanded', 'false');
+    if (document.activeElement === messageInput) messageInput.blur();
+  }
+}
+zenToggle.addEventListener('click', () => {
+  setZenMode(!zenMode);
+  audioMixer.playSfx('uiClick');
+  zenToggle.blur();
+});
+zenExit.addEventListener('click', () => {
+  setZenMode(false);
+  audioMixer.playSfx('uiClick');
+  zenExit.blur();
+  sceneHost.getCanvas()?.focus();
+});
 const voiceDevice = element<HTMLSelectElement>('voice-device');
 function refreshVoiceDevices() { void fillMicrophoneSelect(voiceDevice, voice?.deviceId || preferredMicrophone()); }
 voiceDevice.addEventListener('change', () => {
@@ -164,7 +245,7 @@ function mergeAppearanceDraft(draft: JoinOptions['appearance'], previous: Profil
 
 const chatCard = element('chat-card');
 const chatAlerts = new ChatAlerts(element<HTMLButtonElement>('chat-sound-alert-switch'),
-  element<HTMLButtonElement>('chat-notification-switch'), element('chat-alert-status'));
+  element<HTMLButtonElement>('chat-notification-switch'), element('chat-alert-status'), audioMixer);
 const chatToggle = element<HTMLButtonElement>('chat-toggle');
 const chatUnread = element('chat-unread');
 let unread = 0;
@@ -607,12 +688,15 @@ const modalHost = new ModalHost(element('game-modal-host'), {
     sceneHost.stopInput();
     touchPad.clear();
     if (connected && room?.connection.isOpen) room.send('input', { x: 0, y: 0 });
+    audioMixer.playSfx('modalOpen');
     syncWorldPromptVisibility();
   },
   onClose: () => {
+    audioMixer.playSfx('modalClose');
     syncWorldPromptVisibility();
   },
 });
+setZenMode(zenMode);
 const inputRouter = new InputRouter({
   isMapOpen: () => document.body.classList.contains('map-open'),
   isModalOpen: () => modalHost.isBlockingMapInput(),
@@ -628,6 +712,10 @@ const inputRouter = new InputRouter({
     if (!mapNavigationPanel.hidden) {
       mapNavigationPanel.hidden = true;
       mapNavigationToggle.setAttribute('aria-expanded', 'false');
+      closed = true;
+    }
+    if (!closed && zenMode) {
+      setZenMode(false);
       closed = true;
     }
     return closed;
@@ -698,6 +786,11 @@ function cleanup() {
   interactions = undefined;
   actions?.dispose();
   actions = undefined;
+  statusController?.dispose();
+  statusController = undefined;
+  renderFocusToggle(false);
+  presenceFeed?.dispose();
+  presenceFeed = undefined;
   toolWindow.close();
   toolStage.detachRoom();
   modalHost.close();
@@ -834,6 +927,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
           if (room !== joinedRoom || joinedRoom.reconnection.isReconnecting || !joinedRoom.connection.isOpen) return;
           syncAuthoritativeZones();
           setConnectionState('connected', '连接已恢复');
+          statusController?.sync();
         };
         pendingReconnectStateListener = finishRecover;
         joinedRoom.onStateChange.once(finishRecover);
@@ -892,6 +986,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     toolStage.attachRoom(room, id => voice?.isSpeaking(id) ?? false);
     interactions = createInteractions(room, {
       modalHost,
+      audio: audioMixer.pluginControls(),
       toolStage,
       toolWindow,
       entriesContainer: zoneEntriesElement,
@@ -916,7 +1011,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     });
     voice = new ProximityVoice(room, voiceMic, voiceDisconnect, element('voice-status'),
       mapId => worldRegistry?.maps.find(map => map.id === mapId)?.world.tileSize ?? TILE_SIZE);
-    voice.setDeafened(!soundOn);
+    voice.setVoiceGain(audioMixer.effectiveVoiceGain());
     voice.onDeviceChange = refreshVoiceDevices;
     const actionRoom = room;
     actions = createCharacterActions(room, () => {
@@ -939,6 +1034,26 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       appendChat(`${message.privateAreaId ? '［房间］' : ''}${message.name}：${message.text}`, message.privateAreaId ? 'chat-private' : undefined);
       if (chatCard.classList.contains('collapsed')) setUnread(unread + 1);
       sceneHost.showBubble(message.sessionId, message.text);
+    });
+    presenceFeed?.dispose();
+    presenceFeed = new PresenceFeed({
+      onLine: text => appendChat(text, 'chat-system chat-presence'),
+      audioMixer,
+    });
+    room.onMessage('presence', event => {
+      if (room !== nativeRoom) return;
+      presenceFeed?.push(event);
+    });
+    statusController?.dispose();
+    statusController = new StatusController({
+      initialFocus: focusMode,
+      isConnected: () => connected && room === nativeRoom && nativeRoom.connection.isOpen,
+      sendStatus: next => {
+        if (room === nativeRoom && nativeRoom.connection.isOpen) nativeRoom.send('status', next);
+      },
+      onChange: next => {
+        renderFocusToggle(next.focus);
+      },
     });
     // The server routes chat and voice by private area; tell the player when their audience changes.
     let audience = '';
@@ -970,6 +1085,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     status.dataset.sessionId = room.sessionId;
     if (!nativeRoom.reconnection.isReconnecting && nativeRoom.connection.isOpen) {
       setConnectionState('connected', '');
+      statusController.sync();
     }
     join.blur();
     if (plan.enabled && connected) {
@@ -1100,7 +1216,7 @@ messageInput.addEventListener('keydown', event => {
   }
 });
 window.addEventListener('keydown', event => {
-  if (event.key !== 'Enter' || event.isComposing || event.repeat || !connected || messageInput.disabled) return;
+  if (event.key !== 'Enter' || event.isComposing || event.repeat || !connected || messageInput.disabled || zenMode) return;
   if (!document.body.classList.contains('map-open') || modalHost.isBlockingMapInput()) return;
   const target = event.target;
   if (target instanceof HTMLElement && target !== document.body && !(target instanceof HTMLCanvasElement)) return;

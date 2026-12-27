@@ -1,5 +1,6 @@
 import type { Room } from '@colyseus/sdk';
 import type {
+  ClientPluginAudioControls,
   ClientPluginContext,
   ClientPluginEntryDescriptor,
   ClientPluginModalControls,
@@ -25,6 +26,7 @@ interface ResolvedEntryDescriptor {
 }
 
 export interface ExternalPluginInteractionOptions {
+  audio?: ClientPluginAudioControls;
   toolStage?: ToolStage;
   toolWindow?: ToolWindow;
 }
@@ -238,6 +240,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
       }
     };
 
+    const audio = this.options.audio;
     const toolStage = this.options.toolStage;
     const toolWindow = this.options.toolWindow;
 
@@ -273,6 +276,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
         };
       },
       isConnected: () => isSessionLive(),
+      ...(audio ? { audio } : {}),
       ...(toolStage ? {
         stage: {
           show: participants => {

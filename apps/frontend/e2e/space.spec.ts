@@ -708,12 +708,16 @@ test('chat alerts cover hidden tabs and unfocused windows but skip focused windo
   await enter(page, 'AlertReceiver');
   await page.evaluate(() => {
     const state = (window as unknown as { __chatAlertTest: { sounds: number } }).__chatAlertTest;
-    Object.defineProperty(window, 'AudioContext', { configurable: true, value: class {
-      state = 'running'; currentTime = 0; destination = {};
-      resume() { return Promise.resolve(); }
-      createOscillator() { return { type: 'sine', frequency: { value: 0 }, connect() {}, start() { state.sounds++; }, stop() {} }; }
-      createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
-    } });
+    const originalCreateOscillator = AudioContext.prototype.createOscillator;
+    AudioContext.prototype.createOscillator = function (this: AudioContext) {
+      const osc = originalCreateOscillator.call(this);
+      const originalStart = osc.start.bind(osc);
+      osc.start = (when?: number) => {
+        if (Math.abs(osc.frequency.value - 880) < 1) state.sounds++;
+        originalStart(when);
+      };
+      return osc;
+    };
   });
   const sender = await browser.newPage();
   try {
