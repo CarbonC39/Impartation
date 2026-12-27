@@ -16,6 +16,7 @@ import type { ModalHost } from '../../overlay/modalHost';
 import type { ToolStage } from '../../overlay/toolStage';
 import type { ToolWindow } from '../../overlay/toolWindow';
 import type { LoadedClientPlugin } from '../../plugins/loader';
+import { zonePopover, type InteractionSurfaces } from '../surfaces';
 import type { InteractionHandler, ZoneEntry } from '../dispatcher';
 
 interface ResolvedEntryDescriptor {
@@ -27,6 +28,7 @@ interface ResolvedEntryDescriptor {
 
 export interface ExternalPluginInteractionOptions {
   audio?: ClientPluginAudioControls;
+  surfaces?: InteractionSurfaces;
   toolStage?: ToolStage;
   toolWindow?: ToolWindow;
 }
@@ -40,6 +42,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
   private readonly panelId: string;
   private readonly unsubscribeEvent: () => void;
   private current?: Zone;
+  private zoneReachable = true;
   private activeSessionZone?: Zone;
   private connected = true;
   private open = false;
@@ -65,13 +68,21 @@ export class ExternalPluginInteraction implements InteractionHandler {
     const changed = this.current !== zone;
     this.current = zone;
     if (!zone || changed) {
+      this.zoneReachable = Boolean(zone);
       this.open = false;
       this.toolWindowOpen = false;
       this.options.toolStage?.hide(this.modalId);
-      this.modalHost.close(this.modalId);
+      this.closeSurface();
       this.listeners.clear();
     }
     this.entriesChanged();
+  }
+
+  setZoneReachable(reachable: boolean): void {
+    if (this.zoneReachable === reachable) return;
+    this.zoneReachable = reachable;
+    if (!reachable && this.open) this.options.toolStage?.hide(this.modalId);
+    if (reachable && this.open && this.options.surfaces?.isModern()) this.openModal();
   }
 
   zoneEntries(): ZoneEntry[] {
@@ -89,8 +100,8 @@ export class ExternalPluginInteraction implements InteractionHandler {
 
   activateZoneEntry(id: string): void {
     if (id !== this.modalId || !this.current || !this.connected || this.disposed) return;
-    if (this.open || this.toolWindowOpen || this.modalHost.isOpen(this.modalId)) {
-      this.modalHost.close(this.modalId);
+    if (this.open || this.toolWindowOpen || this.isSurfaceOpen()) {
+      this.closeSurface();
     } else {
       this.openModal();
     }
@@ -106,7 +117,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
       this.open = false;
       this.toolWindowOpen = false;
       this.options.toolStage?.hide(this.modalId);
-      this.modalHost.close(this.modalId);
+      this.closeSurface();
       this.listeners.clear();
     }
     this.entriesChanged();
@@ -121,8 +132,21 @@ export class ExternalPluginInteraction implements InteractionHandler {
     this.open = false;
     this.toolWindowOpen = false;
     this.options.toolStage?.hide(this.modalId);
-    this.modalHost.close(this.modalId);
+    this.closeSurface();
     this.listeners.clear();
+  }
+
+  private closeSurface(): void {
+    (this.options.surfaces ?? this.modalHost).close(this.modalId);
+  }
+
+  private isSurfaceOpen(): boolean {
+    return (this.options.surfaces ?? this.modalHost).isOpen(this.modalId);
+  }
+
+  private suppressSurface(suppressed: boolean): void {
+    if (this.options.surfaces) this.options.surfaces.setSuppressed(this.modalId, suppressed);
+    else this.modalHost.setSuppressed(suppressed);
   }
 
   private entriesChanged(): void {
@@ -165,7 +189,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
   }
 
   private handlePluginEvent(event: PluginEventMessage): void {
-    if (this.disposed || !this.open || !this.activeSessionZone) return;
+    if (this.disposed || !this.open || !this.zoneReachable || !this.activeSessionZone) return;
     if (event.pluginId !== this.plugin.descriptor.id) return;
     if (this.current !== this.activeSessionZone) return;
 
@@ -189,16 +213,19 @@ export class ExternalPluginInteraction implements InteractionHandler {
     if (this.disposed || !this.connected || !this.current) return;
     const zone = this.current;
     const entry = this.resolveEntry(zone);
+    const actor = this.room.state?.players.get(this.room.sessionId);
+    const mapId = actor?.mapId;
+    const privateAreaId = actor?.privateAreaId;
     let sessionClosed = false;
     let closeSent = false;
     let activeToolWindowHandle: ClientPluginToolWindowHandle | undefined;
 
-    const isSessionLive = () =>
-      !this.disposed
-      && !sessionClosed
-      && this.connected
-      && this.room.connection.isOpen
-      && this.current === zone;
+    const isSessionLive = () => {
+      const player = this.room.state?.players.get(this.room.sessionId);
+      return !this.disposed && !sessionClosed && this.connected && this.zoneReachable &&
+        this.room.connection.isOpen && this.current === zone &&
+        player?.mapId === mapId && player?.privateAreaId === privateAreaId;
+    };
 
     const cleanupSessionMedia = () => {
       this.options.toolStage?.hide(this.modalId);
@@ -206,8 +233,8 @@ export class ExternalPluginInteraction implements InteractionHandler {
       activeToolWindowHandle = undefined;
       handle?.close();
       this.toolWindowOpen = false;
-      if (this.modalHost.isOpen(this.modalId)) {
-        this.modalHost.setSuppressed(false);
+      if (this.isSurfaceOpen()) {
+        this.suppressSurface(false);
       }
     };
 
@@ -227,7 +254,9 @@ export class ExternalPluginInteraction implements InteractionHandler {
 
     const sendRequest = async (request: PluginRequest): Promise<PluginResponse> => {
       if (!isSessionLive()) {
-        return { ok: false, code: 'DISCONNECTED', message: '当前连接已断开' };
+        return !this.zoneReachable
+          ? { ok: false, code: 'OUT_OF_ZONE', message: '请先走进对应功能区' }
+          : { ok: false, code: 'DISCONNECTED', message: '当前连接已断开' };
       }
       try {
         return await this.room.request('plugin:request', request);
@@ -294,7 +323,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
       } : {}),
       ...(toolWindow ? {
         openToolWindow: toolOptions => {
-          if (!isSessionLive() || !this.modalHost.isOpen(this.modalId)) {
+          if (!isSessionLive() || !this.isSurfaceOpen()) {
             return {
               screen: document.createElement('div'),
               links: document.createElement('div'),
@@ -320,8 +349,8 @@ export class ExternalPluginInteraction implements InteractionHandler {
               try {
                 toolOptions.onClose?.();
               } finally {
-                if (this.modalHost.isOpen(this.modalId)) {
-                  this.modalHost.setSuppressed(false);
+                if (this.isSurfaceOpen()) {
+                  this.suppressSurface(false);
                 }
                 this.entriesChanged();
               }
@@ -342,8 +371,8 @@ export class ExternalPluginInteraction implements InteractionHandler {
                 this.toolWindowOpen = false;
               }
               rawHandle.close();
-              if (this.modalHost.isOpen(this.modalId)) {
-                this.modalHost.setSuppressed(false);
+              if (this.isSurfaceOpen()) {
+                this.suppressSurface(false);
               }
               this.entriesChanged();
             },
@@ -351,14 +380,16 @@ export class ExternalPluginInteraction implements InteractionHandler {
 
           activeToolWindowHandle = scopedHandle;
           this.toolWindowOpen = true;
-          this.modalHost.setSuppressed(true);
+          this.suppressSurface(true);
           this.entriesChanged();
           return scopedHandle;
         },
       } : {}),
     };
 
-    this.modalHost.open({
+    const id = this.plugin.descriptor.id;
+    const placement = id === 'jukebox' || id === 'web' ? zonePopover(zone) : { mode: 'drawer' } as const;
+    (this.options.surfaces ?? this.modalHost).open({
       id: this.modalId,
       panelId: this.panelId,
       title: entry.title,
@@ -412,7 +443,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
         this.options.toolStage?.hide(this.modalId);
         this.entriesChanged();
       },
-    });
+    }, placement, zone);
     this.entriesChanged();
   }
 }

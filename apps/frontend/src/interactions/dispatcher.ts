@@ -7,6 +7,9 @@ export interface InteractionHandler {
   setZone(zone: Zone | undefined): void;
   setConnected(value: boolean): void;
   dispose(): void;
+  refreshContext?(): void;
+  setZoneReachable?(reachable: boolean): void;
+  closeDropdown?(): boolean;
   zoneEntries?(): ZoneEntry[];
   activateZoneEntry?(id: string): void;
   onZoneEntriesChanged?(listener: () => void): void;
@@ -55,6 +58,39 @@ export class InteractionDispatcher implements InteractionHandler {
       this.renderEntries();
       return true;
     }
+    return false;
+  }
+
+  supportsZone(zone: Zone): boolean {
+    return Boolean(this.registry.get(zone.kind));
+  }
+
+  activateZone(zone: Zone): boolean {
+    const handler = this.registry.get(zone.kind);
+    if (!handler || !this.connected || this.disposed || !this.zones.includes(zone)) return false;
+    if (this.selected.get(handler) !== zone) {
+      handler.setZone(undefined);
+      this.selected.set(handler, zone);
+      handler.setZone(zone);
+    }
+    const entry = handler.zoneEntries?.().find(item => !item.disabled);
+    if (!entry || !handler.activateZoneEntry) return false;
+    handler.activateZoneEntry(entry.id);
+    this.renderEntries();
+    return true;
+  }
+
+  activateContext(kind: string, id: string): void {
+    if (this.connected && !this.disposed) this.registry.get(kind)?.activateZoneEntry?.(id);
+  }
+
+  refreshContext(): void {
+    for (const handler of new Set(this.registry.values())) handler.refreshContext?.();
+    this.renderEntries();
+  }
+
+  closeDropdown(): boolean {
+    for (const handler of new Set(this.registry.values())) if (handler.closeDropdown?.()) return true;
     return false;
   }
 
@@ -239,8 +275,11 @@ export class InteractionDispatcher implements InteractionHandler {
   }
 
   setZone(zone: Zone | undefined) { this.setZones(zone ? [zone] : []); }
-  setZones(zones: Zone[]) {
-    if (zones.length === this.zones.length && zones.every((zone, index) => zone === this.zones[index])) return;
+  setZones(zones: Zone[], reachableZones = zones) {
+    if (zones.length === this.zones.length && zones.every((zone, index) => zone === this.zones[index])) {
+      this.syncZoneReachability(reachableZones);
+      return;
+    }
     this.zones = zones;
     for (const handler of new Set(this.registry.values())) {
       const previous = this.selected.get(handler);
@@ -253,8 +292,14 @@ export class InteractionDispatcher implements InteractionHandler {
         handler.setZone(next);
       } else this.selected.delete(handler);
     }
+    this.syncZoneReachability(reachableZones);
     this.renderEntries();
   }
+
+  private syncZoneReachability(reachableZones: Zone[]) {
+    for (const [handler, zone] of this.selected) handler.setZoneReachable?.(reachableZones.includes(zone));
+  }
+
   setConnected(value: boolean) {
     this.connected = value;
     for (const handler of new Set(this.registry.values())) handler.setConnected(value);

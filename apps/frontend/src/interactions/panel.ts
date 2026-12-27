@@ -1,6 +1,8 @@
 import type { Room } from '@colyseus/sdk';
 import type { InteractionResult, SpaceProtocol, Zone } from '@impartation/shared';
 import type { ModalControls, ModalHost, ModalSize } from '../overlay/modalHost';
+import type { SurfacePlacement } from '../overlay/surfaceHost';
+import type { InteractionSurfaces } from './surfaces';
 import type { InteractionHandler, ZoneEntry } from './dispatcher';
 
 export function element<T extends HTMLElement>(id: string): T {
@@ -16,6 +18,7 @@ export interface ModalInteractionConfig {
   title: string;
   panelId: string;
   size?: ModalSize;
+  modernPlacement?: (zone: Zone) => SurfacePlacement;
 }
 
 export abstract class ModalInteraction implements InteractionHandler {
@@ -35,7 +38,7 @@ export abstract class ModalInteraction implements InteractionHandler {
 
   constructor(
     protected room: Room<SpaceProtocol>,
-    protected modalHost: ModalHost,
+    protected modalHost: ModalHost | InteractionSurfaces,
     private config: ModalInteractionConfig,
   ) {
     room.onStateChange(this.renderState);
@@ -135,6 +138,7 @@ export abstract class ModalInteraction implements InteractionHandler {
 
   private openModal() {
     if (this.disposed || !this.connected || !this.current) return;
+    const zone = this.current;
     this.modalHost.open({
       id: this.config.id,
       panelId: this.config.panelId,
@@ -166,7 +170,7 @@ export abstract class ModalInteraction implements InteractionHandler {
         this.modalControls = undefined;
         this.entriesChanged();
       },
-    });
+    }, this.config.modernPlacement?.(zone), zone);
     this.entriesChanged();
   }
 }

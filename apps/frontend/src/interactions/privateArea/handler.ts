@@ -1,6 +1,6 @@
 import type { Room } from '@colyseus/sdk';
 import type { PrivateAreaOperationInput, SpaceProtocol, Zone } from '@impartation/shared';
-import type { ModalControls, ModalHost } from '../../overlay/modalHost';
+import type { ModalControls, ModalHost, ModalOpenOptions } from '../../overlay/modalHost';
 import type { InteractionHandler, ZoneEntry } from '../dispatcher';
 
 /**
@@ -40,9 +40,18 @@ export class PrivateAreaInteraction implements InteractionHandler {
   private selected = '';
   private lastEntrySignature = '';
   private entriesChanged = () => {};
+  private readonly ui = new AbortController();
+  private closePopover?: () => void;
+  private popoverContext?: string;
   private readonly renderState = () => this.render();
 
-  constructor(private room: Room<SpaceProtocol>, private modalHost: ModalHost) {
+  constructor(private room: Room<SpaceProtocol>, private modalHost: ModalHost,
+    private hud?: { pill: HTMLButtonElement; popover: HTMLElement }) {
+    hud?.pill.addEventListener('click', () => {
+      if (this.closePopover) this.closeDropdown();
+      else this.openModal();
+      hud.pill.blur();
+    }, { signal: this.ui.signal });
     room.onStateChange(this.renderState);
     this.render();
   }
@@ -50,7 +59,8 @@ export class PrivateAreaInteraction implements InteractionHandler {
   private getMemberships() {
     const player = this.room.state?.players.get(this.room.sessionId);
     const areas = player && this.room.state.privateAreas.get(player.mapId)?.areas;
-    const memberships = [...(areas?.entries() ?? [])].filter(([, area]) => area.members.get(this.room.sessionId) === true);
+    const memberships = [...(areas?.entries() ?? [])].filter(([id, area]) =>
+      area.members.get(this.room.sessionId) === true && (!this.hud || id === player?.privateAreaId));
     return { player, areas, memberships };
   }
 
@@ -66,7 +76,7 @@ export class PrivateAreaInteraction implements InteractionHandler {
     if (this.disposed || !this.connected) return;
     const { memberships } = this.getMemberships();
     if (!memberships.length) return;
-    this.modalHost.open({
+    const options: ModalOpenOptions = {
       id: 'privateArea',
       panelId: 'private-area-panel',
       title: '私密区域',
@@ -108,7 +118,8 @@ export class PrivateAreaInteraction implements InteractionHandler {
         add.textContent = '添加成员';
 
         controlsRow.append(lock, inviteLabel, add);
-        container.append(sessionLabel, members, controlsRow);
+        if (!this.hud) container.append(sessionLabel);
+        container.append(members, controlsRow);
         body.append(container);
 
         const controller = new AbortController();
@@ -144,13 +155,59 @@ export class PrivateAreaInteraction implements InteractionHandler {
         const { memberships: currentMemberships } = this.getMemberships();
         this.notifyEntriesIfChanged(currentMemberships.length > 0);
       },
-    });
+    };
+    if (!this.hud) {
+      this.modalHost.open(options);
+    } else {
+      const { pill, popover } = this.hud;
+      const { player } = this.getMemberships();
+      this.popoverContext = player && JSON.stringify([player.mapId, player.privateAreaId]);
+      const status = popover.ownerDocument.createElement('p');
+      status.setAttribute('role', 'status');
+      status.hidden = true;
+      popover.hidden = false;
+      pill.setAttribute('aria-expanded', 'true');
+      const cleanup = options.mount(popover, {
+        setTitle() {},
+        setSubtitle() {},
+        setStatus: text => { status.textContent = text; status.hidden = !text; },
+        close: () => this.closeDropdown(),
+      });
+      popover.append(status);
+      this.closePopover = () => {
+        cleanup?.();
+        popover.replaceChildren();
+        popover.hidden = true;
+        pill.setAttribute('aria-expanded', 'false');
+        options.onClose?.();
+      };
+    }
     this.notifyEntriesIfChanged(true);
+  }
+
+  closeDropdown(): boolean {
+    const close = this.closePopover;
+    if (!close) return false;
+    this.closePopover = undefined;
+    this.popoverContext = undefined;
+    close();
+    return true;
   }
 
   private render() {
     if (this.disposed) return;
     const { player, areas, memberships } = this.getMemberships();
+    if (this.hud) {
+      const area = memberships[0]?.[1];
+      const { pill } = this.hud;
+      pill.hidden = !area || !this.connected || !player?.connected;
+      if (pill.hidden || this.popoverContext !== JSON.stringify([player?.mapId, player?.privateAreaId])) this.closeDropdown();
+      if (area) {
+        const entered = [...area.members.values()].filter(Boolean).length;
+        const label = `${area.locked ? '🔒 已锁定' : '🔓 私密房'} · ${entered}人`;
+        if (pill.textContent !== label) pill.textContent = label;
+      }
+    }
     if (!memberships.length) {
       this.selected = '';
       if (this.open || this.modalHost.isOpen('privateArea')) {
@@ -213,7 +270,7 @@ export class PrivateAreaInteraction implements InteractionHandler {
   }
 
   zoneEntries(): ZoneEntry[] {
-    if (this.disposed) return [];
+    if (this.disposed || this.hud) return [];
     const { memberships } = this.getMemberships();
     return memberships.length > 0
       ? [{
@@ -252,6 +309,9 @@ export class PrivateAreaInteraction implements InteractionHandler {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.ui.abort();
+    this.closeDropdown();
+    if (this.hud) this.hud.pill.hidden = true;
     this.entriesChanged = () => {};
     this.room.onStateChange.remove(this.renderState);
     this.open = false;

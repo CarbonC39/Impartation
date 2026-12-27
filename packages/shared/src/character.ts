@@ -31,6 +31,7 @@ export function isCharacterAction(value: string): value is CharacterActionName {
 }
 export const activateActionSchema = z.object({
   action: z.string().trim().pipe(characterActionSchema), animated: z.boolean().default(false),
+  anchorId: z.string().trim().min(1).max(128).optional(),
 });
 export type ActivateActionInput = z.input<typeof activateActionSchema>;
 export type ActivateAction = z.output<typeof activateActionSchema>;

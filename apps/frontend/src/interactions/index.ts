@@ -11,11 +11,17 @@ import { PortalInteraction } from './portal/handler';
 import { VariantSelectorInteraction } from './variantSelector/handler';
 import { PrivateAreaInteraction } from './privateArea/handler';
 import { WardrobeInteraction } from './wardrobe/handler';
-import { AttachmentInteraction } from './attachment/handler';
+import type { InteractionSurfaces } from './surfaces';
+import { AttachmentInteraction, type AttachmentFeedback } from './attachment/handler';
 import { ExternalPluginInteraction } from './plugin/handler';
 
 export interface InteractionHostDeps {
   modalHost: ModalHost;
+  surfaces?: InteractionSurfaces;
+  attachmentFeedback?: AttachmentFeedback;
+  privateRoomHud?: { pill: HTMLButtonElement; popover: HTMLElement };
+  pomodoroHud?: HTMLElement;
+  pulsePlaced?: (targetId: string, variant: string) => void;
   audio?: ClientPluginAudioControls;
   pluginAudio?: (pluginId: string) => ClientPluginAudioControls;
   toolStage?: ToolStage;
@@ -35,15 +41,16 @@ export function createInteractions(
   const registry = new InteractionRegistry<InteractionHandler>();
   if (deps) {
     registry
-      .register('board', new BoardInteraction(room, deps.modalHost))
-      .register('pomodoro', new PomodoroInteraction(room, deps.modalHost, deps.pomodoroDurations))
+      .register('board', new BoardInteraction(room, deps.surfaces ?? deps.modalHost))
+      .register('pomodoro', new PomodoroInteraction(room, deps.modalHost, deps.pomodoroDurations, deps.surfaces, deps.pomodoroHud))
       .register('Portal', new PortalInteraction(room))
-      .register('attachment', new AttachmentInteraction(room, deps.modalHost))
-      .register('privateArea', new PrivateAreaInteraction(room, deps.modalHost))
+      .register('attachment', new AttachmentInteraction(room, deps.modalHost, deps.attachmentFeedback))
+      .register('privateArea', new PrivateAreaInteraction(room, deps.modalHost, deps.privateRoomHud))
       .register('wardrobe', new WardrobeInteraction(deps.openWardrobe, deps.modalHost))
-      .register('variantSelector', new VariantSelectorInteraction(room, deps.world, deps.modalHost));
+      .register('variantSelector', new VariantSelectorInteraction(room, deps.world, deps.modalHost, deps.surfaces, deps.pulsePlaced));
     for (const plugin of deps.plugins ?? []) {
       const handler = new ExternalPluginInteraction(room, deps.modalHost, plugin, {
+        surfaces: deps.surfaces,
         audio: deps.pluginAudio?.(plugin.descriptor.id) ?? deps.audio,
         toolStage: deps.toolStage,
         toolWindow: deps.toolWindow,

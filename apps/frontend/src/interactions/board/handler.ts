@@ -1,5 +1,6 @@
 import type { Room } from '@colyseus/sdk';
 import { boardPostSchema, type SpaceProtocol, type Zone } from '@impartation/shared';
+import type { InteractionSurfaces } from '../surfaces';
 import type { ModalControls, ModalHost } from '../../overlay/modalHost';
 import { ModalInteraction } from '../panel';
 
@@ -17,13 +18,14 @@ export class BoardInteraction extends ModalInteraction {
   private mountedView?: MountedBoardView;
   private notesKey = '';
 
-  constructor(room: Room<SpaceProtocol>, modalHost: ModalHost) {
+  constructor(room: Room<SpaceProtocol>, modalHost: ModalHost | InteractionSurfaces) {
     super(room, modalHost, {
       id: 'board',
       label: '留言板',
       icon: 'board',
       title: '留言板',
       panelId: 'board-panel',
+      modernPlacement: () => ({ mode: 'drawer' }),
       size: 'md',
     });
   }

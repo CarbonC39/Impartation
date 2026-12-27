@@ -49,6 +49,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private statusRates = new Map<string, { tokens: number; updatedAt: number }>();
   private typingUntil = new Map<string, number>();
   private lastInteraction = new Map<string, number>();
+  private lastVariantChange = new Map<string, number>();
   private readonly presenceTracker = new PresenceTracker({
     emit: (event, excludeSessionId) => {
       for (const client of this.clients) {
@@ -77,6 +78,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     },
     onPositionChanged: sessionId => this.pluginHost?.syncPlayerSubscriptions(sessionId),
     throttle: client => this.throttleInteraction(client),
+    throttleVariant: client => this.throttleInteraction(client, this.lastVariantChange, 180),
   });
 
   // Matchmaking normally skips full rooms before instance onAuth can run. Free the
@@ -309,10 +311,10 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     return this.throttleInteraction(client);
   }
 
-  private throttleInteraction(client: SpaceClient): string | undefined {
+  private throttleInteraction(client: SpaceClient, lastRequest = this.lastInteraction, cooldownMs = 500): string | undefined {
     const now = Date.now();
-    if (now - (this.lastInteraction.get(client.sessionId) ?? 0) < 500) return '操作过快，请稍后重试';
-    this.lastInteraction.set(client.sessionId, now);
+    if (now - (lastRequest.get(client.sessionId) ?? 0) < cooldownMs) return '操作过快，请稍后重试';
+    lastRequest.set(client.sessionId, now);
   }
 
   onCreate(options: { spaceId: string }) {
@@ -499,6 +501,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.statusRates.delete(sessionId);
     this.typingUntil.delete(sessionId);
     this.lastInteraction.delete(sessionId);
+    this.lastVariantChange.delete(sessionId);
     this.connectionGenerations.delete(sessionId);
     spaceQueue.seatChanged(this.state.spaceId, SpaceRoom.isAvailable(this.state.spaceId));
   }

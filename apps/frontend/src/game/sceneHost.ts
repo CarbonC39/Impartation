@@ -100,6 +100,8 @@ export class SceneHost {
         connected: () => isCurrent() && hooks.connected(),
         zoneChanged: id => { if (isCurrent()) hooks.zoneChanged(id); },
         activate: () => { if (isCurrent()) hooks.activate(); },
+        onTargetHover: target => { if (isCurrent()) hooks.onTargetHover?.(target); },
+        onTargetClick: target => { if (isCurrent()) hooks.onTargetClick?.(target); },
         ...(hooks.onRenderSync ? {
           onRenderSync: (camera, ownAnchor, playerAnchors) => {
             if (isCurrent()) hooks.onRenderSync?.(camera, ownAnchor, playerAnchors);

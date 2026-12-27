@@ -5,6 +5,12 @@ import type { InteractionHandler, ZoneEntry } from '../dispatcher';
 import { element } from '../panel';
 import { animateIconIn, animateIconOut, animateEntryLayout } from '../entryMotion';
 
+export interface AttachmentFeedback {
+  isModern(): boolean;
+  confirm(zone: Zone): void;
+  whisper(zone: Zone, message: string): void;
+}
+
 interface MountedAttachmentView {
   availability: HTMLParagraphElement;
   take: HTMLButtonElement;
@@ -25,7 +31,7 @@ export class AttachmentInteraction implements InteractionHandler {
   private entriesChangedListener = () => {};
   private readonly renderState = () => this.render();
 
-  constructor(private room: Room<SpaceProtocol>, private modalHost: ModalHost) {
+  constructor(private room: Room<SpaceProtocol>, private modalHost: ModalHost, private feedback?: AttachmentFeedback) {
     room.onStateChange(this.renderState);
     this.clear.addEventListener('click', () => { void this.run('clear'); }, { signal: this.controller.signal });
     this.render();
@@ -130,6 +136,9 @@ export class AttachmentInteraction implements InteractionHandler {
 
   private async run(action: 'take' | 'clear') {
     if (!this.connected || this.pending || this.disposed || (action === 'take' && !this.zone)) return;
+    const zone = this.zone;
+    const direct = action === 'take' && zone && this.feedback?.isModern();
+    if (direct) this.feedback?.confirm(zone);
     this.pending = true;
     this.mountedView?.controls.setStatus('');
     this.render();
@@ -137,9 +146,16 @@ export class AttachmentInteraction implements InteractionHandler {
       const result = action === 'take'
         ? await this.room.request('takeAttachment', { sourceId: this.zone!.id })
         : await this.room.request('clearAttachment', {});
-      if (!this.disposed) this.mountedView?.controls.setStatus(result.message);
+      if (!this.disposed && (action === 'clear' || this.zone === zone)) {
+        this.mountedView?.controls.setStatus(result.message);
+        if (direct && !result.ok) this.feedback?.whisper(zone, result.message === '附件已被取走' ? '已被他人取走' : result.message);
+      }
     } catch {
-      if (!this.disposed) this.mountedView?.controls.setStatus('操作失败，请检查连接后重试');
+      if (!this.disposed && this.zone === zone) {
+        const message = '操作失败，请检查连接后重试';
+        this.mountedView?.controls.setStatus(message);
+        if (direct) this.feedback?.whisper(zone, message);
+      }
     } finally {
       this.pending = false;
       if (!this.disposed) this.render();
@@ -174,7 +190,9 @@ export class AttachmentInteraction implements InteractionHandler {
 
   activateZoneEntry(id: string) {
     if (id !== 'attachment' || !this.zone || !this.connected || this.disposed) return;
-    if (this.open || this.modalHost.isOpen('attachment')) {
+    if (this.feedback?.isModern()) {
+      void this.run('take');
+    } else if (this.open || this.modalHost.isOpen('attachment')) {
       this.modalHost.close('attachment');
     } else {
       this.openModal();

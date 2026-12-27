@@ -190,6 +190,26 @@ test('wrong-facing selectors allow free sit; correctly-facing occupied selectors
   assert.equal(objects.get('92')?.variant, '', 'free sit releases the prior selector and restores its target');
 });
 
+test('an explicit sit selects the requested overlapping chair and checks reach and occupancy', async () => {
+  const alice = await connect('PickAlice');
+  const bob = await connect('PickBob');
+  const room = roomFor(alice);
+  const a = room.state.players.get(alice.sessionId)!;
+  const b = room.state.players.get(bob.sessionId)!;
+  a.x = 79; a.y = 68; a.facing = 'up';
+  assert.equal((await alice.request('activateAction', { action: 'sit', anchorId: '21' })).ok, false);
+  assert.equal((await alice.request('activateAction', { action: 'sit', anchorId: '22' })).ok, true);
+  assert.deepEqual([a.actionTargetId, a.facing], ['22', 'down']);
+  assert.equal((await alice.request('selectVariant', { selectorId: '22', variant: null })).ok, true,
+    'sitting should not rate-limit the first desk choice');
+  assert.equal((await alice.request('selectVariant', { selectorId: '22', variant: 'book' })).ok, false,
+    'rapid desk changes still have a server rate limit');
+  b.x = 79; b.y = 68;
+  assert.equal((await bob.request('activateAction', { action: 'sit', anchorId: '22' })).ok, false);
+  assert.equal((await bob.request('activateAction', { action: 'sit', anchorId: '20' })).ok, true);
+  assert.equal(b.actionTargetId, '20');
+});
+
 test('single variant applies directly; moving, drop and map transfer free claims immediately', async () => {
   const alice = await connect('Alice'); const room = roomFor(alice); const player = room.state.players.get(alice.sessionId)!;
   const objects = room.state.worldObjects.get('home')!.objects;

@@ -1,10 +1,14 @@
-import { currentZones } from '@impartation/shared';
+import { currentZones, type RegisteredMap, type Player, type Zone } from '@impartation/shared';
 import { Client, CloseCode, type Room } from '@colyseus/sdk';
 import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, DEFAULT_CLIENT_CONFIG, appearanceSchema, joinSchema, chatSchema, clientConfigSchema, parseChatEmotes, pomodoroDurationsByResource, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
 import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
 import { drawAppearancePreview } from './appearancePreview';
 import { createInteractions } from './interactions';
+import { FeelLabStore, approachCueModes, promptStyleModes, surfaceStyleModes, type FeelLabConfig } from './interactions/feelLab';
+import { FocusTracker, distanceToArea, isTargetReachable, zoneAnchorPoint, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
+import { WorldPrompts } from './interactions/worldPrompts';
+import { InteractionSurfaces } from './interactions/surfaces';
 import type { InteractionDispatcher } from './interactions/dispatcher';
 import { loadProfile, saveProfile, type Profile } from './identity';
 import { mountAccounts } from './accounts';
@@ -34,6 +38,7 @@ import { OccupancyPoller } from './occupancy';
 import { SceneHost } from './game/sceneHost';
 import { WorldOverlayHost } from './overlay/worldOverlayHost';
 import { ModalHost } from './overlay/modalHost';
+import { SurfaceHost } from './overlay/surfaceHost';
 import { InputRouter } from './overlay/inputRouter';
 import { ToolStage } from './overlay/toolStage';
 import { ToolWindow } from './overlay/toolWindow';
@@ -59,6 +64,12 @@ const messageInput = element<HTMLInputElement>('message');
 const messages = element<HTMLOListElement>('messages');
 const sceneHost = new SceneHost('game');
 const worldOverlayHost = new WorldOverlayHost(element('world-overlay'));
+const feelLab = new FeelLabStore();
+const focusTracker = new FocusTracker();
+const worldPrompts = new WorldPrompts(worldOverlayHost, element<HTMLButtonElement>('world-caption'), activateTarget);
+let primaryTarget: TargetCandidate | undefined;
+let hoveredTarget: TargetCandidate | undefined;
+let surfaceAudience: { zone: Zone; areaId: string } | undefined;
 const zoneEntriesElement = document.createElement('div');
 zoneEntriesElement.id = 'zone-entries';
 zoneEntriesElement.className = 'zone-entries world-prompt-entries';
@@ -412,6 +423,8 @@ function showScreen(id: string) {
       }
     }
   } else {
+    resetTargeting();
+    closeInteractionSurfaces();
     emotePicker.close();
     emoteAutocomplete.close();
     emoteBubbles.clearAll();
@@ -660,7 +673,12 @@ const identityReady = accounts.ready.then(value => { currentProfile = value; if 
 
 function setConnected(value: boolean) {
   connected = value;
-  if (!value) { touchPad.clear(); resetTyping(); }
+  if (!value) {
+    touchPad.clear();
+    resetTyping();
+    resetTargeting();
+    closeInteractionSurfaces();
+  }
   voice?.setConnected(value);
   send.disabled = !value;
   messageInput.disabled = !value;
@@ -792,21 +810,100 @@ function loadClientConfig() {
 
 loadClientConfig();
 
-function shouldShowWorldPrompt(): boolean {
-  return document.body.classList.contains('map-open')
-    && !modalHost.isOpen()
-    && !toolWindow.isOpen()
-    && Boolean(latestOwnAnchor)
-    && Boolean(interactions?.hasEntries());
+function isMapOpen(): boolean {
+  return document.body.classList.contains('map-open');
 }
+
+function shouldShowWorldPrompt(): boolean {
+  return feelLab.get().surfaceStyle === 'legacy-modal'
+    && isMapOpen() && connected && !modalHost.isOpen() && !toolWindow.isOpen()
+    && Boolean(latestOwnAnchor) && Boolean(interactions?.hasEntries());
+}
+
 function syncWorldPromptVisibility(): void {
-  const visible = shouldShowWorldPrompt();
   worldOverlayHost.updateAnchor('zone-prompt', {
     ...(latestOwnAnchor ? { worldX: latestOwnAnchor.x, worldY: latestOwnAnchor.y } : {}),
     offsetY: room && emoteBubbles.hasActive(room.sessionId) ? -82 : -12,
-    hidden: !visible,
+    hidden: !shouldShowWorldPrompt(),
   });
+
+  const config = feelLab.get();
+  const modern = config.surfaceStyle === 'modern' && isMapOpen() && connected && !travelPending
+    && !modalHost.isOpen() && !toolWindow.isOpen();
+  const openZone = interactionSurfaces.activeZone();
+  const promptTarget = primaryTarget?.kind === 'zone' && primaryTarget.zone === openZone ? undefined : primaryTarget;
+  worldPrompts.render(modern ? config.promptStyle : undefined, promptTarget, hoveredTarget);
   worldOverlayHost.sync();
+}
+
+function resetTargeting(): void {
+  focusTracker.reset();
+  primaryTarget = undefined;
+  hoveredTarget = undefined;
+  worldPrompts.clear();
+  sceneHost.activeScene?.setHighlightedTarget(undefined, false);
+}
+
+function closeInteractionSurfaces(): void {
+  surfaceAudience = undefined;
+  surfaceHost.close();
+  interactions?.closeDropdown();
+}
+
+function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined): void {
+  const scene = sceneHost.activeScene;
+  if (!scene || !player || player.mapId !== entry.id || sceneHost.currentMapId !== entry.id || !isMapOpen()) {
+    interactions?.setZones([]);
+    return;
+  }
+  const zones = currentZones(entry.world, player);
+  let surfaceZones = zones;
+  const activeZone = interactionSurfaces.activeZone();
+  if (activeZone) {
+    surfaceAudience ??= { zone: activeZone, areaId: player.privateAreaId };
+    const canRetain = connected && surfaceAudience.zone === activeZone &&
+      surfaceAudience.areaId === player.privateAreaId && entry.world.zones.includes(activeZone);
+    const inZone = zones.includes(activeZone);
+    const padding = feelLab.get().leavePaddingTiles * entry.world.tileSize;
+    if (!canRetain || (!inZone && (toolWindow.isOpen() || padding === 0 || distanceToArea(activeZone, player) > padding))) {
+      surfaceHost.close(undefined, canRetain && !toolWindow.isOpen());
+    } else if (!inZone) {
+      // Keep the shell mounted during the exit buffer. Exact reach still gates activation and server requests.
+      surfaceZones = [...zones, activeZone];
+    }
+  }
+  interactions?.setZones(surfaceZones, zones);
+
+  if (!connected || !player.connected || travelPending) return;
+  const config = feelLab.get();
+  const targets = scene.targets.filter(target => target.kind === 'seat' || interactions?.supportsZone(target.zone));
+  const focus = focusTracker.update(targets, player, entry.world.tileSize, performance.now(), config);
+  primaryTarget = focus.primaryTarget;
+  const motion = config.approachCue;
+  const bounceKey = focus.shouldBounceTarget?.visualKey;
+  if (bounceKey && (motion === 'hop' || motion === 'squash')) scene.pulseTarget(bounceKey, motion);
+  scene.setHighlightedTarget(primaryTarget?.visualKey, config.extraGlow || motion === 'glow');
+}
+
+function activateTarget(target: TargetCandidate, whisperIfDistant = true): boolean {
+  const activeRoom = room;
+  const player = activeRoom?.state?.players.get(activeRoom.sessionId);
+  const entry = worldRegistry?.maps.find(map => map.id === sceneHost.currentMapId);
+  if (!connected || travelPending || !activeRoom?.connection.isOpen || !player?.connected || !entry ||
+      player.mapId !== entry.id || !inputRouter.canReceiveMapInput() || !sceneHost.activeScene?.targets.includes(target)) return false;
+  if (target.kind === 'seat' && player.action === 'sit' && player.actionTargetId === target.seat.id && target.seat.kind === 'variantSelector') {
+    interactions?.activateContext('variantSelector', 'variant-selector');
+    return true;
+  }
+  if (!isTargetReachable(target, player, entry.world.tileSize)) {
+    if (whisperIfDistant) worldPrompts.showWhisper(target.anchor, '再走近一点', 1400);
+    return false;
+  }
+  if (target.kind === 'seat') {
+    void actions?.activateAction({ action: 'sit', anchorId: target.seat.id });
+    return true;
+  }
+  return interactions?.activateZone(target.zone) ?? false;
 }
 const toolStage = new ToolStage();
 const toolWindow = new ToolWindow({
@@ -833,6 +930,14 @@ const modalHost = new ModalHost(element('game-modal-host'), {
     audioMixer.playSfx('modalClose');
     syncWorldPromptVisibility();
   },
+});
+const surfaceHost = new SurfaceHost(worldOverlayHost, element('interaction-drawer-host'));
+const interactionSurfaces = new InteractionSurfaces(feelLab, modalHost, surfaceHost);
+surfaceHost.onStateChange(() => {
+  const zone = interactionSurfaces.activeZone();
+  const areaId = room?.state?.players.get(room.sessionId)?.privateAreaId;
+  surfaceAudience = zone && areaId !== undefined ? { zone, areaId } : undefined;
+  syncWorldPromptVisibility();
 });
 const emoteBubbles = new EmoteBubbleManager({
   overlayHost: worldOverlayHost,
@@ -880,14 +985,15 @@ const emotePicker = new EmotePickerController({
 });
 setZenMode(zenMode);
 const inputRouter = new InputRouter({
-  isMapOpen: () => document.body.classList.contains('map-open'),
+  isMapOpen,
   isModalOpen: () => modalHost.isBlockingMapInput(),
   closeToolWindow: () => toolWindow.close(),
   closeModal: () => modalHost.close(),
+  closeSurface: () => interactions?.closeDropdown() || surfaceHost.close(),
   closeAuxiliaryLayers: () => {
     if (emoteAutocomplete.close()) return true;
     if (emotePicker.close()) return true;
-    let closed = false;
+    let closed = closeFeelLabPanel();
     if (!settingsPanel.hidden) {
       settingsPanel.hidden = true;
       settingsToggle.setAttribute('aria-expanded', 'false');
@@ -904,10 +1010,67 @@ const inputRouter = new InputRouter({
     }
     return closed;
   },
-  activatePrimaryEntry: () => interactions?.activatePrimaryEntry() ?? false,
+  activatePrimaryEntry: () => {
+    if (primaryTarget?.kind === 'seat') return activateTarget(primaryTarget, false);
+    if (interactionSurfaces.isModern()) return Boolean(primaryTarget && activateTarget(primaryTarget, false));
+    return interactions?.activatePrimaryEntry() ?? false;
+  },
   activateFallbackAction: () => { void actions?.activate(); },
   focusMapCanvas: () => { sceneHost.getCanvas()?.focus(); },
 });
+const feelLabToggle = element<HTMLButtonElement>('feel-lab-toggle');
+const feelLabPanel = element('feel-lab-panel');
+const feelApproach = element<HTMLSelectElement>('feel-approach-cue');
+const feelExtraGlow = element<HTMLInputElement>('feel-extra-glow');
+const feelPrompt = element<HTMLSelectElement>('feel-prompt-style');
+const feelDwell = element<HTMLSelectElement>('feel-dwell-ms');
+const feelLeave = element<HTMLSelectElement>('feel-leave-padding');
+const feelSurface = element<HTMLSelectElement>('feel-surface-style');
+let displayedSurfaceStyle = feelLab.get().surfaceStyle;
+
+function closeFeelLabPanel(): boolean {
+  if (feelLabPanel.hidden) return false;
+  feelLabPanel.hidden = true;
+  feelLabToggle.setAttribute('aria-expanded', 'false');
+  return true;
+}
+
+function renderFeelLab(config: Readonly<FeelLabConfig>): void {
+  feelApproach.value = config.approachCue;
+  feelExtraGlow.checked = config.extraGlow;
+  feelPrompt.value = config.promptStyle;
+  feelDwell.value = String(config.dwellMs);
+  feelLeave.value = String(config.leavePaddingTiles);
+  feelSurface.value = config.surfaceStyle;
+  if (displayedSurfaceStyle !== config.surfaceStyle) {
+    displayedSurfaceStyle = config.surfaceStyle;
+    closeInteractionSurfaces();
+    toolWindow.close();
+    modalHost.close();
+    interactions?.refreshContext();
+  }
+  syncWorldPromptVisibility();
+}
+
+feelLabToggle.addEventListener('click', () => {
+  if (!closeFeelLabPanel()) {
+    feelLabPanel.hidden = false;
+    feelLabToggle.setAttribute('aria-expanded', 'true');
+  }
+  feelLabToggle.blur();
+});
+feelApproach.addEventListener('change', () => feelLab.update({ approachCue: approachCueModes.find(mode => mode === feelApproach.value) }));
+feelExtraGlow.addEventListener('change', () => feelLab.update({ extraGlow: feelExtraGlow.checked }));
+feelPrompt.addEventListener('change', () => feelLab.update({ promptStyle: promptStyleModes.find(mode => mode === feelPrompt.value) }));
+feelDwell.addEventListener('change', () => feelLab.update({ dwellMs: Number(feelDwell.value) }));
+feelLeave.addEventListener('change', () => feelLab.update({ leavePaddingTiles: Number(feelLeave.value) }));
+feelSurface.addEventListener('change', () => feelLab.update({ surfaceStyle: surfaceStyleModes.find(mode => mode === feelSurface.value) }));
+feelLabPanel.addEventListener('change', event => {
+  if (event.target instanceof HTMLSelectElement) event.target.blur();
+});
+element('feel-reset').addEventListener('click', () => feelLab.reset());
+feelLab.subscribe(renderFeelLab);
+renderFeelLab(feelLab.get());
 mapNavigationToggle.addEventListener('click', () => {
   mapNavigationPanel.hidden = !mapNavigationPanel.hidden;
   mapNavigationToggle.setAttribute('aria-expanded', String(!mapNavigationPanel.hidden));
@@ -971,6 +1134,9 @@ function cleanup() {
   renderMapNavigation();
   stopInteractionEntries?.();
   stopInteractionEntries = undefined;
+  resetTargeting();
+  closeInteractionSurfaces();
+  closeFeelLabPanel();
   interactions?.dispose();
   musicController.setMapBgm(null);
   musicController.clearAllPluginTracks();
@@ -1103,11 +1269,8 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       const mapEntry = player?.mapId
         ? worldRegistry?.maps.find(map => map.id === player.mapId)
         : undefined;
-      interactions?.setZones(
-        player && mapEntry && sceneHost.currentMapId === mapEntry.id
-          ? currentZones(mapEntry.world, player)
-          : [],
-      );
+      if (mapEntry) syncInteractionTargets(mapEntry, player);
+      else interactions?.setZones([]);
     };
     // These callbacks must exist before waiting for state or loading map assets.
     const stopWatch = watchConnection(joinedRoom, {
@@ -1188,11 +1351,28 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     toolStage.attachRoom(room, id => voice?.isSpeaking(id) ?? false);
     interactions = createInteractions(room, {
       modalHost,
+      surfaces: interactionSurfaces,
+      privateRoomHud: {
+        pill: element<HTMLButtonElement>('private-room-pill'), popover: element('private-room-popover'),
+      },
+      pomodoroHud: element('pomodoro-pinned-hud'),
+      pulsePlaced: (id, variant) => sceneHost.activeScene?.pulsePlacedItem(id, variant),
+      attachmentFeedback: {
+        isModern: () => interactionSurfaces.isModern(),
+        confirm: zone => {
+          audioMixer.playSfx('uiClick');
+          sceneHost.activeScene?.pulseTarget(zoneVisualKey(zone.id), 'tap');
+        },
+        whisper: (zone, message) => worldPrompts.showWhisper(zoneAnchorPoint(zone), message, 1600),
+      },
       pluginAudio: pluginId => musicController.pluginControls(pluginId),
       toolStage,
       toolWindow,
       entriesContainer: zoneEntriesElement,
-      world: () => worldRegistry?.maps.find(map => map.id === nativeRoom.state.players.get(nativeRoom.sessionId)?.mapId)?.world,
+      world: () => {
+        const mapId = nativeRoom.state.players.get(nativeRoom.sessionId)?.mapId;
+        return isMapOpen() && sceneHost.currentMapId === mapId ? worldRegistry?.maps.find(map => map.id === mapId)?.world : undefined;
+      },
       pomodoroDurations: pomodoroDurationsByResource(worldRegistry.maps.map(map => map.world)),
       openWardrobe: () => {
         toolWindow.close();
@@ -1367,6 +1547,8 @@ window.addEventListener('pageshow', event => {
 async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
   const entry = worldRegistry?.maps.find(map => map.id === mapId);
   if (!entry) throw new Error(`Unknown map: ${mapId}`);
+  closeInteractionSurfaces();
+  resetTargeting();
   interactions?.setZone(undefined);
   latestOwnAnchor = undefined;
   emoteBubbles.clearAll();
@@ -1380,10 +1562,17 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       canReceiveKeyboardInput: () => inputRouter.canReceiveMapInput(),
       virtualInput: () => (modalHost.isBlockingMapInput() ? { x: 0, y: 0 } : touchPad.read()),
       activate: () => inputRouter.handlePrimaryInteract(),
+      canUsePointer: () => inputRouter.canReceiveMapInput() && !toolWindow.isOpen(),
+      canTarget: target => target.kind === 'seat' || Boolean(interactions?.supportsZone(target.zone)),
+      onTargetHover: target => {
+        hoveredTarget = target;
+        syncWorldPromptVisibility();
+      },
+      onTargetClick: target => { activateTarget(target); },
       connected: () => connected && !travelPending && !sceneHost.isRendering && sceneHost.currentMapId === activeRoom.state.players.get(activeRoom.sessionId)?.mapId,
       zoneChanged: () => {
         const player = activeRoom.state.players.get(activeRoom.sessionId);
-        interactions?.setZones(player?.mapId === entry.id ? currentZones(entry.world, player) : []);
+        syncInteractionTargets(entry, player);
       },
       namesVisible: () => namesVisible,
       speaking: id => voice?.isSpeaking(id) ?? false,
@@ -1394,17 +1583,7 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
         if (own && own.connected && own.mapId === entry.id && pluginMapHost?.currentMapId === entry.id) {
           pluginMapHost.syncPlayerState(own.x, own.y, own.privateAreaId);
         }
-        if (ownAnchor) {
-          worldOverlayHost.updateAnchor('zone-prompt', {
-            worldX: ownAnchor.x,
-            worldY: ownAnchor.y,
-            offsetY: emoteBubbles.hasActive(activeRoom.sessionId) ? -82 : -12,
-            hidden: !shouldShowWorldPrompt(),
-          });
-        } else {
-          worldOverlayHost.updateAnchor('zone-prompt', { hidden: true });
-        }
-        worldOverlayHost.sync();
+        syncWorldPromptVisibility();
       },
     },
     onMapData: (tilewidth, tileheight) => {
@@ -1423,6 +1602,7 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       voice?.mapChanged();
     },
     onSceneReady: () => {
+      interactions?.refreshContext();
       if (document.body.classList.contains('map-open')) {
         musicController.setMapBgm(entry.bgmUrl ?? null, entry.bgmVolume ?? 1);
         pluginMapHost?.enterMap(entry);
