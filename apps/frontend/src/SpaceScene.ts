@@ -24,9 +24,14 @@ export type SceneHooks = {
   namesVisible(): boolean;
   /** Whether this browser currently hears the player talking (or is itself talking, unmuted). */
   speaking(sessionId: string): boolean;
+  /** Optional external keyboard input gate; falls back to inline DOM focus/map-open check when omitted. */
+  canReceiveKeyboardInput?(): boolean;
+  /** Invoked after camera/player visual positions sync so DOM overlays can track world anchors with zero lag. */
+  onRenderSync?(camera: Phaser.Cameras.Scene2D.Camera, ownAnchor: { x: number; y: number } | undefined): void;
 };
 const BUBBLE_MS = 5000;
 const BUBBLE_CHARS = 60;
+const ZERO_INPUT = '{"x":0,"y":0}';
 let privateAreaMaskSequence = 0;
 
 export class SpaceScene extends Phaser.Scene {
@@ -50,6 +55,9 @@ export class SpaceScene extends Phaser.Scene {
   private privateAreaMaskKey = '';
   private animationElapsed = 0;
   private canvasTiles: { tile: Phaser.Tilemaps.Tile; gid: number; tileset: Phaser.Tilemaps.Tileset }[] = [];
+  private ownAnchor?: { x: number; y: number };
+  private pendingActivate = false;
+  private tornDown = false;
 
   constructor(private room: Room<SpaceProtocol>, private mapEntry: RegisteredMap,
     private renderMap: { tilesets: { name: string; image?: string }[]; layers?: unknown }, private hooks: SceneHooks) {
@@ -75,6 +83,7 @@ export class SpaceScene extends Phaser.Scene {
     preloadStatusTextures(this);
   }
   create() {
+    this.tornDown = false;
     prepareStatusTextures(this);
     const map = this.make.tilemap({ key: 'world' });
     const layouts = tiledLayerLayout(this.renderMap.layers, map.tileWidth, map.tileHeight);
@@ -143,29 +152,45 @@ export class SpaceScene extends Phaser.Scene {
     this.privateAreaMaskTexture = `private-area-mask:${this.mapEntry.id}:${++privateAreaMaskSequence}`;
     this.objectVisuals = new WorldObjectVisuals(this, this.mapEntry.world, tiles);
     this.cameras.main.setBounds(0, 0, this.mapEntry.world.width, this.mapEntry.world.height);
-    const syncPrivateAreaMask = () => this.syncPrivateAreaMask(this.cameras.main);
-    this.cameras.main.on(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, syncPrivateAreaMask);
-    this.scale.on(Phaser.Scale.Events.RESIZE, syncPrivateAreaMask);
+    const syncViewport = () => {
+      if (this.tornDown || !this.cameras?.main) return;
+      this.syncPrivateAreaMask(this.cameras.main);
+      this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor);
+    };
+    this.cameras.main.on(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, syncViewport);
+    this.scale.on(Phaser.Scale.Events.RESIZE, syncViewport);
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,E', false) as Record<string, Phaser.Input.Keyboard.Key>;
+    const onActivateKeyDown = (_key: Phaser.Input.Keyboard.Key, event?: KeyboardEvent) => {
+      if (this.tornDown) return;
+      if (event && (event.repeat || event.ctrlKey || event.metaKey || event.altKey)) return;
+      if (this.readKeyboardGate()) this.pendingActivate = true;
+    };
+    this.keys.E!.on(Phaser.Input.Keyboard.Events.DOWN, onActivateKeyDown);
     const canvas = this.game.canvas;
     canvas.tabIndex = 0;
     canvas.dataset.mapId = this.mapEntry.id;
     const focusCanvas = () => canvas.focus();
     canvas.addEventListener('pointerdown', focusCanvas);
     const stop = () => {
-      if (this.hooks.connected() && this.room.connection.isOpen) this.room.send('input', { x: 0, y: 0 });
+      if (this.hooks.connected() && this.room.connection.isOpen) {
+        this.room.send('input', { x: 0, y: 0 });
+        this.lastInput = ZERO_INPUT;
+        this.inputElapsed = 0;
+      }
     };
     window.addEventListener('blur', stop);
     const visibility = () => { if (document.hidden) stop(); };
     document.addEventListener('visibilitychange', visibility);
-    let tornDown = false;
     const teardown = () => {
-      if (tornDown) return;
-      tornDown = true;
+      if (this.tornDown) return;
+      this.tornDown = true;
+      this.pendingActivate = false;
+      this.ownAnchor = undefined;
+      this.keys?.E?.off(Phaser.Input.Keyboard.Events.DOWN, onActivateKeyDown);
       this.events.off('shutdown', teardown);
       this.events.off('destroy', teardown);
-      this.cameras?.main?.off(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, syncPrivateAreaMask);
-      this.scale?.off(Phaser.Scale.Events.RESIZE, syncPrivateAreaMask);
+      this.cameras?.main?.off(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, syncViewport);
+      this.scale?.off(Phaser.Scale.Events.RESIZE, syncViewport);
       this.objectVisuals?.destroy();
       this.objectVisuals = undefined;
       this.sortedTiles?.destroy();
@@ -196,13 +221,24 @@ export class SpaceScene extends Phaser.Scene {
     this.events.once('shutdown', teardown);
     this.events.once('destroy', teardown);
   }
+  getCamera(): Phaser.Cameras.Scene2D.Camera | undefined {
+    if (this.tornDown) return undefined;
+    return this.cameras?.main;
+  }
+  getCanvas(): HTMLCanvasElement | undefined {
+    if (this.tornDown) return undefined;
+    return this.game?.canvas;
+  }
   refreshCameraZoom() {
+    if (this.tornDown || !this.cameras?.main) return;
     const zoom = cameraZoom(this.tileWidth, this.tileHeight);
     this.cameras.main.setZoom(zoom);
     for (const sprite of this.sprites.values()) sprite.status.setZoom(zoom);
     this.syncPrivateAreaMask(this.cameras.main);
+    this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor);
   }
   stopInput() {
+    this.pendingActivate = false;
     this.input?.keyboard?.resetKeys();
     this.lastInput = '';
     this.inputElapsed = 0;
@@ -212,7 +248,11 @@ export class SpaceScene extends Phaser.Scene {
     this.sortedTiles?.update(this.animationElapsed);
     for (const { tile, gid, tileset } of this.canvasTiles) tile.index = tileset.getAnimatedTileId(gid, this.animationElapsed) ?? gid;
     const players = this.room.state?.players;
-    if (!players) return;
+    if (!players) {
+      this.ownAnchor = undefined;
+      this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor);
+      return;
+    }
     this.objectVisuals?.update(this.room.state.worldObjects.get(this.mapEntry.id), this.animationElapsed);
     for (const [sourceId, visual] of this.attachmentSourceVisuals) {
       const visible = !this.room.state.attachmentSources.get(attachmentSourceKey(this.mapEntry.id, sourceId))?.holder;
@@ -226,6 +266,7 @@ export class SpaceScene extends Phaser.Scene {
     }
     const namesVisible = this.hooks.namesVisible();
     const characterScale = this.characterScale;
+    let nextOwnAnchor: { x: number; y: number } | undefined;
     for (const [id, player] of players) {
       if (player.mapId !== this.mapEntry.id) continue;
       let sprite = this.sprites.get(id);
@@ -279,6 +320,9 @@ export class SpaceScene extends Phaser.Scene {
         .setPosition(sprite.groundX, visualY).setAlpha(player.connected ? 1 : 0.35);
       const footY = sprite.groundY + characterScale;
       const headY = sprite.groundY - avatar.groundAnchor.y * characterScale - characterScale - visualOffsetY;
+      if (id === this.room.sessionId && player.connected) {
+        nextOwnAnchor = { x: sprite.groundX, y: headY };
+      }
       sprite.status.update(sprite.groundX, footY, headY, {
         name: player.name, nameVisible: namesVisible, connected: player.connected,
         bubble: this.bubbles.get(id)?.text,
@@ -286,6 +330,7 @@ export class SpaceScene extends Phaser.Scene {
         speaking: player.connected && this.hooks.speaking(id),
       }, time, this.mapEntry.world.height + 1);
     }
+    this.ownAnchor = nextOwnAnchor;
     const now = performance.now();
     for (const [id, bubble] of this.bubbles) {
       const visible = players.get(id)?.mapId === this.mapEntry.id;
@@ -305,31 +350,57 @@ export class SpaceScene extends Phaser.Scene {
     const zoneId = ownPlayer?.mapId === this.mapEntry.id ? ownPlayer.zoneId : '';
     this.hooks.zoneChanged(zoneId);
     this.updatePrivateAreaMask(ownPlayer?.mapId === this.mapEntry.id ? ownPlayer.privateAreaId : '', delta);
-    const activatePressed = Phaser.Input.Keyboard.JustDown(this.keys.E);
+    const activatePressed = this.pendingActivate || Phaser.Input.Keyboard.JustDown(this.keys.E);
+    this.pendingActivate = false;
     // Never queue movement during automatic reconnection.
     if (!this.hooks.connected() || !ownPlayer?.connected || ownPlayer.mapId !== this.mapEntry.id || !this.room.connection.isOpen) {
-      this.lastInput = ''; this.inputElapsed = 0; this.input.keyboard?.resetKeys(); return;
+      this.lastInput = '';
+      this.inputElapsed = 0;
+      this.input.keyboard?.resetKeys();
+    } else {
+      let keyboard = this.readKeyboardGate();
+      if (keyboard && activatePressed) {
+        this.hooks.activate();
+        keyboard = this.readKeyboardGate();
+      }
+      const touchInput = document.hidden ? { x: 0, y: 0 } : this.hooks.virtualInput();
+      const canMove = keyboard || (!document.hidden && (touchInput.x !== 0 || touchInput.y !== 0));
+      if (!canMove) {
+        if (this.lastInput && this.lastInput !== ZERO_INPUT) {
+          this.room.send('input', { x: 0, y: 0 });
+          this.lastInput = ZERO_INPUT;
+          this.inputElapsed = 0;
+        }
+      } else {
+        const key = (letter: string, arrow: string) => keyboard && (this.keys[letter]!.isDown || this.keys[arrow]!.isDown);
+        const input: MovementInput = {
+          x: Phaser.Math.Clamp(Number(key('D', 'RIGHT')) - Number(key('A', 'LEFT')) + touchInput.x, -1, 1),
+          y: Phaser.Math.Clamp(Number(key('S', 'DOWN')) - Number(key('W', 'UP')) + touchInput.y, -1, 1),
+        };
+        this.inputElapsed += delta;
+        const serialized = JSON.stringify(input);
+        if (serialized !== this.lastInput || this.inputElapsed >= 100) {
+          this.room.send('input', input);
+          this.lastInput = serialized;
+          this.inputElapsed = 0;
+        }
+      }
     }
+    if (!this.tornDown && this.cameras?.main) {
+      this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor);
+    }
+  }
+  private readKeyboardGate(): boolean {
+    return this.hooks.canReceiveKeyboardInput
+      ? this.hooks.canReceiveKeyboardInput()
+      : this.defaultCanReceiveKeyboardInput();
+  }
+  private defaultCanReceiveKeyboardInput(): boolean {
     const focused = document.activeElement;
     const typing = focused instanceof HTMLElement &&
       (['INPUT', 'TEXTAREA', 'SELECT'].includes(focused.tagName) || focused.isContentEditable) &&
       !(focused instanceof HTMLInputElement && focused.type === 'checkbox');
-    const touchInput = document.hidden ? { x: 0, y: 0 } : this.hooks.virtualInput();
-    const keyboard = document.body.classList.contains('map-open') && !document.hidden && document.hasFocus() && !typing;
-    const active = keyboard || (!document.hidden && (touchInput.x !== 0 || touchInput.y !== 0));
-    if (keyboard && activatePressed) this.hooks.activate();
-    const key = (letter: string, arrow: string) => keyboard && (this.keys[letter]!.isDown || this.keys[arrow]!.isDown);
-    const input: MovementInput = active ? {
-      x: Phaser.Math.Clamp(Number(key('D', 'RIGHT')) - Number(key('A', 'LEFT')) + touchInput.x, -1, 1),
-      y: Phaser.Math.Clamp(Number(key('S', 'DOWN')) - Number(key('W', 'UP')) + touchInput.y, -1, 1),
-    } : { x: 0, y: 0 };
-    this.inputElapsed += delta;
-    const serialized = JSON.stringify(input);
-    if (serialized !== this.lastInput || this.inputElapsed >= 100) {
-      this.room.send('input', input);
-      this.lastInput = serialized;
-      this.inputElapsed = 0;
-    }
+    return document.body.classList.contains('map-open') && !document.hidden && document.hasFocus() && !typing;
   }
   private attachmentSourceFrame(tileset: Phaser.Tilemaps.Tileset, gid: number) {
     const coordinates = tileset.getTileTextureCoordinates(gid);
