@@ -1,5 +1,7 @@
 import type { Room } from '@colyseus/sdk';
 import { webToolsSchema, type SpaceProtocol, type WebTool, type Zone } from '@impartation/shared';
+import type { ModalHost } from '../../overlay/modalHost';
+import type { InteractionHandler } from '../dispatcher';
 import { zoneLabels } from '../labels';
 import { element } from '../panel';
 import { createPresentations, type PresentationRegistry } from './presentations';
@@ -8,8 +10,8 @@ import { releaseToolFocus, ToolStage } from './stage';
 const MIN_TV_WIDTH = 360;
 const MIN_TV_HEIGHT = 200;
 
-/** A topbar entry appears while the player is in the web zone; clicking it opens the tool. */
-export class WebToolInteraction {
+/** A prompt entry appears while the player is in the web zone; activating it opens the tool. */
+export class WebToolInteraction implements InteractionHandler {
   private status = element('tool-status');
   private window = new TvWindow();
   private cleanupPresentation?: () => void;
@@ -33,6 +35,7 @@ export class WebToolInteraction {
     this.status.textContent = '';
     try {
       if (mode === 'embed') {
+        this.modalHost?.close();
         this.window.open(zoneLabels[zone.kind] ?? zone.kind, () => this.close());
         this.stage?.show(zone.id);
       }
@@ -47,7 +50,12 @@ export class WebToolInteraction {
 
   private presentations: PresentationRegistry;
   private stage?: ToolStage;
-  constructor(presentations?: PresentationRegistry, room?: Room<SpaceProtocol>, speaking?: (sessionId: string) => boolean) {
+  constructor(
+    presentations?: PresentationRegistry,
+    room?: Room<SpaceProtocol>,
+    speaking?: (sessionId: string) => boolean,
+    private modalHost?: ModalHost,
+  ) {
     this.presentations = presentations ?? createPresentations();
     if (room) this.stage = new ToolStage(room, speaking);
     void this.load();
