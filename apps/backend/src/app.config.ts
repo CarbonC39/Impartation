@@ -1,19 +1,20 @@
 import { defineServer, defineRoom } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
-import { SpaceRoom } from './rooms/SpaceRoom.js';
-import { db } from './db.js';
 import express from 'express';
 import { toNodeHandler } from 'better-auth/node';
-import { auth } from './identity.js';
-import { accountRoutes } from './account-routes.js';
 import { config, voiceConfig } from './config.js';
-import { activeProfile, identityFromHeaders } from './identity.js';
 import { issueVoiceCredentials } from './voice-credentials.js';
 import { worldRegistry, renderMaps, worldAssets, worldCovers } from './world.js';
 import { loadWebTools } from './interactions/web/config.js';
-import { spaceQueueRoutes } from './space-queue-routes.js';
+import { loadedPlugins } from './plugins/index.js';
 
+// Wait for plugin and world validation before evaluating modules that open the database.
 const webTools = loadWebTools(config.EXTERNAL_TOOLS, worldRegistry.maps.map(map => map.world));
+const { db } = await import('./db.js');
+const { SpaceRoom } = await import('./rooms/SpaceRoom.js');
+const { auth, activeProfile, identityFromHeaders } = await import('./identity.js');
+const { accountRoutes } = await import('./account-routes.js');
+const { spaceQueueRoutes } = await import('./space-queue-routes.js');
 
 export const server = defineServer({
   transport: new WebSocketTransport(),
@@ -33,6 +34,24 @@ export const server = defineServer({
       return handleAuth(req, res);
     });
     app.use('/api', express.json({ limit: '16kb', strict: false }));
+    app.get('/api/plugins/manifest', (_req, res) => { res.json(loadedPlugins.manifestResponse); });
+    app.get('/api/plugins/:id/client.js', (req, res) => {
+      const client = loadedPlugins.plugins.get(req.params.id)?.client;
+      if (!client) { res.sendStatus(404); return; }
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', req.query.v === client.hash ? 'public, max-age=31536000, immutable' : 'no-store');
+      res.send(client.code);
+    });
+    app.get('/api/plugins/:id/assets/*assetPath', (req, res) => {
+      const { id, assetPath } = req.params;
+      const key = Array.isArray(assetPath) ? assetPath.join('/') : String(assetPath ?? '');
+      const file = loadedPlugins.plugins.get(id)?.assets.get(key);
+      if (!file) { res.sendStatus(404); return; }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(file);
+    });
+    app.use('/api/plugins', (_req, res) => { res.sendStatus(404); });
     app.use('/api', spaceQueueRoutes);
     app.get('/api/world', (_req, res) => { res.json(worldRegistry); });
     app.get('/api/world/covers/:spaceId', (req, res) => {

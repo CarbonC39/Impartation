@@ -8,6 +8,7 @@ export type ActionContext = InteractionContext & {
   maps: ReadonlyMap<string, RegisteredMap>;
   resetMovement(client: SpaceClient): void;
   onMapChanged?(client: SpaceClient): void;
+  onPositionChanged?(sessionId: string): void;
   throttle(client: SpaceClient): string | undefined;
 };
 
@@ -57,6 +58,7 @@ export function createActionInteraction(context: ActionContext & { access: Priva
           const player = context.state.players.get(client.sessionId);
           if (!player?.connected) return { ok: false, message: '角色尚未连接' };
           cancelAction(context, player, client.sessionId);
+          context.onPositionChanged?.(client.sessionId);
           return { ok: true, message: '已取消动作' };
         },
       },
@@ -89,6 +91,7 @@ export function createActionInteraction(context: ActionContext & { access: Priva
           player.action = action; player.actionAnimated = animated; player.actionTargetId = anchor?.id ?? '';
           player.zoneId = currentZone(map.world, player)?.id ?? '';
           context.access.syncPlayer(client.sessionId, player);
+          context.onPositionChanged?.(client.sessionId);
           if (object && (action === 'sit' || anchor?.kind === 'variantSelector')) {
             object.occupiedBy = client.sessionId;
             if (anchor?.kind === 'action') object.variant = 'occupied';

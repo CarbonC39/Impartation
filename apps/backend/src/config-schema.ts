@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { TILE_SIZE, voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
+import { TILE_SIZE, pluginIdSchema, voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
 
 const DEFAULT_IDENTITY_SECRET = 'development-only-identity-secret-change-before-production';
 const defaultDatabasePath = fileURLToPath(new URL('../../../data/world.sqlite', import.meta.url));
@@ -15,6 +15,7 @@ export const configSchema = z.object({
   SPACE_MAX_CLIENTS: z.coerce.number().int().min(1).max(65535).default(32),
   FRONTEND_DIST_PATH: z.string().optional(),
   EXTERNAL_TOOLS: z.string().default('{}'),
+  ENABLED_PLUGINS: z.string().default(''),
   IDENTITY_SECRET: z.string().min(32).default(DEFAULT_IDENTITY_SECRET),
   IDENTITY_BASE_URL: z.url().default('http://localhost:5173'),
   IDENTITY_TRUSTED_ORIGINS: z.string().default('http://localhost:5173,http://127.0.0.1:5173,http://localhost:2567,http://127.0.0.1:2567,http://127.0.0.1:2568'),
@@ -37,7 +38,18 @@ export type AppConfig = Omit<RawAppConfig, 'MAP_REGISTRY_PATH' | 'WORLD_DIR'> & 
   WORLD_DIR: string | undefined;
   WORLD_ROOT: string;
   MAP_REGISTRY_PATH: string;
+  enabledPlugins: string[];
 };
+
+export function parseEnabledPlugins(value: string): string[] {
+  const ids = value.split(',').map(id => id.trim()).filter(Boolean);
+  return [...new Set(ids.map(id => {
+    if (!pluginIdSchema.safeParse(id).success) {
+      throw new Error(`Invalid plugin ID in ENABLED_PLUGINS or --plugins: ${JSON.stringify(id)}`);
+    }
+    return id;
+  }))];
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const parsed = configSchema.parse(env);
@@ -78,6 +90,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     WORLD_DIR: parsed.WORLD_DIR,
     WORLD_ROOT,
     MAP_REGISTRY_PATH,
+    enabledPlugins: parseEnabledPlugins(parsed.ENABLED_PLUGINS),
   };
 
   const voiceTurnUrls = config.VOICE_TURN_URLS?.split(',').map(value => value.trim()).filter(Boolean) ?? [];

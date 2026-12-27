@@ -3,7 +3,11 @@ import { contains, overlapArea, physicsFor, TILE_SIZE, PRIVATE_AREA_IDLE_MS, Map
   type Player, type Point, type RegisteredMap, type Zone } from '@impartation/shared';
 import type { InteractionContext, SpaceClient } from '../context.js';
 
-type Context = InteractionContext & { maps: ReadonlyMap<string, RegisteredMap>; throttle(client: SpaceClient): string | undefined };
+type Context = InteractionContext & {
+  maps: ReadonlyMap<string, RegisteredMap>;
+  throttle(client: SpaceClient): string | undefined;
+  onPositionChanged?(sessionId: string): void;
+};
 
 /** Temporary spatial contexts. Membership belongs to a verified live connection, never to an owner. */
 export function createPrivateAreaInteraction(context: Context) {
@@ -51,13 +55,12 @@ export function createPrivateAreaInteraction(context: Context) {
         if (!state.members.size) reset(state);
       }
     }
-    if (!selected) {
-      player.privateAreaId = '';
-      return;
+    if (selected) {
+      selected.state.members.set(sessionId, true);
+      selected.state.resetAt = 0;
     }
-    selected.state.members.set(sessionId, true);
-    selected.state.resetAt = 0;
-    player.privateAreaId = selected.area.id;
+    player.privateAreaId = selected?.area.id ?? '';
+    if (player.privateAreaId !== previousAreaId) context.onPositionChanged?.(sessionId);
   };
   const reset = (state: PrivateAreaState) => { state.locked = false; state.members.clear(); state.resetAt = 0; };
   const tick = (now = Date.now()) => {

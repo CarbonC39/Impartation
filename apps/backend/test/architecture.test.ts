@@ -16,10 +16,12 @@ const protocolMatches: { [K in keyof SpaceProtocol['messages']]: Same<Payload<Sp
   selectVariant: true, privateArea: true, cancelAction: true, input: true, face: true, chat: true, typing: true, webTool: true, boardPost: true, boardDelete: true, pomodoro: true, portal: true, activateAction: true,
   takeAttachment: true, clearAttachment: true, quickTravel: true,
   voiceEnabled: true, voiceOffer: true, voiceAnswer: true, voiceIceCandidate: true, voiceEnd: true,
+  'plugin:request': true,
 };
-const responseMatches: { [K in 'boardPost' | 'boardDelete' | 'pomodoro' | 'portal' | 'quickTravel' | 'activateAction' | 'selectVariant' | 'privateArea' | 'cancelAction' | 'takeAttachment' | 'clearAttachment']: Same<Result<SpaceProtocol['messages'][K]>, Result<SpaceRoom['messages'][K]>> } = {
+const responseMatches: { [K in 'boardPost' | 'boardDelete' | 'pomodoro' | 'portal' | 'quickTravel' | 'activateAction' | 'selectVariant' | 'privateArea' | 'cancelAction' | 'takeAttachment' | 'clearAttachment' | 'plugin:request']: Same<Result<SpaceProtocol['messages'][K]>, Result<SpaceRoom['messages'][K]>> } = {
   selectVariant: true, privateArea: true, cancelAction: true, boardPost: true, boardDelete: true, pomodoro: true, portal: true, activateAction: true,
   takeAttachment: true, clearAttachment: true, quickTravel: true,
+  'plugin:request': true,
 };
 
 test('shared protocol agrees with the server and frontend depends only on shared contracts', () => {

@@ -4,7 +4,8 @@ import { WebSocketClient } from '@colyseus/ws-transport';
 import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSchema, typingSchema, webToolOpenSchema, TYPING_TIMEOUT_MS, stepMovement, currentZone, currentZones,
   TILE_SIZE, TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
   voiceIceCandidateSchema, voiceEndSchema, type VoiceOffer, type VoiceAnswer, type VoiceIceCandidate, type VoiceEnd,
-  type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone } from '@impartation/shared';
+  type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone,
+  type PluginRequest, type PluginResponse } from '@impartation/shared';
 import { worldRegistry, worlds as allMaps } from '../world.js';
 import { createInteractions } from '../interactions/index.js';
 import type { SpaceClient } from '../interactions/context.js';
@@ -15,6 +16,8 @@ import { cancelAction } from '../interactions/action/handler.js';
 import { VoiceSignaling } from './VoiceSignaling.js';
 import { clearPlayerAttachment } from '../interactions/attachment/handler.js';
 import { spaceQueue } from '../space-queue.js';
+import { loadedPlugins } from '../plugins/index.js';
+import { PluginRoomHost } from '../plugins/room-host.js';
 
 export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; metadata: { spaceId: string } }> {
   state = new SpaceState();
@@ -33,6 +36,9 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private takeoverHolds = 0;
   private takeoverAutoDispose = true;
   private joinedAt = new Map<string, number>();
+  private connectionGenerations = new Map<string, number>();
+  private connectionGeneration = 0;
+  private pluginHost?: PluginRoomHost;
   private pendingReconnections = new Map<string, ReturnType<SpaceRoom['allowReconnection']>>();
   private commandCursor = 0;
   private movementInputs = new Map<string, MovementInput & { receivedAt: number }>();
@@ -53,8 +59,10 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       this.setTyping(client.sessionId, false);
       const player = this.state.players.get(client.sessionId);
       if (player) this.setWebTool(player, '');
+      this.pluginHost?.syncPlayerSubscriptions(client.sessionId);
       this.voice.tick();
     },
+    onPositionChanged: sessionId => this.pluginHost?.syncPlayerSubscriptions(sessionId),
     throttle: client => this.throttleInteraction(client),
   });
 
@@ -130,6 +138,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   }
 
   private replaceConnection(sessionId: string) {
+    this.releasePluginConnection(sessionId);
     this.pendingReconnections.get(sessionId)?.reject(new Error('Account connected from another device'));
     const client = this.clients.find(client => client.sessionId === sessionId);
     client?.leave(SPACE_REPLACED_CLOSE_CODE, 'Account connected from another device');
@@ -149,6 +158,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private disconnectUser(userId: string, cutoff: number) {
     for (const [sessionId, identity] of [...this.identities]) {
       if (identity.userId !== userId || (this.joinedAt.get(sessionId) ?? 0) > cutoff) continue;
+      this.releasePluginConnection(sessionId);
       this.movementInputs.delete(sessionId);
       const player = this.state.players.get(sessionId);
       if (player) player.connected = false;
@@ -175,6 +185,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       if (!player) return;
       if (input.x || input.y) {
         cancelAction({ state: this.state, maps: this.maps }, player, client.sessionId);
+        this.pluginHost?.syncPlayerSubscriptions(client.sessionId);
         player.facing = movementFacing(input, facingSchema.parse(player.facing));
       }
       if (!input.x && !input.y) player.motion = 'idle';
@@ -227,6 +238,8 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     voiceEnd: validate(voiceEndSchema, async (client: SpaceClient, input: VoiceEnd) => {
       if (await this.authorize(client)) this.voice.end(client.sessionId, input);
     }),
+    'plugin:request': async (client: SpaceClient, raw: PluginRequest): Promise<PluginResponse> =>
+      this.pluginHost ? this.pluginHost.handleRequest(client, raw) : { ok: false, code: 'ROOM_NOT_READY', message: '房间尚未就绪' },
     ...this.interactions.messages,
   };
 
@@ -278,7 +291,6 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     if (!space) throw new ServerError(404, 'Unknown Space');
     const existing = SpaceRoom.instances.get(space.id);
     if (existing) throw new ServerError(409, existing.locked ? 'Space is full' : 'Space already active; join the existing Space');
-    SpaceRoom.instances.set(space.id, this);
     this.commandCursor = (db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM moderation_commands').get() as { id: number }).id;
     this.state.spaceId = space.id;
     this.metadata = { spaceId: space.id };
@@ -290,6 +302,14 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     }
     this.patchRate = TICK_MS;
     for (const handler of this.interactions.registry.values()) handler.initialize?.();
+    this.pluginHost = new PluginRoomHost({
+      spaceId: space.id, maps: this.maps, state: this.state, clock: this.clock, database: db, plugins: loadedPlugins,
+      authorize: client => this.authorize(client),
+      getClient: sessionId => this.clients.find(client => client.sessionId === sessionId),
+      getConnectionGeneration: sessionId => this.connectionGenerations.get(sessionId) ?? 0,
+    });
+    this.pluginHost.initialize();
+    SpaceRoom.instances.set(space.id, this);
     this.clock.setInterval(() => {
       this.pollModeration();
       this.voice.tick();
@@ -298,6 +318,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       // Portals and actions move players without the movement step; leaving the zone closes the tool.
       for (const player of this.state.players.values()) this.refreshWebTool(player);
       for (const handler of this.interactions.registry.values()) handler.tick?.();
+      for (const sessionId of this.state.players.keys()) this.pluginHost?.syncPlayerSubscriptions(sessionId);
       for (const client of this.clients) void this.authorize(client).then(value => {
         if (!value) { this.movementInputs.delete(client.sessionId); client.leave(SPACE_IDENTITY_EXPIRED_CLOSE_CODE, 'Identity expired'); }
       });
@@ -309,13 +330,16 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         if (!input || !player.connected || Date.now() - input.receivedAt > 250) { player.motion = 'idle'; continue; }
         const world = this.maps.get(player.mapId)!.world;
         const next = stepMovement(world, player, input, delta, point => this.interactions.access.canMove(player.mapId, id, player, point));
-        player.motion = next.x !== player.x || next.y !== player.y ? 'walk' : 'idle';
+        const moved = next.x !== player.x || next.y !== player.y;
+        player.motion = moved ? 'walk' : 'idle';
         player.x = next.x;
         player.y = next.y;
+        const previousZoneId = player.zoneId;
         player.zoneId = currentZone(world, player)?.id ?? '';
         this.refreshWebTool(player);
         const privateAreaId = player.privateAreaId;
         this.interactions.access.syncPlayer(id, player);
+        if (moved || player.zoneId !== previousZoneId) this.pluginHost?.syncPlayerSubscriptions(id);
         // Crossing a private-area border ends voice pairs now instead of on the next 1 s tick.
         if (player.privateAreaId !== privateAreaId) this.voice.tick();
       }
@@ -360,11 +384,13 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     if (previous && previous !== client.sessionId) this.replaceConnection(previous);
     this.identities.set(client.sessionId, auth);
     this.joinedAt.set(client.sessionId, Date.now());
+    this.connectionGenerations.set(client.sessionId, ++this.connectionGeneration);
     this.state.players.set(client.sessionId, player);
     this.interactions.access.syncPlayer(client.sessionId, player);
     spaceQueue.joined(this.state.spaceId, options.queueTicket, auth.userId, SpaceRoom.isAvailable(this.state.spaceId));
   }
   onDrop(client: SpaceClient, code: number) {
+    this.releasePluginConnection(client.sessionId);
     this.voice.clear(client.sessionId);
     this.setTyping(client.sessionId, false);
     const player = this.state.players.get(client.sessionId);
@@ -389,6 +415,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     }
   }
   async onReconnect(client: SpaceClient) {
+    this.connectionGenerations.set(client.sessionId, ++this.connectionGeneration);
     const identity = this.identities.get(client.sessionId);
     if (!identity || !await activeProfile(identity)) { client.leave(SPACE_IDENTITY_EXPIRED_CLOSE_CODE, 'Identity expired'); return; }
     if (this.identities.get(client.sessionId) !== identity || this.connectedUsers.get(identity.userId) !== client.sessionId) {
@@ -407,12 +434,19 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       player.connected = true;
       player.zoneId = currentZone(this.maps.get(player.mapId)!.world, player)?.id ?? '';
       this.interactions.access.syncPlayer(client.sessionId, player);
+      this.pluginHost?.syncPlayerSubscriptions(client.sessionId);
     }
   }
   onLeave(client: SpaceClient) {
     this.removeConnection(client.sessionId);
   }
+  private releasePluginConnection(sessionId: string) {
+    this.connectionGenerations.set(sessionId, ++this.connectionGeneration);
+    this.pluginHost?.releasePlayer(sessionId);
+  }
+
   private removeConnection(sessionId: string) {
+    this.releasePluginConnection(sessionId);
     this.interactions.access.release(sessionId);
     this.voice.clear(sessionId);
     const player = this.state.players.get(sessionId);
@@ -428,10 +462,12 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.lastChat.delete(sessionId);
     this.typingUntil.delete(sessionId);
     this.lastInteraction.delete(sessionId);
+    this.connectionGenerations.delete(sessionId);
     spaceQueue.seatChanged(this.state.spaceId, SpaceRoom.isAvailable(this.state.spaceId));
   }
   onDispose() {
     if (SpaceRoom.instances.get(this.state.spaceId) === this) SpaceRoom.instances.delete(this.state.spaceId);
+    this.pluginHost?.dispose();
     this.voice.dispose();
     for (const handler of this.interactions.registry.values()) handler.dispose?.();
   }
