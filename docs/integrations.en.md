@@ -22,7 +22,7 @@ Board and Pomodoro operations require a valid account connection and presence in
 
 ## External services
 
-A map `web` interaction provides an external webpage entry. Each area maps its `resourceId` to a URL in `EXTERNAL_TOOLS`. Entering the area displays an entry; the page opens only after the player clicks it.
+A map `web` interaction is handled by the official `web` plugin (`plugins/web/`). Each area maps its `resourceId` to a URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area displays an in-world entry; the link card or embedded window opens only after the player triggers it. External TS plugins can extend additional zone kinds when explicitly listed in `ENABLED_PLUGINS` (see [plugins & extensions (zh-CN)](plugins.md)).
 
 | Example map resource ID | Example purpose | Service status |
 | --- | --- | --- |

@@ -57,7 +57,7 @@ flowchart LR
 
 服务端交互负责校验身份、地图位置、权限和业务输入。客户端 handler 负责呈现界面、发送请求及清理订阅和 DOM。交互离开区域、断线或销毁时必须清理自身资源。共享资源通过 `resourceId` 关联；地图对象 ID 用于定位地图内状态，不替代身份或权限校验。
 
-项目内置 Portal、留言板、番茄钟、衣柜、动作锚点、变体选择和私密区域。外部入口统一使用 `web` 类型，按 `resourceId` 读取 `EXTERNAL_TOOLS`；点击后可打开新标签页或 sandbox iframe。项目不代理外部服务流量、不映射项目身份，也不管理工具容器。配置及浏览器安全边界见[外部工具配置](external-tools.md)。
+项目内置 Portal、留言板、番茄钟、衣柜、动作锚点、变体选择、私密区域、地图 BGM 与聊天表情包。外部网页入口由官方 `web` 插件处理，按 `resourceId` 读取 `<WORLD_DIR>/plugins/web/config.json`；外置 TS 插件通过 `ENABLED_PLUGINS` 显式启用并接入 `plugin:request`/`plugin:event`、`plugin_kv` 与宿主音频/窗口能力。项目不代理外部服务流量、不映射项目身份，也不管理工具容器。详见[插件与世界扩展](plugins.md)和[外部工具配置](external-tools.md)。
 
 ## 部署边界
 

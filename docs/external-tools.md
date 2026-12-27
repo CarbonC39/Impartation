@@ -2,7 +2,7 @@
 
 本文说明如何通过官方 `web` 插件（`plugins/web/`）把地图 `web` 互动的 `resourceId` 关联到外部网页。项目不安装或管理外部服务；部署与权限边界见[互动功能与外部服务](integrations.md)。
 
-## 配置入口（推荐）
+## 配置入口
 
 在世界目录中创建 `<WORLD_DIR>/plugins/web/config.json`（无需复制插件源码；文件须位于 `WORLD_DIR` 内且不对外提供 HTTP 下载）。每个配置键必须对应某张 Space 地图中的 `web` 互动 `resourceId`：
 
@@ -32,16 +32,6 @@
 
 更改配置后重启后端，也可用 `npm run validate:world -- --world <WORLD_DIR>` 提前静态校验配置和区域引用。服务启动时会检查每个配置项至少对应一个 `web` 区域；某个资源 ID 在地图中重复使用时，所有匹配区域都必须是 `web` 类型。如需彻底关闭官方 `web` 插件，可将环境变量 `OFFICIAL_PLUGINS` 设为空字符串。
 
-## 兼容回退：`EXTERNAL_TOOLS`
-
-为了平滑迁移，当 `<WORLD_DIR>/plugins/web/config.json` 不存在时，后端仍兼容读取环境变量 `EXTERNAL_TOOLS` 并输出弃用迁移提示：
-
-```dotenv
-EXTERNAL_TOOLS='{"shared-canvas":{"url":"https://board.example.com/boards/workspace"},"shared-document":{"url":"https://docs.example.com/p/workspace","mode":"embed","manualExternalOpen":true}}'
-```
-
-当 `config.json` 与非空 `EXTERNAL_TOOLS` 同时存在时，优先使用 `config.json` 并输出覆盖提示。
-
 ## 打开方式与安全边界
 
 - `external`（默认）：玩家按 `E` 或点击头顶浮标后，打开居中**链接卡片弹窗**展示目标域名与隐私说明，由玩家主动点击在新标签页打开（设置 `noopener noreferrer`）。
@@ -60,4 +50,4 @@ EXTERNAL_TOOLS='{"shared-canvas":{"url":"https://board.example.com/boards/worksp
 
 ## 已有示例
 
-Compose 文件注释中包含可选的 WBO 白板和 Etherpad 服务及代理路由。启用后还需在 `<WORLD_DIR>/plugins/web/config.json`（或兼容 `EXTERNAL_TOOLS`）中配置对应 URL，并按部署需要设置代理访问控制。Compose 示例不是已运行服务的保证，也不代表已完成目标浏览器的验收。其它协作绘画或同步观看服务需单独部署。
+Compose 文件注释中包含可选的 WBO 白板和 Etherpad 服务及代理路由。启用后还需在 `<WORLD_DIR>/plugins/web/config.json` 中配置对应 URL，并按部署需要设置代理访问控制。Compose 示例不是已运行服务的保证，也不代表已完成目标浏览器的验收。其它协作绘画或同步观看服务需单独部署。

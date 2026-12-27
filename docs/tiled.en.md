@@ -4,7 +4,7 @@ This guide is for map authors. It describes the map layers and interaction objec
 
 ## Map requirements
 
-Maps must be finite, orthogonal, use 16×16 pixel tiles, and be saved as Tiled JSON (`.tmj`). The map registry assigns each map an ID, file, and default spawn, and assigns each Space an initial map and its available maps. A map ID may differ from its filename.
+Maps must be finite, orthogonal, use square integer tiles (`8×8` through `64×64` pixels, `tilewidth === tileheight`), and be saved as Tiled JSON (`.tmj`). Character speed, footprint, sprite scale, and proximity voice radii scale automatically in logical tiles. The map registry assigns each map an ID, file, default spawn, and optional `bgm`, and assigns each Space an initial map and its available maps. A map ID may differ from its filename.
 
 Each map must have exactly these three object layers. They may be nested in Tiled groups:
 
@@ -83,7 +83,7 @@ A Portal's `targetMap` must be available in the current Space, and `targetSpawn`
 
 ### External tools
 
-A `web` area maps its `resourceId` to a webpage URL in `EXTERNAL_TOOLS`. Entering the area only displays the entry; the player must click to open it. The external service manages its own login and permissions. See [external tool entry configuration](external-tools.en.md).
+A `web` area is handled by the official `web` plugin and maps its `resourceId` to a webpage URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area only displays the entry; the player must trigger it to open the link card or sandboxed embed. External plugins may declare additional zone kinds in their `manifest.json`. See [external tool entry configuration](external-tools.en.md).
 
 ### Character attachments
 
