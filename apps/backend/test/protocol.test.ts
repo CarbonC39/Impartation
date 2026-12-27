@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AVATARS, DEFAULT_APPEARANCE, joinSchema, spaceJoinSchema, inputSchema, chatSchema, typingSchema, boardPostSchema,
+import { AVATARS, DEFAULT_APPEARANCE, joinSchema, spaceJoinSchema, inputSchema, chatSchema, typingSchema, playerStatusSchema, boardPostSchema,
   boardDeleteSchema, pomodoroActionSchema, activateActionSchema, CHARACTER_ACTION_NAMES,
   selectVariantSchema, canHear, canConnectVoice, voiceOfferSchema, voiceIceCandidateSchema, voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
 
@@ -55,6 +55,17 @@ for (const [name, value] of [
 test('all nine direction inputs are allowed and extra fields cannot set authoritative identity or position', () => {
   for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) assert.deepEqual(inputSchema.parse({ x, y }), { x, y });
   assert.deepEqual(inputSchema.parse({ x: 0, y: 1, sessionId: 'other-player', position: { x: 9000 } }), { x: 0, y: 1 });
+});
+
+test('player status accepts either or both booleans and requires a strict nonempty patch', () => {
+  for (const value of [{ away: false }, { focus: false }, { away: true, focus: false }, { away: false, focus: true }]) {
+    assert.deepEqual(playerStatusSchema.parse(value), value);
+  }
+  for (const value of [null, {}, { away: undefined, focus: undefined }, { away: 'true' }, { focus: 1 },
+    { away: true, focus: null }, { away: true, userId: 'other' }, { focus: true, sessionId: 'other' }, { focus: true, extra: false }]) {
+    assert.equal(playerStatusSchema.safeParse(value).success, false);
+  }
+  assert.throws(() => playerStatusSchema.parse({}), /At least one status field is required/);
 });
 
 test('character action requests accept only catalog actions and strip client authority', () => {

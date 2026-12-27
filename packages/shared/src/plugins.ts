@@ -179,6 +179,19 @@ export interface ClientPluginToolWindowHandle {
   close(): void;
 }
 
+export type BuiltinSfxName =
+  | 'uiClick'
+  | 'modalOpen'
+  | 'modalClose'
+  | 'notify'
+  | 'presenceJoin'
+  | 'presenceLeave';
+
+export interface ClientPluginAudioControls {
+  playSfx(name: BuiltinSfxName): void;
+  isSfxAudible(): boolean;
+}
+
 export interface ClientPluginContext {
   pluginId: string;
   zone: Zone;
@@ -189,6 +202,7 @@ export interface ClientPluginContext {
   closeSession(): Promise<void>;
   onEvent(listener: (event: PluginEventMessage) => void): () => void;
   isConnected(): boolean;
+  audio?: ClientPluginAudioControls;
   stage?: ClientPluginStageControls;
   openToolWindow?(options: { title: string; onClose?: () => void }): ClientPluginToolWindowHandle;
 }

@@ -13,6 +13,8 @@ import type {
   PluginRequest,
   PluginResponse,
   PomodoroActionInput,
+  PlayerStatusInput,
+  PresenceEvent,
   SpaceState,
   VoiceAnswer, VoiceEnd, VoiceIceCandidate, VoiceOffer, VoiceSignal,
 } from './index.js';
@@ -25,6 +27,7 @@ export type SpaceProtocol = {
   '~client': {
     '~messages': {
       chat: ChatMessage;
+      presence: PresenceEvent;
       voiceOffer: VoiceSignal<VoiceOffer>;
       voiceAnswer: VoiceSignal<VoiceAnswer>;
       voiceIceCandidate: VoiceSignal<VoiceIceCandidate>;
@@ -37,6 +40,7 @@ export type SpaceProtocol = {
     face: (client: unknown, facing: Facing) => void;
     chat: (client: unknown, input: { text: string }) => void;
     typing: (client: unknown, input: { typing: boolean }) => void;
+    status: (client: unknown, input: PlayerStatusInput) => void;
     boardPost: (client: unknown, input: BoardPostInput) => InteractionResult;
     boardDelete: (client: unknown, input: BoardDeleteInput) => InteractionResult;
     pomodoro: (client: unknown, input: PomodoroActionInput) => InteractionResult;

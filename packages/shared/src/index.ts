@@ -45,11 +45,16 @@ export const chatSchema = z.object({ text: z.string().trim().min(1).max(500) });
 /** Typing indicator: the client refreshes `true` while composing; the server clears it after this long without a refresh. */
 export const typingSchema = z.object({ typing: z.boolean() }).strict();
 export const TYPING_TIMEOUT_MS = 8000;
+export const playerStatusSchema = z.object({ away: z.boolean().optional(), focus: z.boolean().optional() })
+  .strict().refine(value => value.away !== undefined || value.focus !== undefined, 'At least one status field is required');
+export type PlayerStatusInput = z.infer<typeof playerStatusSchema>;
 export type MovementInput = z.infer<typeof inputSchema>;
 export type JoinOptions = z.infer<typeof joinSchema>;
 /** `sessionId` is set by the server from the sending connection. */
 /** `privateAreaId` is the sender's private area ('' in public); only players in the same audience receive it. */
 export type ChatMessage = { id: string; sessionId: string; name: string; text: string; sentAt: number; privateAreaId: string };
+export type PresenceEventKind = 'join' | 'leave';
+export type PresenceEvent = { id: string; kind: PresenceEventKind; userId: string; name: string; sentAt: number };
 
 const resourceIdSchema = z.string().trim().min(1).max(128);
 export const boardPostSchema = z.object({ resourceId: resourceIdSchema, text: chatSchema.shape.text });
@@ -84,6 +89,7 @@ export const Player = schema({
   mapId: t.string(), connected: t.boolean().default(true), voiceEnabled: t.boolean().default(false), typing: t.boolean().default(false), zoneId: t.string().default(''), privateAreaId: t.string().default(''),
   facing: t.string().default('down'), motion: t.string().default('idle'),
   action: t.string().default('none'), actionAnimated: t.boolean().default(false), actionTargetId: t.string().default(''),
+  away: t.boolean().default(false), focus: t.boolean().default(false),
 }, 'Player');
 export type Player = SchemaType<typeof Player>;
 // Authored object IDs are scoped by map. Visual variants contain no tile indices.
