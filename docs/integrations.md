@@ -29,11 +29,11 @@
 - **信任与启用**：外置插件放置于 `<WORLD_DIR>/plugins/<id>/`，需部署者在 `ENABLED_PLUGINS` 中显式列出 ID 才会加载执行；仅安装地图或插件目录不会自动运行代码。官方内置插件位于仓库 `plugins/<id>/`，由 `OFFICIAL_PLUGINS` 控制（默认仅启用 `web`）。
 - **单文件可擦除 TS**：v1 插件使用单文件 ESM 可擦除 TypeScript（`server.ts` / `client.ts` 无运行时外部导入），服务端通过 Node 24 原生类型剥离向浏览器提供带内容哈希的 `/api/plugins/:id/client.js`，`server.ts` 与 `config.json` 永不对外暴露。
 - **通信与持久化**：统一复用 `plugin:request`（单次载荷 ≤ 2 KiB，业务参数错误仅返回失败响应不断线）与 `plugin:event`；持久化键值表 `plugin_kv` 按 `(space_id, plugin_id, resource_id)` 隔离并强制容量配额。
-- **宿主级 `ToolStage` 与 `ToolWindow`**：前端由宿主维护单一 `ToolStage`（桌台小人）和 `ToolWindow`（可拖放缩放的嵌入窗口）实例，插件通过 `ClientPluginContext` 按需借用并在离开区域、切图、断线或关闭时自动回收。同区域参与者列表由服务端 `PluginRoomHost` 权威提供并严格遵守私密区隔离。
+- **宿主级 `ToolStage`、`ToolWindow` 与空间音频**：前端由宿主维护单一 `ToolStage`（桌台小人）、`ToolWindow`（可拖放缩放的嵌入窗口）和 `MusicController`（地图 BGM 与插件空间音乐交叉淡让仲裁）。插件通过 `ClientPluginContext` / `ClientPluginMapContext` 按需借用，离开区域、切图、断线或关闭时自动回收。同区域参与者列表与地图级快照均由服务端 `PluginRoomHost` 权威提供并严格遵守私密区隔离。详见[插件与世界扩展](plugins.md)。
 
 ## 外部网页入口（官方 `web` 插件）
 
-地图类型 `web` 由官方 `web` 插件处理。每个 `web` 区域通过 `resourceId` 对应 `<WORLD_DIR>/plugins/web/config.json`（或兼容环境变量 `EXTERNAL_TOOLS`）中的目标 URL。进入区域仅显示浮标，玩家主动触发后才展示链接卡片或嵌入窗口。
+地图类型 `web` 由官方 `web` 插件处理。每个 `web` 区域通过 `resourceId` 对应 `<WORLD_DIR>/plugins/web/config.json` 中的目标 URL。进入区域仅显示浮标，玩家主动触发后才展示链接卡片或嵌入窗口。
 
 | 地图资源 ID | 用途示例 | 服务状态 |
 | --- | --- | --- |

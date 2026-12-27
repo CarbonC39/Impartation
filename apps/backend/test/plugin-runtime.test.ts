@@ -28,7 +28,7 @@ test('pure loader modules have zero module-level side effects under hostile env'
   const tempDir = mkdtempSync(join(tmpdir(), 'impartation-pure-loaders-'));
   const uncreatedDbDir = join(tempDir, 'must-not-exist');
   const uncreatedDbPath = join(uncreatedDbDir, 'world.sqlite');
-  const missingRegistryPath = join(tempDir, 'missing', 'registry.json');
+  const missingWorld = join(tempDir, 'missing');
   try {
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH,
@@ -38,7 +38,7 @@ test('pure loader modules have zero module-level side effects under hostile env'
       SPACE_MAX_CLIENTS: '-5',
       REGISTRATION_MODE: 'code',
       DATABASE_PATH: uncreatedDbPath,
-      MAP_REGISTRY_PATH: missingRegistryPath,
+      WORLD_DIR: missingWorld,
     };
     const result = spawnSync(process.execPath, [
       '--import', 'tsx', '--input-type=module', '-e',

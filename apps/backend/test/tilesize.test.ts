@@ -176,11 +176,7 @@ writeFileSync(
 );
 
 process.env.DATABASE_PATH = ':memory:';
-process.env.EXTERNAL_TOOLS = '{}';
-process.env.MAP_REGISTRY_PATH = registryPath;
-delete process.env.WORLD_DIR;
-delete process.env.VOICE_CONNECT_RADIUS;
-delete process.env.VOICE_DISCONNECT_RADIUS;
+process.env.WORLD_DIR = directory;
 delete process.env.VOICE_CONNECT_RADIUS_TILES;
 delete process.env.VOICE_DISCONNECT_RADIUS_TILES;
 
@@ -248,16 +244,28 @@ test('portal transition 16x16 -> 32x32 -> 16x16 preserves proportional movement 
   assert.equal(step32, step16 * 2);
   assert.equal(step32 / world32.tileSize, step16 / world16.tileSize);
 
-  // Live room movement on 16x16: measure displacement over 4 steady patches while moving right.
-  player.x = 64;
-  player.y = 160;
-  alice.send('input', { x: 1, y: 0 });
-  await waitForPatches(alice, 1);
-  const start16 = player.x;
-  await waitForPatches(alice, 4);
-  const dx16 = player.x - start16;
-  alice.send('input', { x: 0, y: 0 });
-  assert.ok(dx16 > 0, `expected positive movement on map16, got ${dx16}`);
+  async function measureSpeed(x: number) {
+    player.x = x;
+    player.y = 160;
+    let distance = 0;
+    let elapsed = 0;
+    let samples = 0;
+    // Sample actual simulation ticks. Patches can skip or batch ticks, and
+    // movement caps each tick's delta and expires input during a scheduler stall.
+    for (let attempt = 0; attempt < 10 && samples < 4; attempt += 1) {
+      await alice.request('input', { x: 1, y: 0 });
+      const start = player.x;
+      await room.waitForNextTimestep();
+      if (player.x === start) continue;
+      distance += player.x - start;
+      elapsed += Math.min(room.clock.deltaTime, TICK_MS);
+      samples += 1;
+    }
+    await alice.request('input', { x: 0, y: 0 });
+    assert.equal(samples, 4);
+    return distance / elapsed;
+  }
+  const speed16 = await measureSpeed(64);
 
   // Portal 16x16 -> 32x32
   player.x = 112;
@@ -267,23 +275,11 @@ test('portal transition 16x16 -> 32x32 -> 16x16 preserves proportional movement 
   assert.equal(player.mapId, 'map32');
   assert.deepEqual([player.x, player.y], [128, 128]);
 
-  // Live room movement on 32x32: measure displacement over 4 steady patches.
-  player.x = 128;
-  player.y = 160;
-  alice.send('input', { x: 1, y: 0 });
-  await waitForPatches(alice, 1);
-  const start32 = player.x;
-  await waitForPatches(alice, 4);
-  const dx32 = player.x - start32;
-  alice.send('input', { x: 0, y: 0 });
-  assert.ok(dx32 > 0, `expected positive movement on map32, got ${dx32}`);
-
-  // Logical tile speed on 32x32 matches 16x16 (~2x map pixels per tick).
-  const pixelRatio = dx32 / dx16;
-  assert.ok(
-    pixelRatio > 1.6 && pixelRatio < 2.4,
-    `expected 32x32 movement speed to be ~2x map pixels of 16x16 (dx16=${dx16}, dx32=${dx32}, ratio=${pixelRatio})`,
-  );
+  const speed32 = await measureSpeed(128);
+  const pixelRatio = speed32 / speed16;
+  const tileRatio = (speed32 / world32.tileSize) / (speed16 / world16.tileSize);
+  assert.ok(Math.abs(pixelRatio - 2) < 0.1, `expected a pixel speed ratio of 2, got ${pixelRatio}`);
+  assert.ok(Math.abs(tileRatio - 1) < 0.05, `expected a tile speed ratio of 1, got ${tileRatio}`);
 
   // Wait past interaction throttle (500ms) and portal back 32x32 -> 16x16.
   await new Promise(resolve => setTimeout(resolve, 550));
@@ -547,7 +543,7 @@ test('loadWorldRegistry validates 32x32 native attachment visuals, enforces atla
   }
 });
 
-test('VOICE_CONNECT_RADIUS_TILES and VOICE_DISCONNECT_RADIUS_TILES parse to baseline 16px units and reject px conflicts', () => {
+test('voice radii in logical tiles convert to baseline 16px units', () => {
   const defaults = loadConfig({});
   assert.equal(defaults.voiceConfig.connectRadius, 320);
   assert.equal(defaults.voiceConfig.disconnectRadius, 384);
@@ -558,22 +554,12 @@ test('VOICE_CONNECT_RADIUS_TILES and VOICE_DISCONNECT_RADIUS_TILES parse to base
   });
   assert.equal(tiles.voiceConfig.connectRadius, 240);
   assert.equal(tiles.voiceConfig.disconnectRadius, 400);
-  assert.equal(tiles.config.VOICE_CONNECT_RADIUS, 240);
-  assert.equal(tiles.config.VOICE_DISCONNECT_RADIUS, 400);
+  assert.equal(tiles.config.VOICE_CONNECT_RADIUS_TILES, 15);
+  assert.equal(tiles.config.VOICE_DISCONNECT_RADIUS_TILES, 25);
 
   const connectOnlyTiles = loadConfig({ VOICE_CONNECT_RADIUS_TILES: '10' });
   assert.equal(connectOnlyTiles.voiceConfig.connectRadius, 160);
   assert.equal(connectOnlyTiles.voiceConfig.disconnectRadius, 384);
-
-  // Mutual exclusion with pixel env vars.
-  assert.throws(
-    () => loadConfig({ VOICE_CONNECT_RADIUS: '320', VOICE_CONNECT_RADIUS_TILES: '20' }),
-    /VOICE_CONNECT_RADIUS and VOICE_CONNECT_RADIUS_TILES cannot both be set/,
-  );
-  assert.throws(
-    () => loadConfig({ VOICE_DISCONNECT_RADIUS: '384', VOICE_DISCONNECT_RADIUS_TILES: '24' }),
-    /VOICE_DISCONNECT_RADIUS and VOICE_DISCONNECT_RADIUS_TILES cannot both be set/,
-  );
 
   // Ordering and positive bounds validation still apply after tile conversion.
   assert.throws(

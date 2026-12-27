@@ -65,6 +65,7 @@ function createBaseMap(overrides: Record<string, unknown> = {}) {
 function writeMinimalWorld(
   worldDir: string,
   options: {
+    bgm?: string;
     cover?: string;
     extraSpaces?: Array<Record<string, unknown>>;
     mapFile?: string;
@@ -82,7 +83,7 @@ function writeMinimalWorld(
   const registryPath = join(worldDir, 'registry.json');
   const registryPayload: Record<string, unknown> = {
     ...(options.project !== undefined ? { project: options.project } : {}),
-    maps: [{ id: 'lobby', file: mapFile, defaultSpawn: 'default' }],
+    maps: [{ id: 'lobby', file: mapFile, defaultSpawn: 'default', bgm: options.bgm }],
     spaces: [
       {
         id: 'main',
@@ -98,7 +99,7 @@ function writeMinimalWorld(
   return registryPath;
 }
 
-test('loadConfig resolves WORLD_DIR, legacy MAP_REGISTRY_PATH, default fallback, and rejects setting both', () => {
+test('loadConfig resolves WORLD_DIR or the bundled world', () => {
   const fallback = loadConfig({});
   assert.equal(fallback.config.WORLD_DIR, undefined);
   assert.equal(fallback.config.MAP_REGISTRY_PATH, defaultRegistryPath);
@@ -109,20 +110,8 @@ test('loadConfig resolves WORLD_DIR, legacy MAP_REGISTRY_PATH, default fallback,
   assert.equal(fromWorldDir.config.WORLD_ROOT, resolve('./custom-world'));
   assert.equal(fromWorldDir.config.MAP_REGISTRY_PATH, join(resolve('./custom-world'), 'registry.json'));
 
-  const fromLegacy = loadConfig({ MAP_REGISTRY_PATH: './legacy/world/custom-reg.json' });
-  assert.equal(fromLegacy.config.WORLD_DIR, undefined);
-  assert.equal(fromLegacy.config.MAP_REGISTRY_PATH, resolve('./legacy/world/custom-reg.json'));
-  assert.equal(fromLegacy.config.WORLD_ROOT, dirname(resolve('./legacy/world/custom-reg.json')));
-
-  assert.throws(
-    () => loadConfig({ WORLD_DIR: './custom-world', MAP_REGISTRY_PATH: './legacy/registry.json' }),
-    /WORLD_DIR and MAP_REGISTRY_PATH cannot both be set/,
-  );
-
   assert.throws(() => loadConfig({ WORLD_DIR: '' }));
   assert.throws(() => loadConfig({ WORLD_DIR: '   ' }));
-  assert.throws(() => loadConfig({ MAP_REGISTRY_PATH: '' }));
-  assert.throws(() => loadConfig({ MAP_REGISTRY_PATH: '   ' }));
 });
 
 test('resolveWorldRoot verifies existence, directory type, and resolves symlinks', () => {
@@ -474,14 +463,19 @@ test('loadWorldRegistry resolves relative Space covers, preserves legacy/externa
   });
 });
 
-test('loadWorldRegistry enforces total world asset cap', () => {
+test('loadWorldRegistry includes BGM in the total world asset cap', () => {
   withTempDir('impartation-asset-cap-', worldDir => {
     const mapData = createBaseMap();
     const layers = mapData.layers as Record<string, unknown>[];
-    for (let i = 0; i < MAX_WORLD_ASSETS; i += 1) {
+    for (let i = 0; i < MAX_WORLD_ASSETS - 2; i += 1) {
       layers.push({ name: `img-${i}`, type: 'imagelayer', image: 'tiles.png' });
     }
     const registryPath = writeMinimalWorld(worldDir, { mapData });
+    const loaded = loadWorldRegistry(registryPath);
+    assert.equal(loaded.assets.size + loaded.covers.size, MAX_WORLD_ASSETS);
+
+    writeFileSync(join(worldDir, 'theme.ogg'), Buffer.from('OggS'));
+    writeMinimalWorld(worldDir, { mapData, bgm: 'theme.ogg' });
     assert.throws(() => loadWorldRegistry(registryPath), /maximum asset limit/);
   });
 });
@@ -491,8 +485,6 @@ test('backend serves hosted Space covers and map assets with X-Content-Type-Opti
   const previousEnv = {
     DATABASE_PATH: process.env.DATABASE_PATH,
     WORLD_DIR: process.env.WORLD_DIR,
-    MAP_REGISTRY_PATH: process.env.MAP_REGISTRY_PATH,
-    EXTERNAL_TOOLS: process.env.EXTERNAL_TOOLS,
   };
   let harness: Awaited<ReturnType<typeof boot>> | undefined;
   let dbClose: (() => void) | undefined;
@@ -503,8 +495,6 @@ test('backend serves hosted Space covers and map assets with X-Content-Type-Opti
 
     process.env.DATABASE_PATH = ':memory:';
     process.env.WORLD_DIR = worldDir;
-    delete process.env.MAP_REGISTRY_PATH;
-    process.env.EXTERNAL_TOOLS = '{}';
 
     const { server } = await import('../src/app.config.js');
     const { db } = await import('../src/db.js');

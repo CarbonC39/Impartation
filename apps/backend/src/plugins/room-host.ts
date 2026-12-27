@@ -1,8 +1,9 @@
 import type Database from 'better-sqlite3';
 import {
-  canReceive, currentZones, PLUGIN_MAX_EVENT_BYTES, PLUGIN_MAX_REQUEST_BYTES, pluginRequestSchema,
+  areasOverlap, canReceive, currentZones, PLUGIN_MAX_EVENT_BYTES, PLUGIN_MAX_REQUEST_BYTES, pluginRequestSchema,
   type Player, type PluginEventMessage, type PluginRequest, type PluginRequestContext, type PluginResponse,
   type PluginStageParticipant, type PluginTimerHandle, type RegisteredMap, type ServerPluginInstance, type SpaceState,
+  type WorldMap, type Zone,
 } from '@impartation/shared';
 import type { activeProfile } from '../identity.js';
 import type { SpaceClient } from '../interactions/context.js';
@@ -46,6 +47,10 @@ const fail = (code: string, message: string): PluginResponse => ({ ok: false, co
 const staleContext = () => fail('STALE_CONTEXT', '状态已变更，请重试');
 const rateLimited = () => fail('RATE_LIMITED', '操作过快，请稍后重试');
 const staleWrite = () => new PluginKvError('STALE_WRITE', '操作已过期：角色已离开区域或连接状态已变化');
+
+function zonePrivateAreaId(world: WorldMap, zone: Zone): string {
+  return world.zones.find(area => area.kind === 'privateArea' && areasOverlap(area, zone))?.id ?? '';
+}
 
 function jsonWithinLimit(value: unknown, maxBytes: number): boolean {
   try {
@@ -218,6 +223,16 @@ export class PluginRoomHost {
     }
   }
 
+  private broadcastMap(privateAreaId: string, message: PluginEventMessage) {
+    if (!jsonWithinLimit(message, PLUGIN_MAX_EVENT_BYTES)) return;
+    const { mapId } = message;
+    for (const [sessionId, listener] of this.options.state.players) {
+      if (listener.connected && listener.mapId === mapId && canReceive({ mapId, privateAreaId }, listener)) {
+        this.options.getClient(sessionId)?.send('plugin:event', message);
+      }
+    }
+  }
+
   async handleRequest(client: SpaceClient, raw: unknown): Promise<PluginResponse> {
     if (!jsonWithinLimit(raw, PLUGIN_MAX_REQUEST_BYTES)) return fail('PAYLOAD_TOO_LARGE', '请求体积超过 2 KiB 限制');
     const parsed = pluginRequestSchema.safeParse(raw);
@@ -237,6 +252,36 @@ export class PluginRoomHost {
     }
 
     const player = state.players.get(sessionId);
+    const map = player && maps.get(player.mapId);
+    const isOriginalConnection = () => !this.disposed &&
+      getConnectionGeneration(sessionId) === expectedGen && state.players.get(sessionId) === player;
+    if (req.op === 'mapState') {
+      if (!player?.connected || !map) return staleContext();
+      const { id: mapId, world } = map;
+      const { privateAreaId } = player;
+      const { role } = profile;
+      const zones = world.zones.filter(zone => plugin.manifest.zoneKinds.includes(zone.kind) &&
+        canReceive({ mapId, privateAreaId: zonePrivateAreaId(world, zone) }, player));
+      const kv = createPluginKvStore(this.options.database, {
+        spaceId: this.options.spaceId, pluginId: req.pluginId,
+        beforeWrite: () => { throw new PluginKvError('READ_ONLY', '地图状态请求只能读取数据'); },
+      });
+      try {
+        const data = await instance.onMapState?.({
+          spaceId: this.options.spaceId, pluginId: req.pluginId, mapId, zones, kv,
+          actor: { sessionId, userId: profile.id, name: profile.name, role, mapId, privateAreaId },
+        });
+        if (!isOriginalConnection() || !player.connected || player.mapId !== mapId ||
+            player.privateAreaId !== privateAreaId || player.role !== role ||
+            this.readRole.get(player.userId)?.role !== role) return staleContext();
+        return { ok: true, mapId, data };
+      } catch (error) {
+        return error instanceof PluginKvError
+          ? fail(error.code, error.message)
+          : fail('PLUGIN_ERROR', '插件执行失败');
+      }
+    }
+
     const subKey = (mapId: string) => `${req.pluginId}\0${mapId}\0${req.zoneId}`;
     if (req.op === 'close') {
       const subscriptions = this.subscriptions.get(sessionId);
@@ -247,7 +292,6 @@ export class PluginRoomHost {
       return { ok: true };
     }
 
-    const map = player && maps.get(player.mapId);
     const zone = map && currentZones(map.world, player).find(zone =>
       zone.id === req.zoneId && plugin.manifest.zoneKinds.includes(zone.kind));
     if (!player?.connected || !map || !zone) return fail('OUT_OF_ZONE', '请先走进对应功能区');
@@ -259,10 +303,9 @@ export class PluginRoomHost {
     }
     const key = subKey(map.id);
     const scope = { pluginId: req.pluginId, mapId: map.id, resourceId: zone.resourceId };
+    const zoneAreaId = zonePrivateAreaId(map.world, zone);
     const initialPrivateAreaId = player.privateAreaId;
     const audience = { ...scope, privateAreaId: initialPrivateAreaId };
-    const isOriginalConnection = () => !this.disposed &&
-      getConnectionGeneration(sessionId) === expectedGen && state.players.get(sessionId) === player;
     const dispatch = async (): Promise<PluginResponse> => {
       if (!isOriginalConnection()) return staleContext();
       const subscriptions = this.subscriptions.get(sessionId) ?? new Map<string, Subscription>();
@@ -298,6 +341,9 @@ export class PluginRoomHost {
         ...closeContext,
         broadcast: (event, payload, revision) => {
           if (isStillValidSync()) closeContext.broadcast(event, payload, revision);
+        },
+        broadcastMap: (event, payload, revision) => {
+          if (isStillValidSync()) this.broadcastMap(zoneAreaId, { ...scope, zoneId: zone.id, event, payload, revision });
         },
         assertStillValid: async () => {
           if (!isStillValidSync()) {

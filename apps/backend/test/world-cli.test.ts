@@ -173,12 +173,6 @@ test('parseWorldCliArgs resolves flags, positional paths, env vars, and default 
       registryPath: join(existingDir, 'registry.json'),
     });
 
-    assert.deepEqual(parseWorldCliArgs([], { MAP_REGISTRY_PATH: customReg }, scratch), {
-      kind: 'validate',
-      worldRoot: existingDir,
-      registryPath: customReg,
-    });
-
     assert.deepEqual(parseWorldCliArgs([], {}, scratch), {
       kind: 'validate',
       worldRoot: dirname(DEFAULT_WORLD_REGISTRY_PATH),
@@ -227,13 +221,12 @@ test('world-cli subprocess validates temp world via --world, positional dir, --r
       [['--registry', registryPath], {}],
       [[registryPath], {}],
       [[], { WORLD_DIR: worldDir }],
-      [[], { MAP_REGISTRY_PATH: registryPath }],
     ] as Array<[string[], Record<string, string>]>) {
       const result = runCliSubprocess(args, createHostileEnv(uncreatedDbDir, envOverrides));
       assert.equal(result.status, 0, `Expected exit 0 for args=${JSON.stringify(args)}: ${result.stderr}`);
       assert.match(result.stdout, /Spaces \(1\): studio/);
       assert.match(result.stdout, /Maps \(1\): lobby \(\d+x\d+px\)/);
-      assert.match(result.stdout, /Assets: 1 map asset\(s\), 1 cover\(s\) \(2 total\)/);
+      assert.match(result.stdout, /Assets: 1 map asset\(s\), 1 cover\(s\), 0 bgm track\(s\) \(2 total\)/);
     }
 
     // Also verify pure in-process helper returns identical success without side effects.
@@ -321,16 +314,6 @@ test('world-cli subprocess fails with exit code 1 on invalid worlds and invalid 
     const bothFlags = runCliSubprocess(['--world', validWorld.worldDir, '--registry', validWorld.registryPath], env);
     assert.equal(bothFlags.status, 1);
     assert.match(bothFlags.stderr, /Cannot specify both --world and --registry/);
-
-    const bothEnv = runCliSubprocess(
-      [],
-      createHostileEnv(uncreatedDbDir, {
-        WORLD_DIR: validWorld.worldDir,
-        MAP_REGISTRY_PATH: validWorld.registryPath,
-      }),
-    );
-    assert.equal(bothEnv.status, 1);
-    assert.match(bothEnv.stderr, /WORLD_DIR and MAP_REGISTRY_PATH cannot both be set/);
 
     const unknownFlag = runCliSubprocess(['--unknown-flag'], env);
     assert.equal(unknownFlag.status, 1);

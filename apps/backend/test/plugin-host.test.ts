@@ -74,12 +74,9 @@ test('official web loads by default and can be explicitly disabled', async t => 
   assert.throws(() => scanPluginsStatic(world, ['web'], options), /Duplicate plugin ID "web"/);
 });
 
-test('web plugin config takes priority over the deprecated env and enforces the host origin guard', t => {
+test('web plugin reads its config file and enforces the host origin guard', t => {
   const world = scratch(t);
-  const legacy = JSON.stringify({ 'desk-browser': { url: 'https://legacy.example/' } });
-  const fallback = loadWebToolsConfig(world, legacy);
-  assert.deepEqual(fallback.tools, [{ resourceId: 'desk-browser', url: 'https://legacy.example/' }]);
-  assert.deepEqual(fallback.warnings, ['[plugins:web] EXTERNAL_TOOLS is deprecated; migrate to <WORLD_DIR>/plugins/web/config.json']);
+  assert.deepEqual(loadWebToolsConfig(world), []);
 
   const configDir = join(world, 'plugins', 'web');
   mkdirSync(configDir, { recursive: true });
@@ -88,16 +85,11 @@ test('web plugin config takes priority over the deprecated env and enforces the 
   const entry = { mode: 'embed', url: 'https://tools.example/embed', allowSameOrigin: true };
   for (const config of [{ tools: { 'desk-browser': entry } }, { 'desk-browser': entry }]) {
     writeFileSync(file, JSON.stringify(config));
-    assert.deepEqual(loadWebToolsConfig(world, legacy, hostOrigin), {
-      tools: [{ resourceId: 'desk-browser', ...entry }],
-      warnings: ['[plugins:web] <WORLD_DIR>/plugins/web/config.json overrides EXTERNAL_TOOLS'],
-    });
+    assert.deepEqual(loadWebToolsConfig(world, hostOrigin), [{ resourceId: 'desk-browser', ...entry }]);
   }
   const sameOrigin = JSON.stringify({ 'desk-browser': { ...entry, url: 'https://workspace.example:443/tool' } });
   writeFileSync(file, sameOrigin);
-  assert.throws(() => loadWebToolsConfig(world, legacy, hostOrigin), /allowSameOrigin cannot be enabled.*Impartation host origin/);
-  rmSync(file);
-  assert.throws(() => loadWebToolsConfig(world, sameOrigin, hostOrigin), /allowSameOrigin cannot be enabled/);
+  assert.throws(() => loadWebToolsConfig(world, hostOrigin), /allowSameOrigin cannot be enabled.*Impartation host origin/);
 });
 
 test('plugin scanning confines files, caps input, and ignores disabled plugins', async t => {
@@ -402,7 +394,6 @@ describe('plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 },
     process.env.WORLD_DIR = world;
     process.env.DATABASE_PATH = join(world, 'world.sqlite');
     process.env.ENABLED_PLUGINS = 'poll';
-    process.env.EXTERNAL_TOOLS = JSON.stringify({ [resourceId]: { url: 'https://legacy.example/' } });
     ({ server } = await import('../src/app.config.js'));
     ({ db } = await import('../src/db.js'));
     ({ setRole } = await import('../src/identity.js'));

@@ -21,23 +21,27 @@
 
 ```text
 world/
-├── registry.json     # 必需：地图与 Space 注册表
+├── registry.json     # 必需：地图、BGM 与 Space 注册表
 ├── maps/             # 地图（.tmj）、外部 tileset（.tsj）与图块素材
-└── covers/           # Space 封面图片（由后端按白名单托管）
+├── covers/           # Space 封面图片（由后端按白名单托管）
+├── audio/            # 可选：服主自备地图背景音乐（.mp3/.ogg/.wav/.m4a/.webm）
+├── emotes/           # 可选：自定义表情包目录（按子目录分包，支持可选 pack.json）
+└── plugins/          # 可选：外置 TS 插件及配置（如 plugins/web/config.json）
 ```
 
-> 目录中可预留子目录用于后续扩展能力（如插件与自定义表情包）。所有对外资源均经启动期安全资源解析器校验：限定在世界目录根内、禁止越界软链接、仅允许普通文件，不通过静态目录整包暴露。
+> 所有对外资源均经启动期安全资源解析器校验：限定在世界目录根内、禁止越界软链接、仅允许普通文件，不通过静态目录整包暴露。
 
-- `WORLD_DIR`：指向世界目录路径，后端会读取其中的 `registry.json`。
-- `MAP_REGISTRY_PATH`：旧版覆盖项，直接指向 registry JSON 文件。**`WORLD_DIR` 与 `MAP_REGISTRY_PATH` 不能同时设置**；两者均未设置时使用镜像内置默认世界。
+- `WORLD_DIR`：指向世界目录路径，后端会读取其中的 `registry.json`；未设置时使用镜像内置默认世界。
 
-registry 包含 `maps` 和有序的 `spaces` 数组，可选 `project` 指向 Tiled 项目文件。
+registry 包含 `maps` 和有序的 `spaces` 数组，可选 `project`（指向 Tiled 项目文件）和 `emotes`（如 `{ "includeDefault": true }`）。
 
 | 字段 | 说明 |
 | --- | --- |
 | `maps[].id` | 地图 ID，在整个 registry 中唯一 |
 | `maps[].file` | Tiled JSON 文件路径，相对 registry 文件所在目录 |
 | `maps[].defaultSpawn` | 该地图中存在的出生点名称 |
+| `maps[].bgm` | 可选：相对世界目录的地图背景音乐路径（如 `audio/clubroom.ogg`），由后端在 `/api/maps/<id>/bgm` 托管 |
+| `maps[].bgmVolume` | 可选：`0`–`1` 之间的地图 BGM 基础音量系数（默认 `1`） |
 | `spaces[].id` | 稳定 Space ID，匹配 `/^[a-z0-9][a-z0-9_-]*$/` |
 | `spaces[].name`、`description` | 开始页显示名称和可选说明 |
 | `spaces[].cover` | 相对世界目录的封面路径（如 `covers/main.png`），由后端在 `/api/world/covers/<spaceId>` 提供；也兼容旧式 `/` 开头的静态路径 |
@@ -63,7 +67,7 @@ docker compose --env-file compose.env -f compose.example.yml up -d
 
 默认只启动单容器 Impartation，监听宿主机 `127.0.0.1:2567`；远程访问需配置 HTTPS 反向代理，或启用 Compose 中注释的 `caddy`。`compose.env` 提供 Compose 变量插值，只有写在 `compose.example.yml` 的 `environment` 项才会传入容器。更新环境变量后需重新创建容器，单独重启不会重新加载环境文件。
 
-`compose.example.yml` 中另外保留了可选的 `coturn` 注释服务（用于受限网络下的语音中继）。如需接入白板、文档或共享浏览器等外部工具，请独立部署对应服务，再通过 `EXTERNAL_TOOLS` 填入浏览器可访问的 URL，见[外部工具配置](external-tools.md)。
+`compose.example.yml` 中另外保留了可选的 `coturn` 注释服务（用于受限网络下的语音中继）。如需接入外部网页工具，请独立部署对应服务，再通过 `<WORLD_DIR>/plugins/web/config.json` 填入浏览器可访问的 URL，见[外部工具配置](external-tools.md)。语音距离通过 `VOICE_CONNECT_RADIUS_TILES`（默认 `20`）和 `VOICE_DISCONNECT_RADIUS_TILES`（默认 `24`）按逻辑格配置。
 
 要使用自定义世界目录，在 `compose.example.yml` 中取消 `WORLD_DIR: /app/world` 和 `- ./world:/app/world:ro` 的注释，并重新执行 `up -d`。
 
@@ -115,7 +119,7 @@ docker run -d --name impartation --restart unless-stopped \
   ghcr.io/carbonc39/virtualworkspace:latest
 ```
 
-`.env.production` 至少配置 `IDENTITY_SECRET`、`IDENTITY_BASE_URL` 和 `IDENTITY_TRUSTED_ORIGINS`（且不要同时设置 `MAP_REGISTRY_PATH`）。世界目录挂载须允许镜像的 `node` 用户读取；数据库卷须可写。不再需要将封面单独挂载到 `/app/apps/frontend/dist/space-covers`。
+`.env.production` 至少配置 `IDENTITY_SECRET`、`IDENTITY_BASE_URL` 和 `IDENTITY_TRUSTED_ORIGINS`。世界目录挂载须允许镜像的 `node` 用户读取；数据库卷须可写。不再需要将封面单独挂载到 `/app/apps/frontend/dist/space-covers`。
 
 ## 更新与验收
 
@@ -137,8 +141,7 @@ curl -fsS http://127.0.0.1:2567/api/maps/lobby/map.json
 
 | 问题 | 检查项 |
 | --- | --- |
-| 启动报配置冲突 | 是否同时设置了 `WORLD_DIR` 和 `MAP_REGISTRY_PATH`（二者互斥） |
-| `ENOENT` 或 registry 解析失败 | `WORLD_DIR` / `MAP_REGISTRY_PATH`、挂载路径、文件权限和 `validate:world` 输出 |
+| `ENOENT` 或 registry 解析失败 | `WORLD_DIR`、挂载路径、文件权限和 `validate:world` 输出 |
 | 资源越界或软链接被拒绝 | `.tmj`/`.tsj`/封面路径是否使用相对路径且真实目标位于世界目录根内 |
 | Portal 目标错误 | 每个 Space 的地图列表、目标地图 ID 和出生点名称 |
 | 地图图片 404 | `.tmj`/`.tsj` 相对路径、文件大小写和挂载内容 |

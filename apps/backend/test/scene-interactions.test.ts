@@ -56,8 +56,7 @@ for (const id of ['home', 'studio']) writeFileSync(join(directory, `${id}.tmj`),
 writeFileSync(join(directory, 'registry.json'), JSON.stringify({ maps: ['home', 'studio'].map(id => ({ id, file: `${id}.tmj`, defaultSpawn: 'entry' })), spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home', 'studio'] }, { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'studio', maps: ['home', 'studio'] }] }));
 process.env.SPACE_MAX_CLIENTS = '3';
 process.env.DATABASE_PATH = ':memory:';
-process.env.EXTERNAL_TOOLS = '{}';
-process.env.MAP_REGISTRY_PATH = join(directory, 'registry.json');
+process.env.WORLD_DIR = directory;
 const { server } = await import('../src/app.config.js');
 const { db } = await import('../src/db.js');
 const { loadWorldRegistry, worlds } = await import('../src/world.js');

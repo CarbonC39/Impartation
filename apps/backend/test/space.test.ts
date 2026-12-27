@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { before, after, beforeEach, describe, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
@@ -7,16 +8,18 @@ import { Client, type Room } from '@colyseus/sdk';
 import { matchMaker } from '@colyseus/core';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRoomWorldFixture } from './world-fixture.js';
 import { CHARACTER_ACTION_NAMES, DEFAULT_APPEARANCE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, type PluginEventMessage } from '@impartation/shared';
 
 process.env.DATABASE_PATH = ':memory:';
 const fixture = createRoomWorldFixture();
-process.env.MAP_REGISTRY_PATH = fixture.registryPath;
-process.env.EXTERNAL_TOOLS = JSON.stringify({
+process.env.WORLD_DIR = fixture.directory;
+const webConfigDir = join(fixture.directory, 'plugins', 'web');
+mkdirSync(webConfigDir, { recursive: true });
+writeFileSync(join(webConfigDir, 'config.json'), JSON.stringify({
   'shared-canvas': { url: 'https://board.example/boards/workspace', mode: 'embed' },
-});
+}));
 process.env.VOICE_MAX_PEERS = '1';
 process.env.VOICE_TURN_URLS = 'turn:turn.example.test:3478,turns:turn.example.test:5349';
 process.env.VOICE_TURN_SHARED_SECRET = 'test-turn-shared-secret-with-at-least-32-chars';

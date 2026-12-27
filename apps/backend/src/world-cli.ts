@@ -46,7 +46,6 @@ export function formatWorldCliUsage(): string {
     '',
     'Environment:',
     '  WORLD_DIR          World directory when no path argument is supplied',
-    '  MAP_REGISTRY_PATH  Registry path when no path argument is supplied',
     '  ENABLED_PLUGINS    Comma-separated plugin IDs when --plugins is absent',
     '  OFFICIAL_PLUGINS   Comma-separated bundled plugin IDs (default: web)',
   ].join('\n');
@@ -179,12 +178,6 @@ export function parseWorldCliArgs(
   }
 
   const envWorldDir = env.WORLD_DIR?.trim() ?? '';
-  const envRegistryPath = env.MAP_REGISTRY_PATH?.trim() ?? '';
-
-  if (envWorldDir && envRegistryPath) {
-    throw new CliUsageError('WORLD_DIR and MAP_REGISTRY_PATH cannot both be set');
-  }
-
   if (envWorldDir) {
     const worldRoot = resolve(cwd, envWorldDir);
     return {
@@ -192,16 +185,6 @@ export function parseWorldCliArgs(
       ...options,
       worldRoot,
       registryPath: join(worldRoot, 'registry.json'),
-    };
-  }
-
-  if (envRegistryPath) {
-    const registryPath = resolve(cwd, envRegistryPath);
-    return {
-      kind: 'validate',
-      ...options,
-      worldRoot: dirname(registryPath),
-      registryPath,
     };
   }
 
@@ -246,15 +229,15 @@ export function runWorldCli(
       worldRoot: parsed.worldRoot,
     });
     const hostOrigin = new URL(configSchema.shape.IDENTITY_BASE_URL.parse(env.IDENTITY_BASE_URL)).origin;
-    const { tools, warnings: webToolWarnings } = loadWebToolsConfig(loaded.worldRoot, env.EXTERNAL_TOOLS, hostOrigin);
+    const tools = loadWebToolsConfig(loaded.worldRoot, hostOrigin);
     validateWebTools(tools, loaded.registry.maps.map(map => map.world));
     const emotes = loadEmoteCatalog({ worldRoot: loaded.worldRoot, includeDefault: loaded.includeDefaultEmotes });
-    const warnings = [...webToolWarnings, ...emotes.warnings];
+    const { warnings } = emotes;
     const spaceIds = loaded.registry.spaces.map(space => space.id);
     const mapSummaries = loaded.registry.maps.map(
       map => `${map.id} (${map.world.width}x${map.world.height}px) [${map.world.tileSize}x${map.world.tileSize} tiles]`,
     );
-    const totalHostedAssets = loaded.assets.size + loaded.covers.size;
+    const totalHostedAssets = loaded.assets.size + loaded.covers.size + loaded.bgms.size;
 
     const lines = [
       'World validation passed.',
@@ -263,7 +246,7 @@ export function runWorldCli(
       `  Spaces (${spaceIds.length}): ${spaceIds.join(', ')}`,
       `  Maps (${mapSummaries.length}): ${mapSummaries.join(', ')}`,
       `  Plugins (${plugins.length}): ${plugins.map(plugin => plugin.manifest.id).join(', ')}`,
-      `  Assets: ${loaded.assets.size} map asset(s), ${loaded.covers.size} cover(s) (${totalHostedAssets} total)`,
+      `  Assets: ${loaded.assets.size} map asset(s), ${loaded.covers.size} cover(s), ${loaded.bgms.size} bgm track(s) (${totalHostedAssets} total)`,
       `  Emotes: ${emotes.manifest.packs.length} pack(s), ${emotes.byQualifiedId.size} emote(s)`,
     ];
     if (plugins.length > officialPluginIds.length && parsed.enabledPlugins === undefined) {

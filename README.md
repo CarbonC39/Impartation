@@ -21,8 +21,9 @@ Open <http://localhost:5173>. Registration is open by default; configure `REGIST
 | Command | Purpose |
 | --- | --- |
 | `npm run check` | Type checks, Node tests, and production builds |
+| `npm run validate:world -- --world <dir>` | Statically validate a world directory, maps, BGM, emotes, and plugin manifests without executing plugin code |
 | `npm run test:e2e` | Chromium browser tests |
-| `npm run check:all` | Runs both checks above |
+| `npm run check:all` | Runs `check` and `test:e2e` |
 | `npm run build` | Builds all workspaces |
 | `npm start` | Starts the built backend |
 
@@ -34,15 +35,17 @@ Copy `.env.example` for local development. For deployment, set a random `IDENTIT
 
 See the [hosting guide](docs/hosting.en.md) for Spaces, maps, Docker mounts, deployment, and rollback. The repository also includes a [Docker Compose example](compose.example.yml) and a [Docker image](https://github.com/carbonc39/impartation/pkgs/container/virtualworkspace).
 
-Tiled JSON defines map geometry and interactions. See [map authoring](docs/tiled.en.md). The [interaction guide](docs/integrations.en.md) explains built-in features and external service boundaries; see [external tool configuration](docs/external-tools.en.md) to configure `EXTERNAL_TOOLS`.
+Tiled JSON defines map geometry and interactions. See [map authoring](docs/tiled.en.md). The [interaction guide](docs/integrations.en.md) explains built-in features and external service boundaries; see [external tool configuration](docs/external-tools.en.md) to configure `<WORLD_DIR>/plugins/web/config.json`, and [plugins & world extensions](docs/plugins.md) (Chinese) for external TS plugins, custom emotes, and jukebox/BGM setup.
 
 ## Documentation
 
 | Document | Contents |
 | --- | --- |
-| [Hosting guide](docs/hosting.en.md) | Space setup, map deployment, Docker, updates, and troubleshooting |
+| [Hosting guide](docs/hosting.en.md) | Unified `WORLD_DIR`, Spaces, map BGM, Docker, updates, and troubleshooting |
+| [Plugins & extensions (zh-CN)](docs/plugins.md) | External TS plugins (`club-poll`, `jukebox`) and custom emote packs |
 | [Architecture](docs/architecture.en.md) | Modules, state ownership, and feature boundaries |
 | [Accounts](docs/account-system.en.md) | Registration, sessions, saved outfits, and administrator actions |
 | [Tiled maps](docs/tiled.en.md) | Map authoring and validation contract |
 | [Integrations](docs/integrations.en.md) | Built-in interactions and external service boundaries |
+| [External tools](docs/external-tools.en.md) | Official `web` plugin config and iframe sandbox rules |
 | [Testing](docs/testing.en.md) | Commands, coverage, and known gaps |

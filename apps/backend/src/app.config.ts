@@ -4,17 +4,14 @@ import express from 'express';
 import { toNodeHandler } from 'better-auth/node';
 import { config, voiceConfig } from './config.js';
 import { issueVoiceCredentials } from './voice-credentials.js';
-import { worldRegistry, renderMaps, worldAssets, worldCovers } from './world.js';
+import { worldRegistry, renderMaps, worldAssets, worldCovers, worldBgms } from './world.js';
 import { loadWebToolsConfig, validateWebTools } from './interactions/web/config.js';
 import { loadedPlugins } from './plugins/index.js';
 import { loadedEmotes } from './emotes/index.js';
 
 // Wait for plugin and world validation before evaluating modules that open the database.
-const { tools: webTools, warnings: webToolWarnings } = loadWebToolsConfig(
-  config.WORLD_ROOT, config.EXTERNAL_TOOLS, new URL(config.IDENTITY_BASE_URL).origin,
-);
+const webTools = loadWebToolsConfig(config.WORLD_ROOT, new URL(config.IDENTITY_BASE_URL).origin);
 validateWebTools(webTools, worldRegistry.maps.map(map => map.world));
-for (const warning of webToolWarnings) console.warn(warning);
 for (const warning of loadedEmotes.warnings) console.warn(warning);
 if (config.officialPlugins.includes('web')) loadedPlugins.plugins.get('web')!.config = { tools: webTools };
 const { db } = await import('./db.js');
@@ -91,6 +88,12 @@ export const server = defineServer({
       const map = renderMaps.get(req.params.id);
       if (!map) { res.sendStatus(404); return; }
       res.json(map);
+    });
+    app.get('/api/maps/:id/bgm', (req, res) => {
+      const file = worldBgms.get(req.params.id);
+      if (!file) { res.sendStatus(404); return; }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(file, { dotfiles: 'allow' });
     });
     app.get('/api/maps/:id/assets/:asset', (req, res) => {
       const file = worldAssets.get(`${req.params.id}/${req.params.asset}`);

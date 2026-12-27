@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,10 +41,12 @@ writeFileSync(join(directory, 'registry.json'), JSON.stringify({
     { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'foreign', maps: ['foreign', 'home', 'studio'] },
   ],
 }));
-process.env.MAP_REGISTRY_PATH = join(directory, 'registry.json');
+process.env.WORLD_DIR = directory;
 process.env.DATABASE_PATH = ':memory:';
 process.env.SPACE_MAX_CLIENTS = '5';
-process.env.EXTERNAL_TOOLS = JSON.stringify({ web: { url: 'https://tools.example/', mode: 'embed' } });
+const webConfigDir = join(directory, 'plugins', 'web');
+mkdirSync(webConfigDir, { recursive: true });
+writeFileSync(join(webConfigDir, 'config.json'), JSON.stringify({ web: { url: 'https://tools.example/', mode: 'embed' } }));
 const { server } = await import('../src/app.config.js');
 const { db } = await import('../src/db.js');
 const endpoint = 'http://127.0.0.1:2568';

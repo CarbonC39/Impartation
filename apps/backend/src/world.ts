@@ -8,6 +8,7 @@ export const {
   renderMaps,
   assets: worldAssets,
   covers: worldCovers,
+  bgms: worldBgms,
   worldRoot,
   includeDefaultEmotes,
 } = loadWorldRegistry(config.MAP_REGISTRY_PATH, pluginInteractionDefinitions, { worldRoot: config.WORLD_ROOT });

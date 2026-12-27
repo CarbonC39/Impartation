@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import { defineConfig } from '@playwright/test';
 import { createWorldFixture } from './apps/frontend/e2e/world-fixture';
 
@@ -21,7 +22,7 @@ export default defineConfig({
     url: 'http://127.0.0.1:5174/health',
     reuseExistingServer: false,
     env: {
-      PORT: '2569', DATABASE_PATH: ':memory:', MAP_REGISTRY_PATH: createWorldFixture(),
+      PORT: '2569', DATABASE_PATH: ':memory:', WORLD_DIR: dirname(createWorldFixture()),
       IDENTITY_BASE_URL: 'http://127.0.0.1:5174',
       IDENTITY_TRUSTED_ORIGINS: 'http://127.0.0.1:5174,http://127.0.0.1:2569',
     },

@@ -4,26 +4,33 @@ This document explains how a map `web` interaction's `resourceId` maps to a webp
 
 ## Configure entries
 
-Set `EXTERNAL_TOOLS` in the project runtime environment. For local development, set it in the root `.env`. In the Compose example, enable and edit `EXTERNAL_TOOLS` under the service's environment in `compose.example.yml`; `compose.env` only supplies variable interpolation to Compose and is not automatically passed into the container. Each configuration key must match a `resourceId` used by a map `web` interaction.
+Create `<WORLD_DIR>/plugins/web/config.json` inside your world directory (no plugin source copy is needed; the file stays inside `WORLD_DIR` and is never served over HTTP). Each key must match a `resourceId` used by a map `web` interaction:
 
-```dotenv
-EXTERNAL_TOOLS='{"shared-canvas":{"url":"https://board.example.com/boards/workspace"},"shared-document":{"url":"https://docs.example.com/p/workspace","mode":"embed","manualExternalOpen":true}}'
+```json
+{
+  "tools": {
+    "shared-canvas": {
+      "url": "https://board.example.com/boards/workspace"
+    },
+    "shared-document": {
+      "url": "https://docs.example.com/p/workspace",
+      "mode": "embed",
+      "manualExternalOpen": true
+    }
+  }
+}
 ```
+
+(A flat JSON object without the `"tools"` wrapper is also accepted.)
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `url` | HTTP(S) URL | Required | Target opened in the browser; must not contain a username or password |
-| `mode` | `external` / `embed` | `external` | Open a new tab or embed in the project window |
+| `mode` | `external` / `embed` | `external` | Open via centered link card (new tab) or embed in the host `ToolWindow` |
 | `manualExternalOpen` | boolean | `false` | In embed mode, also show a manual link to open a new tab |
-| `allowSameOrigin` | boolean | `false` | Add `allow-same-origin` permission to the embedded iframe |
+| `allowSameOrigin` | boolean | `false` | Add `allow-same-origin` permission only for **cross-origin** self-hosted services |
 
-Example:
-
-```dotenv
-EXTERNAL_TOOLS='{"nekobrowser":{"url":"https://browser.example.com/"}}'
-```
-
-Restart the backend after changing the configuration. At startup, the server parses it and checks that each entry matches at least one `web` area. If a resource ID is reused in maps, all matching areas must be of type `web`.
+Restart the backend after changing the configuration, or validate statically with `npm run validate:world -- --world <WORLD_DIR>`. At startup, the server parses it and checks that each entry matches at least one `web` area (and rejects `allowSameOrigin: true` for URLs sharing the Impartation host origin). To disable the official `web` plugin entirely, set `OFFICIAL_PLUGINS=""`.
 
 ## Opening behavior
 
@@ -42,4 +49,4 @@ Entering a `web` area only controls when the entry is shown; it does not authori
 
 ## Included examples
 
-The Compose file contains commented optional WBO whiteboard and Etherpad services and proxy routes. After enabling them, configure their URLs in `EXTERNAL_TOOLS` and set proxy access controls as needed. The Compose example does not guarantee that the services are running or have passed browser acceptance. Other collaborative drawing and synchronized viewing services must be deployed separately.
+The Compose file contains commented optional services and proxy routes. After enabling external tools, configure their URLs in `<WORLD_DIR>/plugins/web/config.json` and set proxy access controls as needed. The Compose example does not guarantee that the services are running or have passed browser acceptance. Other collaborative drawing and synchronized viewing services must be deployed separately.
