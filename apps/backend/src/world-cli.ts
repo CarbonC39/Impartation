@@ -1,7 +1,8 @@
 import { realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseEnabledPlugins } from './config-schema.js';
+import { configSchema, DEFAULT_OFFICIAL_PLUGINS, parseEnabledPlugins } from './config-schema.js';
+import { loadWebToolsConfig, validateWebTools } from './interactions/web/config.js';
 import { buildInteractionDefinitions, scanPluginsStatic } from './plugins/loader.js';
 import { loadWorldRegistry } from './world-loader.js';
 
@@ -38,7 +39,7 @@ export function formatWorldCliUsage(): string {
     'Options:',
     '  --world <dir>      Validate <dir>/registry.json with world root set to <dir>',
     '  --registry <file>  Validate <file> with world root set to dirname(<file>)',
-    '  --plugins <ids>    Validate a comma-separated list of plugins (defaults to discovery)',
+    '  --plugins <ids>    Validate a comma-separated list of world plugins (defaults to discovery)',
     '  <path>             Existing directory -> --world <path>; otherwise -> --registry <path>',
     '  -h, --help         Show this help message',
     '',
@@ -46,6 +47,7 @@ export function formatWorldCliUsage(): string {
     '  WORLD_DIR          World directory when no path argument is supplied',
     '  MAP_REGISTRY_PATH  Registry path when no path argument is supplied',
     '  ENABLED_PLUGINS    Comma-separated plugin IDs when --plugins is absent',
+    '  OFFICIAL_PLUGINS   Comma-separated bundled plugin IDs (default: web)',
   ].join('\n');
 }
 
@@ -236,11 +238,15 @@ export function runWorldCli(
   }
 
   try {
-    const plugins = scanPluginsStatic(parsed.worldRoot, parsed.enabledPlugins);
+    const officialPluginIds = parseEnabledPlugins(env.OFFICIAL_PLUGINS ?? DEFAULT_OFFICIAL_PLUGINS);
+    const plugins = scanPluginsStatic(parsed.worldRoot, parsed.enabledPlugins, { officialPluginIds });
     const definitions = buildInteractionDefinitions(plugins);
     const loaded = loadWorldRegistry(parsed.registryPath, definitions, {
       worldRoot: parsed.worldRoot,
     });
+    const hostOrigin = new URL(configSchema.shape.IDENTITY_BASE_URL.parse(env.IDENTITY_BASE_URL)).origin;
+    const { tools, warnings } = loadWebToolsConfig(loaded.worldRoot, env.EXTERNAL_TOOLS, hostOrigin);
+    validateWebTools(tools, loaded.registry.maps.map(map => map.world));
     const spaceIds = loaded.registry.spaces.map(space => space.id);
     const mapSummaries = loaded.registry.maps.map(
       map => `${map.id} (${map.world.width}x${map.world.height}px) [${map.world.tileSize}x${map.world.tileSize} tiles]`,
@@ -256,14 +262,14 @@ export function runWorldCli(
       `  Plugins (${plugins.length}): ${plugins.map(plugin => plugin.manifest.id).join(', ')}`,
       `  Assets: ${loaded.assets.size} map asset(s), ${loaded.covers.size} cover(s) (${totalHostedAssets} total)`,
     ];
-    if (plugins.length && parsed.enabledPlugins === undefined) {
+    if (plugins.length > officialPluginIds.length && parsed.enabledPlugins === undefined) {
       lines.push('  Plugins were discovered for validation. Set ENABLED_PLUGINS to enable them at runtime.');
     }
 
     return {
       exitCode: 0,
       stdout: `${lines.join('\n')}\n`,
-      stderr: '',
+      stderr: warnings.length ? `${warnings.join('\n')}\n` : '',
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

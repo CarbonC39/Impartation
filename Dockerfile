@@ -29,7 +29,8 @@ COPY --from=build /app/apps/frontend/dist ./apps/frontend/dist
 COPY --from=build /app/packages/shared/package.json ./packages/shared/package.json
 COPY --from=build /app/packages/shared/dist ./packages/shared/dist
 COPY --from=build /app/assets ./assets
-RUN chmod -R a+rX /app/apps/frontend/dist /app/assets && mkdir /app/data && chown -R node:node /app/data
+COPY --from=build /app/plugins ./plugins
+RUN chmod -R a+rX /app/apps/frontend/dist /app/assets /app/plugins && mkdir /app/data && chown -R node:node /app/data
 USER node
 EXPOSE 2567
 VOLUME /app/data

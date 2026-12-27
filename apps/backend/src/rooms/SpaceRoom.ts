@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Room, validate, CloseCode, ServerError, type AuthContext } from '@colyseus/core';
 import { WebSocketClient } from '@colyseus/ws-transport';
-import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSchema, typingSchema, webToolOpenSchema, TYPING_TIMEOUT_MS, stepMovement, currentZone, currentZones,
+import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSchema, typingSchema, TYPING_TIMEOUT_MS, stepMovement, currentZone, currentZones,
   TILE_SIZE, TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
   voiceIceCandidateSchema, voiceEndSchema, type VoiceOffer, type VoiceAnswer, type VoiceIceCandidate, type VoiceEnd,
   type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone,
@@ -57,8 +57,6 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     resetMovement: client => this.movementInputs.delete(client.sessionId),
     onMapChanged: client => {
       this.setTyping(client.sessionId, false);
-      const player = this.state.players.get(client.sessionId);
-      if (player) this.setWebTool(player, '');
       this.pluginHost?.syncPlayerSubscriptions(client.sessionId);
       this.voice.tick();
     },
@@ -214,13 +212,6 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       if (!await this.authorize(client)) return;
       this.setTyping(client.sessionId, typing);
     }),
-    webTool: validate(webToolOpenSchema, async (client: SpaceClient, { open, zoneId }: { open: boolean; zoneId?: string }) => {
-      if (!await this.authorize(client)) return;
-      const player = this.state.players.get(client.sessionId);
-      if (!player) return;
-      const zone = currentZones(this.maps.get(player.mapId)!.world, player).find(zone => zone.kind === 'web' && (!zoneId || zone.id === zoneId));
-      this.setWebTool(player, open && player.connected && zone?.kind === 'web' ? zone.id : '');
-    }),
     voiceEnabled: validate(voiceEnabledSchema, async (client: SpaceClient, input: { enabled: boolean }) => {
       if (!await this.authorize(client)) return false;
       this.voice.setEnabled(client.sessionId, input.enabled);
@@ -253,16 +244,6 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     return value;
   }
 
-  /** Opening time orders the desk beside the tool the same way for everyone; reopening keeps it. */
-  private setWebTool(player: Player, zoneId: string) {
-    if (player.webToolZone === zoneId) return;
-    player.webToolZone = zoneId;
-    player.webToolAt = zoneId ? Date.now() : 0;
-  }
-  private refreshWebTool(player: Player) {
-    if (player.webToolZone && !currentZones(this.maps.get(player.mapId)!.world, player)
-      .some(zone => zone.kind === 'web' && zone.id === player.webToolZone)) this.setWebTool(player, '');
-  }
   /** Typing is only an expiring hint: chat, disconnect, leave or silence clears it. */
   private setTyping(sessionId: string, typing: boolean) {
     const player = this.state.players.get(sessionId);
@@ -315,8 +296,6 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       this.voice.tick();
       const now = Date.now();
       for (const [id, until] of this.typingUntil) if (until <= now) this.setTyping(id, false);
-      // Portals and actions move players without the movement step; leaving the zone closes the tool.
-      for (const player of this.state.players.values()) this.refreshWebTool(player);
       for (const handler of this.interactions.registry.values()) handler.tick?.();
       for (const sessionId of this.state.players.keys()) this.pluginHost?.syncPlayerSubscriptions(sessionId);
       for (const client of this.clients) void this.authorize(client).then(value => {
@@ -336,7 +315,6 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         player.y = next.y;
         const previousZoneId = player.zoneId;
         player.zoneId = currentZone(world, player)?.id ?? '';
-        this.refreshWebTool(player);
         const privateAreaId = player.privateAreaId;
         this.interactions.access.syncPlayer(id, player);
         if (moved || player.zoneId !== previousZoneId) this.pluginHost?.syncPlayerSubscriptions(id);
@@ -395,7 +373,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.setTyping(client.sessionId, false);
     const player = this.state.players.get(client.sessionId);
     if (player) {
-      player.connected = false; player.motion = 'idle'; this.setWebTool(player, '');
+      player.connected = false; player.motion = 'idle';
       // Legacy action seats retain their reconnect behavior; selectors release immediately.
       if (this.maps.get(player.mapId)?.world.selectors.some(selector => selector.id === player.actionTargetId))
         cancelAction({ state: this.state, maps: this.maps }, player, client.sessionId);

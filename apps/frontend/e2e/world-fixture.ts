@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,5 +63,11 @@ export function createWorldFixture(): string {
   writeFileSync(registryPath, JSON.stringify({ maps: [
     { id: 'workspace', file: 'entry.tmj', defaultSpawn: 'entry' }, { id: 'studio', file: 'studio.tmj', defaultSpawn: 'arrival' },
   ], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'workspace', maps: ['workspace', 'studio'] }, { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'studio', maps: ['workspace', 'studio'] }] }));
+  mkdirSync(join(directory, 'plugins', 'web'), { recursive: true });
+  writeFileSync(join(directory, 'plugins', 'web', 'config.json'), JSON.stringify({
+    'shared-document': { url: 'https://tools.example/resources/shared-document' },
+    'shared-canvas': { url: 'https://tools.example/resources/shared-canvas', mode: 'embed' },
+    'shared-drawing': { url: 'https://tools.example/resources/shared-drawing', mode: 'embed', manualExternalOpen: true },
+  }));
   return registryPath;
 }

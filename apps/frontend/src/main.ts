@@ -30,6 +30,8 @@ import { SceneHost } from './game/sceneHost';
 import { WorldOverlayHost } from './overlay/worldOverlayHost';
 import { ModalHost } from './overlay/modalHost';
 import { InputRouter } from './overlay/inputRouter';
+import { ToolStage } from './overlay/toolStage';
+import { ToolWindow } from './overlay/toolWindow';
 import { loadClientPlugins, type LoadedClientPlugin } from './plugins/loader';
 
 function element<T extends HTMLElement>(id: string): T {
@@ -282,7 +284,7 @@ function showScreen(id: string) {
   document.body.classList.toggle('map-open', id === 'map-screen');
   document.body.classList.toggle('avatar-open', id === 'avatar-screen');
   if (id === 'map-screen') { touchPad.refresh(); layoutEditor.refresh(); chatLayout.refresh(); element('theme-panel').hidden = true; element('theme-toggle').setAttribute('aria-expanded', 'false'); }
-  else { modalHost.close(); }
+  else { toolWindow.close(); toolStage.hide(); modalHost.close(); }
   syncWorldPromptVisibility();
   if (id === 'login-screen') {
     renderWelcome();
@@ -579,7 +581,7 @@ const settingsPanel = element('settings-panel');
 function shouldShowWorldPrompt(): boolean {
   return document.body.classList.contains('map-open')
     && !modalHost.isOpen()
-    && !document.body.classList.contains('tool-open')
+    && !toolWindow.isOpen()
     && Boolean(latestOwnAnchor)
     && Boolean(interactions?.hasEntries());
 }
@@ -591,6 +593,15 @@ function syncWorldPromptVisibility(): void {
   });
   worldOverlayHost.sync();
 }
+const toolStage = new ToolStage();
+const toolWindow = new ToolWindow({
+  onOpen: () => {
+    syncWorldPromptVisibility();
+  },
+  onClose: () => {
+    syncWorldPromptVisibility();
+  },
+});
 const modalHost = new ModalHost(element('game-modal-host'), {
   onOpen: () => {
     sceneHost.stopInput();
@@ -604,7 +615,8 @@ const modalHost = new ModalHost(element('game-modal-host'), {
 });
 const inputRouter = new InputRouter({
   isMapOpen: () => document.body.classList.contains('map-open'),
-  isModalOpen: () => modalHost.isOpen(),
+  isModalOpen: () => modalHost.isBlockingMapInput(),
+  closeToolWindow: () => toolWindow.close(),
   closeModal: () => modalHost.close(),
   closeAuxiliaryLayers: () => {
     let closed = false;
@@ -641,8 +653,13 @@ function setConnectionState(value: ConnectionState, message: string, notify = fa
   status.textContent = message;
   setConnected(value === 'connected');
   connectionNotice.hidden = !notify;
-  if (notify || value === 'disconnected') modalHost.close();
+  if (notify || value === 'disconnected') {
+    toolWindow.close();
+    toolStage.hide();
+    modalHost.close();
+  }
   if (value === 'disconnected') {
+    toolStage.detachRoom();
     latestOwnAnchor = undefined;
     worldOverlayHost.updateAnchor('zone-prompt', { hidden: true });
     worldOverlayHost.detachCamera();
@@ -681,6 +698,8 @@ function cleanup() {
   interactions = undefined;
   actions?.dispose();
   actions = undefined;
+  toolWindow.close();
+  toolStage.detachRoom();
   modalHost.close();
   latestOwnAnchor = undefined;
   worldOverlayHost.updateAnchor('zone-prompt', { hidden: true });
@@ -870,11 +889,16 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     const clientPlugins = await pluginsReady;
     if (!isCurrentJoin() || room !== joinedRoom) { stopPlannedStream(); leaveConnection(joinedRoom); return; }
     const nativeRoom = room;
-    interactions = createInteractions(room, undefined, {
+    toolStage.attachRoom(room, id => voice?.isSpeaking(id) ?? false);
+    interactions = createInteractions(room, {
       modalHost,
+      toolStage,
+      toolWindow,
       entriesContainer: zoneEntriesElement,
       world: () => worldRegistry?.maps.find(map => map.id === nativeRoom.state.players.get(nativeRoom.sessionId)?.mapId)?.world,
       openWardrobe: () => {
+        toolWindow.close();
+        toolStage.hide();
         modalHost.close();
         sceneHost.stopInput();
         nativeRoom.send('input', { x: 0, y: 0 });
@@ -885,7 +909,6 @@ async function enterWorld(plan: VoicePlan, retry = false) {
         back.dataset.back = 'map-screen'; back.textContent = '返回地图';
         showScreen('avatar-screen');
       },
-      speaking: id => voice?.isSpeaking(id) ?? false,
       plugins: clientPlugins,
     });
     stopInteractionEntries = interactions.onEntriesChanged(() => {
@@ -1003,7 +1026,7 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
     isCurrentRoom: () => room === activeRoom,
     hooks: {
       canReceiveKeyboardInput: () => inputRouter.canReceiveMapInput(),
-      virtualInput: () => (modalHost.isOpen() ? { x: 0, y: 0 } : touchPad.read()),
+      virtualInput: () => (modalHost.isBlockingMapInput() ? { x: 0, y: 0 } : touchPad.read()),
       activate: () => inputRouter.handlePrimaryInteract(),
       connected: () => connected && !travelPending && !sceneHost.isRendering && sceneHost.currentMapId === activeRoom.state.players.get(activeRoom.sessionId)?.mapId,
       zoneChanged: () => {
@@ -1031,6 +1054,8 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       renderCameraZoom();
     },
     onMapChanged: () => {
+      toolWindow.close();
+      toolStage.hide();
       modalHost.close();
       voice?.mapChanged();
     },
@@ -1076,7 +1101,7 @@ messageInput.addEventListener('keydown', event => {
 });
 window.addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.isComposing || event.repeat || !connected || messageInput.disabled) return;
-  if (!document.body.classList.contains('map-open') || modalHost.isOpen()) return;
+  if (!document.body.classList.contains('map-open') || modalHost.isBlockingMapInput()) return;
   const target = event.target;
   if (target instanceof HTMLElement && target !== document.body && !(target instanceof HTMLCanvasElement)) return;
   event.preventDefault();

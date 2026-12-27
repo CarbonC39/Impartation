@@ -1,5 +1,5 @@
 import { APPEARANCE_LAYERS, type JoinOptions } from '@impartation/shared';
-import { avatarDefinition, layerAssetIds, layerAssets } from './characters';
+import { avatarDefinition, layerAssetIds, layerAssets } from './characters.js';
 
 const images = new Map<string, HTMLImageElement>();
 const frame = avatarDefinition('mint');
