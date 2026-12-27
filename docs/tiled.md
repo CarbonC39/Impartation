@@ -48,7 +48,8 @@
 | `privateArea` | 矩形或多边形 | 无 | 临时邀请成员并限制进入 |
 | `wardrobe` | 矩形或多边形 | 无 | 打开角色衣柜 |
 | `Portal` | 矩形或多边形 | string `targetMap`、string `targetSpawn` | 前往同一 Space 中的另一张地图 |
-| `web` | 矩形或多边形 | 非空 string `resourceId` | 打开外部网页入口 |
+| `web` | 矩形或多边形 | 非空 string `resourceId` | 打开外部网页入口（官方 `web` 插件） |
+| 插件自定义类型 | 矩形或多边形 | 非空 string `resourceId`（及插件可选属性） | 绑定到已启用外置插件声明的 `zoneKinds` |
 | `attachment` | 矩形或多边形 | string `mode`、string `attachmentIds` | 取用角色附件 |
 
 ### 动作锚点与家具选择
@@ -81,9 +82,11 @@
 
 Portal 的 `targetMap` 必须是当前 Space 可用地图的 ID，`targetSpawn` 必须是该地图已有的出生点名称。若多个 Space 共用一张地图，该地图上的 Portal 对每个 Space 都必须有效。
 
-### 外部工具
+### 外部工具与插件区域
 
-`web` 区域通过 `resourceId` 关联 `EXTERNAL_TOOLS` 中的网页地址。进入区域只显示入口，用户点击后打开。外部服务自行管理登录和权限；地图配置不授予工具访问权。配置方式见[外部工具入口配置](external-tools.md)。
+`web` 区域由官方 `web` 插件处理，通过 `resourceId` 关联 `<WORLD_DIR>/plugins/web/config.json`（兼容 `EXTERNAL_TOOLS`）中的网页地址。进入区域只显示头顶浮标，用户点击或按 `E` 后打开居中链接卡片或严格沙盒嵌入窗口。外部服务自行管理登录和权限；地图配置不授予工具访问权。配置方式见[外部工具入口配置](external-tools.md)。
+
+外置插件可在其 `manifest.json` 的 `zoneKinds` 中声明新的 Tiled 区域类型（不可占用核心保留类型），地图对象同样放入 `interactions` 图层并设置非空 `resourceId`。运行 `npm run validate:world -- --world <WORLD_DIR>` 可在不执行插件代码的前提下静态校验插件 manifest、TS 源码与地图引用。
 
 ### 角色附件
 
