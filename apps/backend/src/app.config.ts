@@ -7,6 +7,7 @@ import { issueVoiceCredentials } from './voice-credentials.js';
 import { worldRegistry, renderMaps, worldAssets, worldCovers } from './world.js';
 import { loadWebToolsConfig, validateWebTools } from './interactions/web/config.js';
 import { loadedPlugins } from './plugins/index.js';
+import { loadedEmotes } from './emotes/index.js';
 
 // Wait for plugin and world validation before evaluating modules that open the database.
 const { tools: webTools, warnings: webToolWarnings } = loadWebToolsConfig(
@@ -14,6 +15,7 @@ const { tools: webTools, warnings: webToolWarnings } = loadWebToolsConfig(
 );
 validateWebTools(webTools, worldRegistry.maps.map(map => map.world));
 for (const warning of webToolWarnings) console.warn(warning);
+for (const warning of loadedEmotes.warnings) console.warn(warning);
 if (config.officialPlugins.includes('web')) loadedPlugins.plugins.get('web')!.config = { tools: webTools };
 const { db } = await import('./db.js');
 const { SpaceRoom } = await import('./rooms/SpaceRoom.js');
@@ -39,6 +41,17 @@ export const server = defineServer({
       return handleAuth(req, res);
     });
     app.use('/api', express.json({ limit: '16kb', strict: false }));
+    app.get('/api/emotes/manifest', (_req, res) => { res.json(loadedEmotes.manifest); });
+    app.get('/api/emotes/:packId/:emoteId', (req, res) => {
+      const entry = loadedEmotes.byQualifiedId.get(`${req.params.packId}:${req.params.emoteId}`);
+      if (!entry) { res.sendStatus(404); return; }
+      res.setHeader('Content-Type', entry.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', req.query.v === entry.contentHash ? 'public, max-age=31536000, immutable' : 'no-store');
+      // The catalog already filters hidden entries. The configured world path can itself be hidden.
+      res.sendFile(entry.filePath, { dotfiles: 'allow' });
+    });
+    app.use('/api/emotes', (_req, res) => { res.sendStatus(404); });
     app.get('/api/plugins/manifest', (_req, res) => { res.json(loadedPlugins.manifestResponse); });
     app.get('/api/plugins/:id/client.js', (req, res) => {
       const client = loadedPlugins.plugins.get(req.params.id)?.client;

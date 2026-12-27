@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
 import { DEFAULT_WORLD_REGISTRY_PATH, parseWorldCliArgs, runWorldCli } from '../src/world-cli.js';
+import { png } from './emote-fixtures.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const BUILTIN_TILES_PNG = fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url));
@@ -110,6 +111,21 @@ function createTempWorld(rootDir: string, options: TempWorldOptions = {}) {
 
   return { worldDir, registryPath };
 }
+
+test('world CLI counts accepted emotes and reports skipped files on stderr', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'world-cli-emotes-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const { worldDir } = createTempWorld(scratch);
+  const pack = join(worldDir, 'emotes', 'test');
+  mkdirSync(pack, { recursive: true });
+  writeFileSync(join(pack, 'valid.png'), png());
+  writeFileSync(join(pack, 'spoof.png'), '<svg/>');
+  const result = runCliSubprocess(['--world', worldDir], createHostileEnv(join(scratch, 'no-db')));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^  Emotes: 1 pack\(s\), 1 emote\(s\)$/m);
+  assert.match(result.stderr, /spoof\.png.*PNG signature mismatch/);
+  assert.doesNotMatch(result.stdout, /spoof\.png/);
+});
 
 test('parseWorldCliArgs resolves flags, positional paths, env vars, and default built-in registry', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'world-cli-parse-'));

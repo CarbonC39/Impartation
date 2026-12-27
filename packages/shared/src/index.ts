@@ -152,4 +152,5 @@ export * from './color.js';
 export * from './voice.js';
 export * from './navigation.js';
 export * from './plugins.js';
+export * from './emotes.js';
 export type { SpaceProtocol } from './protocol.js';

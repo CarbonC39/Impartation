@@ -9,5 +9,6 @@ export const {
   assets: worldAssets,
   covers: worldCovers,
   worldRoot,
+  includeDefaultEmotes,
 } = loadWorldRegistry(config.MAP_REGISTRY_PATH, pluginInteractionDefinitions, { worldRoot: config.WORLD_ROOT });
 export const worlds = new Map(worldRegistry.maps.map(map => [map.id, map]));

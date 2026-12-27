@@ -26,9 +26,9 @@ export interface SafeWorldPathOptions {
   maxBytes?: number;
 }
 
-function isStrictlyInsideRoot(realRoot: string, targetPath: string): boolean {
+export function isStrictlyInsideRoot(realRoot: string, targetPath: string): boolean {
   const prefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`;
-  return targetPath.startsWith(prefix);
+  return targetPath !== realRoot && targetPath.startsWith(prefix);
 }
 
 /** Verify that a world root directory exists, is a directory, and return its canonical real path. */

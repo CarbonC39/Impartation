@@ -3,6 +3,8 @@ import type {
   BoardDeleteInput,
   BoardPostInput,
   ChatMessage,
+  EmoteEvent,
+  EmoteSendInput,
   InteractionResult,
   TakeAttachmentInput,
   SpaceJoinOptions,
@@ -27,6 +29,7 @@ export type SpaceProtocol = {
   '~client': {
     '~messages': {
       chat: ChatMessage;
+      emote: EmoteEvent;
       presence: PresenceEvent;
       voiceOffer: VoiceSignal<VoiceOffer>;
       voiceAnswer: VoiceSignal<VoiceAnswer>;
@@ -39,6 +42,7 @@ export type SpaceProtocol = {
     input: (client: unknown, input: MovementInput) => void;
     face: (client: unknown, facing: Facing) => void;
     chat: (client: unknown, input: { text: string }) => void;
+    emote: (client: unknown, input: EmoteSendInput) => void;
     typing: (client: unknown, input: { typing: boolean }) => void;
     status: (client: unknown, input: PlayerStatusInput) => void;
     boardPost: (client: unknown, input: BoardPostInput) => InteractionResult;

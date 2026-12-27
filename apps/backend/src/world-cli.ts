@@ -5,6 +5,7 @@ import { configSchema, DEFAULT_OFFICIAL_PLUGINS, parseEnabledPlugins } from './c
 import { loadWebToolsConfig, validateWebTools } from './interactions/web/config.js';
 import { buildInteractionDefinitions, scanPluginsStatic } from './plugins/loader.js';
 import { loadWorldRegistry } from './world-loader.js';
+import { loadEmoteCatalog } from './emotes/loader.js';
 
 export type ParsedWorldCliArgs =
   | { kind: 'help' }
@@ -245,8 +246,10 @@ export function runWorldCli(
       worldRoot: parsed.worldRoot,
     });
     const hostOrigin = new URL(configSchema.shape.IDENTITY_BASE_URL.parse(env.IDENTITY_BASE_URL)).origin;
-    const { tools, warnings } = loadWebToolsConfig(loaded.worldRoot, env.EXTERNAL_TOOLS, hostOrigin);
+    const { tools, warnings: webToolWarnings } = loadWebToolsConfig(loaded.worldRoot, env.EXTERNAL_TOOLS, hostOrigin);
     validateWebTools(tools, loaded.registry.maps.map(map => map.world));
+    const emotes = loadEmoteCatalog({ worldRoot: loaded.worldRoot, includeDefault: loaded.includeDefaultEmotes });
+    const warnings = [...webToolWarnings, ...emotes.warnings];
     const spaceIds = loaded.registry.spaces.map(space => space.id);
     const mapSummaries = loaded.registry.maps.map(
       map => `${map.id} (${map.world.width}x${map.world.height}px) [${map.world.tileSize}x${map.world.tileSize} tiles]`,
@@ -261,6 +264,7 @@ export function runWorldCli(
       `  Maps (${mapSummaries.length}): ${mapSummaries.join(', ')}`,
       `  Plugins (${plugins.length}): ${plugins.map(plugin => plugin.manifest.id).join(', ')}`,
       `  Assets: ${loaded.assets.size} map asset(s), ${loaded.covers.size} cover(s) (${totalHostedAssets} total)`,
+      `  Emotes: ${emotes.manifest.packs.length} pack(s), ${emotes.byQualifiedId.size} emote(s)`,
     ];
     if (plugins.length > officialPluginIds.length && parsed.enabledPlugins === undefined) {
       lines.push('  Plugins were discovered for validation. Set ENABLED_PLUGINS to enable them at runtime.');

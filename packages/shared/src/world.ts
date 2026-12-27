@@ -307,6 +307,7 @@ export type SpaceDefinition = z.infer<typeof spaceDefinitionSchema>;
 
 export const mapRegistrySchema = z.object({
   project: z.string().min(1).optional(),
+  emotes: z.object({ includeDefault: z.boolean().default(true) }).strict().optional(),
   spaces: z.array(spaceDefinitionSchema).min(1),
   maps: z.array(z.object({ id: identifier, file: z.string().min(1), defaultSpawn: identifier })).min(1),
 });
