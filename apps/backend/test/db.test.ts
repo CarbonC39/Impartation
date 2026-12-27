@@ -15,7 +15,7 @@ test('SQLite migration is idempotent and data survives reopen', () => {
   const path = join(directory, 'world.sqlite');
   let database = openDatabase(path);
   try {
-    assert.equal(database.pragma('user_version', { simple: true }), 6);
+    assert.equal(database.pragma('user_version', { simple: true }), 8);
     assert.equal(database.pragma('journal_mode', { simple: true }), 'wal');
     assert.equal(database.pragma('foreign_keys', { simple: true }), 1);
     database.prepare('INSERT INTO profiles (user_id, avatar_id, updated_at) VALUES (?, ?, ?)').run('test-profile', 'violet', 123);
@@ -27,7 +27,7 @@ test('SQLite migration is idempotent and data survives reopen', () => {
     assert.deepEqual(database.prepare('SELECT * FROM profiles').get(), {
       user_id: 'test-profile', avatar_id: 'violet', updated_at: 123, name: '', role: 'member', appearance_json: '{}',
     });
-    assert.equal(database.pragma('user_version', { simple: true }), 6);
+    assert.equal(database.pragma('user_version', { simple: true }), 8);
     assert.deepEqual(database.prepare('SELECT user_id, slots_json, updated_at FROM saved_outfits').get(), {
       user_id: 'without-auth-foreign-key', slots_json: '[null,null,null]', updated_at: 456,
     });
@@ -45,7 +45,7 @@ test('a database from a newer application is rejected', () => {
   const directory = mkdtempSync(join(tmpdir(), 'virtual-space-new-db-'));
   const path = join(directory, 'world.sqlite');
   const database = openDatabase(path);
-  database.pragma('user_version = 7');
+  database.pragma('user_version = 9');
   database.close();
   try { assert.throws(() => openDatabase(path), /newer/); }
   finally { rmSync(directory, { recursive: true, force: true }); }
@@ -63,7 +63,7 @@ test('version 1 databases migrate without losing existing profiles', () => {
     old.close();
     const upgraded = openDatabase(path);
     try {
-      assert.equal(upgraded.pragma('user_version', { simple: true }), 6);
+      assert.equal(upgraded.pragma('user_version', { simple: true }), 8);
       assert.deepEqual(upgraded.prepare('SELECT user_id FROM profiles').get(), { user_id: 'existing' });
       assert.equal(new BoardStore(upgraded).post('wall', 'guest', 'Guest', 'works'), true);
     } finally { upgraded.close(); }
@@ -115,7 +115,7 @@ test('version 4 notes migrate into main and do not appear in another Space', () 
 
     const upgraded = openDatabase(path);
     try {
-      assert.equal(upgraded.pragma('user_version', { simple: true }), 6);
+      assert.equal(upgraded.pragma('user_version', { simple: true }), 8);
       const main = new BoardStore(upgraded);
       const other = new BoardStore(upgraded, 'studio');
       assert.deepEqual(main.list('wall'), [{ id: 'legacy-v4', resourceId: 'wall', authorSessionId: 'old-session',
@@ -124,6 +124,60 @@ test('version 4 notes migrate into main and do not appear in another Space', () 
       assert.equal(other.post('wall', 'studio-user', 'Studio guest', 'new Space note'), true);
       assert.equal(main.list('wall').length, 1);
       assert.equal(other.list('wall').length, 1);
+    } finally { upgraded.close(); }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('version 6 migrates to a JSON-checked plugin store and preserves existing data', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'virtual-space-v6-db-'));
+  const path = join(directory, 'world.sqlite');
+  try {
+    const old = new Database(path);
+    try {
+      old.exec(`CREATE TABLE profiles (
+          user_id TEXT PRIMARY KEY, avatar_id TEXT NOT NULL DEFAULT 'mint', updated_at INTEGER NOT NULL,
+          name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member', 'admin')),
+          appearance_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE TABLE board_notes (
+          id TEXT PRIMARY KEY, resource_id TEXT NOT NULL, author_session_id TEXT NOT NULL,
+          name TEXT NOT NULL, text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 500),
+          created_at INTEGER NOT NULL, author_user_id TEXT, space_id TEXT NOT NULL DEFAULT 'main'
+        );
+        CREATE INDEX board_notes_space_resource ON board_notes(space_id, resource_id, created_at);
+        CREATE TABLE saved_outfits (user_id TEXT PRIMARY KEY, slots_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+        CREATE TABLE moderation_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+        INSERT INTO profiles VALUES ('existing-user', 'mint', 123, 'Existing', 'member', '{}');
+        INSERT INTO board_notes VALUES ('existing-note', 'wall', 'old-session', 'Existing', 'keep in studio', 124, 'existing-user', 'studio');
+        INSERT INTO saved_outfits VALUES ('existing-user', '[null,null,null]', 125);
+        INSERT INTO moderation_commands (user_id, created_at) VALUES ('existing-user', 126);
+        PRAGMA user_version = 6;`);
+    } finally { old.close(); }
+
+    const upgraded = openDatabase(path);
+    try {
+      assert.equal(upgraded.pragma('user_version', { simple: true }), 8);
+      assert.deepEqual(upgraded.prepare('SELECT * FROM profiles').get(), {
+        user_id: 'existing-user', avatar_id: 'mint', updated_at: 123, name: 'Existing', role: 'member', appearance_json: '{}',
+      });
+      assert.deepEqual(new BoardStore(upgraded, 'studio').list('wall'), [{
+        id: 'existing-note', resourceId: 'wall', authorSessionId: 'old-session', authorUserId: 'existing-user',
+        name: 'Existing', text: 'keep in studio', createdAt: 124,
+      }]);
+      assert.deepEqual(upgraded.prepare('SELECT * FROM saved_outfits').get(), {
+        user_id: 'existing-user', slots_json: '[null,null,null]', updated_at: 125,
+      });
+      assert.deepEqual(upgraded.prepare('SELECT * FROM moderation_commands').get(), {
+        id: 1, user_id: 'existing-user', created_at: 126,
+      });
+      assert.deepEqual(upgraded.prepare("SELECT name FROM sqlite_master WHERE tbl_name = 'plugin_kv' AND (type = 'table' OR name = 'plugin_kv_lookup') ORDER BY name").all(), [
+        { name: 'plugin_kv' }, { name: 'plugin_kv_lookup' },
+      ]);
+      const insert = upgraded.prepare(`INSERT INTO plugin_kv (space_id, plugin_id, resource_id, key, value_json, updated_at)
+        VALUES ('studio', 'example', 'wall', 'setting', ?, 127)`);
+      assert.throws(() => insert.run('invalid json'), { code: 'SQLITE_CONSTRAINT_CHECK' });
+      assert.equal(insert.run('{"valid":true}').changes, 1);
+      assert.deepEqual(upgraded.prepare('SELECT revision FROM plugin_kv').get(), { revision: 1 });
     } finally { upgraded.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

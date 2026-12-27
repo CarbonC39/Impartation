@@ -9,6 +9,9 @@ import type {
   QuickTravelInput,
   MovementInput,
   Facing,
+  PluginEventMessage,
+  PluginRequest,
+  PluginResponse,
   PomodoroActionInput,
   SpaceState,
   VoiceAnswer, VoiceEnd, VoiceIceCandidate, VoiceOffer, VoiceSignal,
@@ -26,6 +29,7 @@ export type SpaceProtocol = {
       voiceAnswer: VoiceSignal<VoiceAnswer>;
       voiceIceCandidate: VoiceSignal<VoiceIceCandidate>;
       voiceEnd: VoiceSignal<VoiceEnd>;
+      'plugin:event': PluginEventMessage;
     };
   };
   messages: {
@@ -50,5 +54,6 @@ export type SpaceProtocol = {
     voiceAnswer: (client: unknown, input: VoiceAnswer) => boolean;
     voiceIceCandidate: (client: unknown, input: VoiceIceCandidate) => void;
     voiceEnd: (client: unknown, input: VoiceEnd) => void;
+    'plugin:request': (client: unknown, input: PluginRequest) => PluginResponse;
   };
 };

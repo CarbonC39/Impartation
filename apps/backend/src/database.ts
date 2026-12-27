@@ -10,7 +10,7 @@ export function openDatabase(path: string) {
     database.pragma('foreign_keys = ON');
     database.pragma('busy_timeout = 5000');
     const version = database.pragma('user_version', { simple: true }) as number;
-    if (version > 6) throw new Error('Database is newer than this application');
+    if (version > 8) throw new Error('Database is newer than this application');
     if (version < 1) database.transaction(() => {
       database.exec(`CREATE TABLE profiles (
         user_id TEXT PRIMARY KEY,
@@ -60,6 +60,31 @@ export function openDatabase(path: string) {
         created_at INTEGER NOT NULL
       );`);
       database.pragma('user_version = 6');
+    })();
+    if (version < 7) database.transaction(() => {
+      database.exec(`CREATE TABLE plugin_kv (
+        space_id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        resource_id TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value_json TEXT NOT NULL CHECK (json_valid(value_json)),
+        revision INTEGER NOT NULL DEFAULT 1,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (space_id, plugin_id, resource_id, key)
+      );
+      CREATE INDEX plugin_kv_lookup ON plugin_kv(space_id, plugin_id, resource_id);`);
+      database.pragma('user_version = 7');
+    })();
+    if (version < 8) database.transaction(() => {
+      // A resource revision can advance independently of individual KV entries.
+      database.exec(`CREATE TABLE plugin_resource_revisions (
+        space_id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        resource_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        PRIMARY KEY (space_id, plugin_id, resource_id)
+      );`);
+      database.pragma('user_version = 8');
     })();
     return database;
   } catch (error) {
