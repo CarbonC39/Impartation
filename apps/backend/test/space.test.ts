@@ -9,13 +9,13 @@ import { WebSocketClient } from '@colyseus/ws-transport';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 import { rmSync } from 'node:fs';
 import { createRoomWorldFixture } from './world-fixture.js';
-import { CHARACTER_ACTION_NAMES, DEFAULT_APPEARANCE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, type Zone } from '@impartation/shared';
+import { CHARACTER_ACTION_NAMES, DEFAULT_APPEARANCE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, type PluginEventMessage } from '@impartation/shared';
 
 process.env.DATABASE_PATH = ':memory:';
 const fixture = createRoomWorldFixture();
 process.env.MAP_REGISTRY_PATH = fixture.registryPath;
 process.env.EXTERNAL_TOOLS = JSON.stringify({
-  'shared-canvas': { url: 'https://board.example/boards/workspace' },
+  'shared-canvas': { url: 'https://board.example/boards/workspace', mode: 'embed' },
 });
 process.env.VOICE_MAX_PEERS = '1';
 process.env.VOICE_TURN_URLS = 'turn:turn.example.test:3478,turns:turn.example.test:5349';
@@ -23,6 +23,7 @@ process.env.VOICE_TURN_SHARED_SECRET = 'test-turn-shared-secret-with-at-least-32
 const { server } = await import('../src/app.config.js');
 const { db } = await import('../src/db.js');
 const { setRole } = await import('../src/identity.js');
+const { worlds } = await import('../src/world.js');
 const endpoint = 'http://127.0.0.1:2568';
 async function createIdentity() {
   const response = await fetch(endpoint + '/api/register', { method: 'POST', headers: { Origin: endpoint, 'Content-Type': 'application/json' },
@@ -77,6 +78,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     }
     const room = await sdk(identityCookie).joinOrCreate('space', { name, avatar, spaceId });
     room.onMessage('chat', () => {});
+    room.onMessage('plugin:event', () => {});
     room.onError(() => {});
     room.reconnection.minUptime = 0;
     connections.push(room);
@@ -89,7 +91,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(response.headers.getSetCookie(), []);
     assert.deepEqual(await response.json(), [
-      { resourceId: 'shared-canvas', url: 'https://board.example/boards/workspace' },
+      { resourceId: 'shared-canvas', url: 'https://board.example/boards/workspace', mode: 'embed' },
     ]);
   });
   test('voice config is public and includes bounded proximity and ICE settings', async () => {
@@ -402,28 +404,27 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const bob = await join('Bob');
     const authoritative = harness.getRoomById<SpaceRoom>(alice.roomId);
     const player = authoritative.state.players.get(alice.sessionId)!;
-    const seen = () => bob.state.players.get(alice.sessionId)?.webToolZone;
-    alice.send('webTool', { open: true });
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(seen(), '', 'outside a web zone the request is ignored');
-    const zone = (authoritative as unknown as { maps: Map<string, { world: { zones: Zone[] } }> })
-      .maps.get(player.mapId)!.world.zones.find(item => item.kind === 'web')!;
-    player.x = zone.x + zone.width / 2; player.y = zone.y + zone.height / 2; player.zoneId = zone.id;
-    alice.send('webTool', { open: true });
-    await until(() => seen() === zone.id);
-    const openedAt = bob.state.players.get(alice.sessionId)!.webToolAt;
-    assert.ok(openedAt > 0);
-    alice.send('webTool', { open: true });
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(bob.state.players.get(alice.sessionId)!.webToolAt, openedAt, 'repeating open keeps the opening time');
-    alice.send('webTool', { open: false });
-    await until(() => seen() === '');
-    alice.send('webTool', { open: true });
-    await until(() => seen() === zone.id);
-    // Leaving the zone by any path clears it on the room's 1s clock.
-    player.x = -1000; player.zoneId = '';
-    await until(() => seen() === '', 2500);
-    assert.equal(bob.state.players.get(alice.sessionId)!.webToolAt, 0);
+    const zone = worlds.get(player.mapId)!.world.zones.find(item => item.resourceId === 'shared-canvas')!;
+    const request = { pluginId: 'web', zoneId: zone.id };
+    assert.equal((await alice.request('plugin:request', { ...request, op: 'open' })).code, 'OUT_OF_ZONE');
+    for (const viewer of [player, authoritative.state.players.get(bob.sessionId)!]) {
+      viewer.x = zone.x + zone.width / 2;
+      viewer.y = zone.y + zone.height / 2;
+    }
+    const bobSnapshot = await bob.request('plugin:request', { ...request, op: 'open' });
+    const events: PluginEventMessage[] = [];
+    bob.onMessage('plugin:event', event => events.push(event));
+    const opened = await alice.request('plugin:request', { ...request, op: 'open' });
+    assert.equal(opened.ok, true);
+    await until(() => events.length === 1);
+    assert.equal(events[0].event, 'participants');
+    assert.equal(events[0].revision, opened.revision);
+
+    // An out-of-band position change is cleaned up by the room's safety tick.
+    player.x = -1000;
+    await until(() => events.length === 2, 2500);
+    assert.equal(events[1].event, 'participants');
+    assert.deepEqual(events[1].payload, { participants: (bobSnapshot.data as { participants: unknown }).participants });
   });
   test('unexpected disconnect reconnects with the same identity and position', async () => {
     const alice = await join('Alice');

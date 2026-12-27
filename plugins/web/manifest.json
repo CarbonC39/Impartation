@@ -1,0 +1,10 @@
+{
+  "id": "web",
+  "name": "网页工具",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "zoneKinds": ["web"],
+  "server": true,
+  "client": true,
+  "description": "官方外部网页工具入口（支持链接卡片与严格沙盒嵌入窗口）"
+}

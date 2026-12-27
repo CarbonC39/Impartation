@@ -5,7 +5,7 @@ export const PLUGIN_API_VERSION = 1 as const;
 export const PLUGIN_MAX_REQUEST_BYTES = 2048;
 export const PLUGIN_MAX_EVENT_BYTES = 16_384;
 export const CORE_RESERVED_ZONE_KINDS = [
-  'board', 'pomodoro', 'web', 'Portal', 'wardrobe', 'privateArea', 'attachment', 'action', 'variantSelector',
+  'board', 'pomodoro', 'Portal', 'wardrobe', 'privateArea', 'attachment', 'action', 'variantSelector',
 ] as const;
 
 export const pluginIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
@@ -105,6 +105,11 @@ export interface PluginTimerHandle {
   clear(): void;
 }
 
+export interface PluginStageParticipant {
+  sessionId: string;
+  joinedAt: number;
+}
+
 export interface PluginRequestContext {
   spaceId: string;
   pluginId: string;
@@ -113,6 +118,7 @@ export interface PluginRequestContext {
   mapId: string;
   resourceId: string;
   kv: PluginKvStore;
+  participants(): PluginStageParticipant[];
   assertStillValid(): Promise<boolean>;
   broadcast(event: string, payload: unknown, revision: number): void;
   nextRevision(resourceId: string): number;
@@ -122,6 +128,7 @@ export interface ServerPluginInitContext {
   spaceId: string;
   pluginId: string;
   kv: PluginKvStore;
+  config: Readonly<Record<string, unknown>>;
   setTimeout(fn: () => void, ms: number): PluginTimerHandle;
   setInterval(fn: () => void, ms: number): PluginTimerHandle;
 }
@@ -159,6 +166,19 @@ export interface ClientPluginEntryDescriptor {
   size?: ClientPluginModalSize;
 }
 
+export interface ClientPluginStageControls {
+  show(participants: readonly PluginStageParticipant[]): void;
+  update(participants: readonly PluginStageParticipant[]): void;
+  hide(): void;
+}
+
+export interface ClientPluginToolWindowHandle {
+  readonly screen: HTMLElement;
+  readonly links: HTMLElement;
+  setTitle(title: string): void;
+  close(): void;
+}
+
 export interface ClientPluginContext {
   pluginId: string;
   zone: Zone;
@@ -169,6 +189,8 @@ export interface ClientPluginContext {
   closeSession(): Promise<void>;
   onEvent(listener: (event: PluginEventMessage) => void): () => void;
   isConnected(): boolean;
+  stage?: ClientPluginStageControls;
+  openToolWindow?(options: { title: string; onClose?: () => void }): ClientPluginToolWindowHandle;
 }
 
 export interface ClientPluginModule {

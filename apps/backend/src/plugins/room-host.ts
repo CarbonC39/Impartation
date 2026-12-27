@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import {
   canReceive, currentZones, PLUGIN_MAX_EVENT_BYTES, PLUGIN_MAX_REQUEST_BYTES, pluginRequestSchema,
   type Player, type PluginEventMessage, type PluginRequest, type PluginRequestContext, type PluginResponse,
-  type PluginTimerHandle, type RegisteredMap, type ServerPluginInstance, type SpaceState,
+  type PluginStageParticipant, type PluginTimerHandle, type RegisteredMap, type ServerPluginInstance, type SpaceState,
 } from '@impartation/shared';
 import type { activeProfile } from '../identity.js';
 import type { SpaceClient } from '../interactions/context.js';
@@ -32,8 +32,10 @@ type Subscription = {
   resourceId: string;
   privateAreaId: string;
   connectionGen: number;
+  subscribedAt: number;
   closeContext?: CloseContext;
 };
+type AudienceScope = Pick<Subscription, 'pluginId' | 'mapId' | 'resourceId' | 'privateAreaId'>;
 type CachedCommand = { response: Promise<PluginResponse>; expiresAt: number };
 type RevisionScope = { spaceId: string; pluginId: string; resourceId: string };
 
@@ -100,7 +102,7 @@ export class PluginRoomHost {
           if (this.disposed) throw staleWrite();
         } });
         this.instances.set(pluginId, plugin.server.create({
-          spaceId, pluginId, kv,
+          spaceId, pluginId, kv, config: plugin.config,
           setTimeout: (fn, ms) => this.addTimer('setTimeout', fn, ms),
           setInterval: (fn, ms) => this.addTimer('setInterval', fn, ms),
         }));
@@ -141,7 +143,8 @@ export class PluginRoomHost {
         player.mapId !== sub.mapId || player.privateAreaId !== sub.privateAreaId) return false;
     const map = maps.get(sub.mapId);
     return map !== undefined && currentZones(map.world, player).some(zone =>
-      zone.id === sub.zoneId && plugins.zoneKindToPlugin.get(zone.kind)?.manifest.id === sub.pluginId);
+      zone.id === sub.zoneId && zone.resourceId === sub.resourceId &&
+      plugins.zoneKindToPlugin.get(zone.kind)?.manifest.id === sub.pluginId);
   }
 
   syncPlayerSubscriptions(sessionId: string) {
@@ -181,18 +184,37 @@ export class PluginRoomHost {
     this.revisions.clear();
   }
 
-  private broadcast(sender: Player, scope: Pick<PluginEventMessage, 'pluginId' | 'mapId' | 'resourceId'>, event: string, payload: unknown, revision: number) {
+  private *audience(scope: AudienceScope) {
     for (const [sessionId, subscriptions] of this.subscriptions) {
       const listener = this.options.state.players.get(sessionId);
-      if (!listener || sender.privateAreaId !== listener.privateAreaId || !canReceive(sender, listener)) continue;
+      if (!listener || !canReceive(scope, listener)) continue;
       const client = this.options.getClient(sessionId);
       if (!client) continue;
       for (const sub of subscriptions.values()) {
         if (sub.pluginId !== scope.pluginId || sub.mapId !== scope.mapId || sub.resourceId !== scope.resourceId ||
+            sub.privateAreaId !== scope.privateAreaId ||
             !this.isSubscriptionActive(sessionId, sub, listener)) continue;
-        const message: PluginEventMessage = { ...scope, zoneId: sub.zoneId, event, payload, revision };
-        if (jsonWithinLimit(message, PLUGIN_MAX_EVENT_BYTES)) client.send('plugin:event', message);
+        yield { sessionId, client, sub };
       }
+    }
+  }
+
+  private participants(scope: AudienceScope): PluginStageParticipant[] {
+    const joined = new Map<string, number>();
+    for (const { sessionId, sub } of this.audience(scope)) {
+      joined.set(sessionId, Math.min(joined.get(sessionId) ?? sub.subscribedAt, sub.subscribedAt));
+    }
+    return [...joined].map(([sessionId, joinedAt]) => ({ sessionId, joinedAt }))
+      .sort((a, b) => a.joinedAt - b.joinedAt || a.sessionId.localeCompare(b.sessionId));
+  }
+
+  private broadcast(scope: AudienceScope, event: string, payload: unknown, revision: number) {
+    if (this.disposed) return;
+    for (const { client, sub } of this.audience(scope)) {
+      const message: PluginEventMessage = {
+        pluginId: sub.pluginId, mapId: sub.mapId, resourceId: sub.resourceId, zoneId: sub.zoneId, event, payload, revision,
+      };
+      if (jsonWithinLimit(message, PLUGIN_MAX_EVENT_BYTES)) client.send('plugin:event', message);
     }
   }
 
@@ -231,17 +253,21 @@ export class PluginRoomHost {
     if (!player?.connected || !map || !zone) return fail('OUT_OF_ZONE', '请先走进对应功能区');
 
     this.syncPlayerSubscriptions(sessionId);
+    const metadata = { mapId: map.id, zoneId: zone.id, resourceId: zone.resourceId };
+    if (req.op === 'command' && !instance.onCommand) {
+      return { ...fail('UNSUPPORTED_COMMAND', '插件不支持此操作'), ...metadata };
+    }
     const key = subKey(map.id);
     const scope = { pluginId: req.pluginId, mapId: map.id, resourceId: zone.resourceId };
-    const metadata = { mapId: map.id, zoneId: zone.id, resourceId: zone.resourceId };
     const initialPrivateAreaId = player.privateAreaId;
+    const audience = { ...scope, privateAreaId: initialPrivateAreaId };
     const isOriginalConnection = () => !this.disposed &&
       getConnectionGeneration(sessionId) === expectedGen && state.players.get(sessionId) === player;
     const dispatch = async (): Promise<PluginResponse> => {
       if (!isOriginalConnection()) return staleContext();
       const subscriptions = this.subscriptions.get(sessionId) ?? new Map<string, Subscription>();
       const sub = subscriptions.get(key) ?? {
-        ...scope, zoneId: zone.id, privateAreaId: initialPrivateAreaId, connectionGen: expectedGen,
+        ...audience, zoneId: zone.id, connectionGen: expectedGen, subscribedAt: Date.now(),
       };
       subscriptions.set(key, sub);
       this.subscriptions.set(sessionId, subscriptions);
@@ -258,9 +284,8 @@ export class PluginRoomHost {
       const closeContext: CloseContext = {
         ...scope, spaceId: this.options.spaceId, zone, kv,
         actor: { sessionId, userId: profile.id, name: profile.name, role: initialRole, mapId: map.id, privateAreaId: sub.privateAreaId },
-        broadcast: (event, payload, revision) => {
-          if (isStillValidSync()) this.broadcast(player, scope, event, payload, revision);
-        },
+        participants: () => this.participants(audience),
+        broadcast: (event, payload, revision) => this.broadcast(audience, event, payload, revision),
         nextRevision: resourceId => { beforeWrite(); return this.revision(req.pluginId, resourceId, true); },
       };
       sub.closeContext = closeContext;
@@ -271,6 +296,9 @@ export class PluginRoomHost {
       };
       const context: PluginRequestContext = {
         ...closeContext,
+        broadcast: (event, payload, revision) => {
+          if (isStillValidSync()) closeContext.broadcast(event, payload, revision);
+        },
         assertStillValid: async () => {
           if (!isStillValidSync()) {
             authorizationInvalidated = true;

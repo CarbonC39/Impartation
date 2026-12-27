@@ -576,12 +576,15 @@ test('overlapping areas authorize the requested source and resource independentl
     world.zones.push({ ...drink, id: 'overlapping-tool', kind: 'web', resourceId: 'tool-b', properties: {} });
     player.x = 40; player.y = 104;
     assert.equal((await alice.request('takeAttachment', { sourceId: 'drink' })).ok, true);
-    alice.send('webTool', { open: true, zoneId: 'overlapping-tool' });
-    await until(() => player.webToolZone === 'overlapping-tool');
+    const tool = { pluginId: 'web', zoneId: 'overlapping-tool' };
+    const opened = await alice.request('plugin:request', { ...tool, op: 'open' });
+    assert.equal(opened.ok, true);
+    assert.equal(opened.resourceId, 'tool-b');
     await delay(1100);
-    assert.equal(player.webToolZone, 'overlapping-tool', 'presence survives the primary context belonging to another zone');
-    alice.send('webTool', { open: true, zoneId: 'missing-tool' });
-    await until(() => player.webToolZone === '');
+    assert.deepEqual(await alice.request('plugin:request', { ...tool, op: 'resync' }), opened,
+      'presence survives the primary context belonging to another zone');
+    assert.equal((await alice.request('plugin:request', { ...tool, zoneId: 'missing-tool', op: 'open' })).code, 'OUT_OF_ZONE');
+    assert.equal((await alice.request('plugin:request', { ...tool, op: 'close' })).ok, true);
     player.x = 120;
     assert.equal((await alice.request('takeAttachment', { sourceId: 'drink' })).ok, false);
   } finally { world.zones.splice(0, world.zones.length, ...original); }

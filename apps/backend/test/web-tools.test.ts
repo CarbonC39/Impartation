@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
-import { parseWorldMap } from '@impartation/shared';
-import { loadWebTools } from '../src/interactions/web/config.js';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { parseWorldMap, type WorldMap } from '@impartation/shared';
+import { loadWebToolsConfig, validateWebTools } from '../src/interactions/web/config.js';
 
 const world = parseWorldMap(JSON.parse(readFileSync(new URL('../../../assets/maps/lobby.tmj', import.meta.url), 'utf8')));
+const worldRoot = mkdtempSync(join(tmpdir(), 'impartation-web-tools-'));
+after(() => rmSync(worldRoot, { recursive: true, force: true }));
+
+function loadWebTools(raw: string, world: WorldMap | WorldMap[]) {
+  const { tools } = loadWebToolsConfig(worldRoot, raw);
+  validateWebTools(tools, Array.isArray(world) ? world : [world]);
+  return tools;
+}
 
 test('web tools are optional and resolve arbitrary resource IDs without provider kinds or identity fields', () => {
   assert.deepEqual(loadWebTools('{}', world), []);

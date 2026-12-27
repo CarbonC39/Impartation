@@ -16,11 +16,12 @@ import { WebSocketClient } from '@colyseus/ws-transport';
 import {
   pluginManifestResponseSchema, SPACE_REPLACED_CLOSE_CODE,
   SpaceState,
-  type PluginEventMessage, type PluginManifest, type PluginRequest, type PluginResponse,
+  type PluginEventMessage, type PluginManifest, type PluginRequest, type PluginResponse, type PluginStageParticipant,
 } from '@impartation/shared';
 import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
 import { loadConfig } from '../src/config-schema.js';
 import { openDatabase } from '../src/database.js';
+import { loadWebToolsConfig } from '../src/interactions/web/config.js';
 import {
   loadEnabledPlugins, scanPluginsStatic, MAX_PLUGIN_ASSETS_PER_PLUGIN, MAX_PLUGIN_SOURCE_BYTES,
   type LoadedPlugin,
@@ -31,6 +32,8 @@ import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const origin = 'http://localhost:5173';
 const pollRequest = { pluginId: 'poll', zoneId: 'poll-desk' };
+const webRequest = { pluginId: 'web', zoneId: 'web-desk' };
+const webTool = { resourceId: 'desk-browser', url: 'https://tools.example/embed', mode: 'embed' };
 const manifestBase = { name: 'Poll', apiVersion: 1, version: '1', zoneKinds: ['pollZone'] };
 
 function scratch(t: TestContext) {
@@ -50,6 +53,51 @@ test('enabled plugin configuration preserves order and validates IDs', () => {
   assert.deepEqual(loadConfig({}).config.enabledPlugins, []);
   assert.deepEqual(loadConfig({ ENABLED_PLUGINS: ' second, ,first, second ' }).config.enabledPlugins, ['second', 'first']);
   assert.throws(() => loadConfig({ ENABLED_PLUGINS: 'poll,../other' }), /Invalid plugin ID/);
+});
+
+test('official web loads by default and can be explicitly disabled', async t => {
+  const world = scratch(t);
+  const configDir = join(world, 'plugins', 'web');
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(configDir, 'config.json'), '{}');
+  const { config } = loadConfig({ WORLD_DIR: world });
+  assert.deepEqual(config.officialPlugins, ['web']);
+  const options = { officialPluginIds: config.officialPlugins };
+  assert.deepEqual(scanPluginsStatic(world, undefined, options).map(plugin => plugin.manifest.id), ['web']);
+  const loaded = await loadEnabledPlugins(world, config.enabledPlugins, options);
+  assert.equal(loaded.zoneKindToPlugin.get('web'), loaded.plugins.get('web'));
+  assert.equal(typeof loaded.plugins.get('web')?.server?.create, 'function');
+  assert.match(loaded.plugins.get('web')?.descriptor.clientUrl ?? '', /^\/api\/plugins\/web\/client\.js/);
+  const disabled = loadConfig({ WORLD_DIR: world, OFFICIAL_PLUGINS: '' }).config;
+  assert.deepEqual(disabled.officialPlugins, []);
+  assert.equal((await loadEnabledPlugins(world, disabled.enabledPlugins, { officialPluginIds: disabled.officialPlugins })).plugins.size, 0);
+  assert.throws(() => scanPluginsStatic(world, ['web'], options), /Duplicate plugin ID "web"/);
+});
+
+test('web plugin config takes priority over the deprecated env and enforces the host origin guard', t => {
+  const world = scratch(t);
+  const legacy = JSON.stringify({ 'desk-browser': { url: 'https://legacy.example/' } });
+  const fallback = loadWebToolsConfig(world, legacy);
+  assert.deepEqual(fallback.tools, [{ resourceId: 'desk-browser', url: 'https://legacy.example/' }]);
+  assert.deepEqual(fallback.warnings, ['[plugins:web] EXTERNAL_TOOLS is deprecated; migrate to <WORLD_DIR>/plugins/web/config.json']);
+
+  const configDir = join(world, 'plugins', 'web');
+  mkdirSync(configDir, { recursive: true });
+  const file = join(configDir, 'config.json');
+  const hostOrigin = new URL(loadConfig({ IDENTITY_BASE_URL: 'https://workspace.example/auth' }).config.IDENTITY_BASE_URL).origin;
+  const entry = { mode: 'embed', url: 'https://tools.example/embed', allowSameOrigin: true };
+  for (const config of [{ tools: { 'desk-browser': entry } }, { 'desk-browser': entry }]) {
+    writeFileSync(file, JSON.stringify(config));
+    assert.deepEqual(loadWebToolsConfig(world, legacy, hostOrigin), {
+      tools: [{ resourceId: 'desk-browser', ...entry }],
+      warnings: ['[plugins:web] <WORLD_DIR>/plugins/web/config.json overrides EXTERNAL_TOOLS'],
+    });
+  }
+  const sameOrigin = JSON.stringify({ 'desk-browser': { ...entry, url: 'https://workspace.example:443/tool' } });
+  writeFileSync(file, sameOrigin);
+  assert.throws(() => loadWebToolsConfig(world, legacy, hostOrigin), /allowSameOrigin cannot be enabled.*Impartation host origin/);
+  rmSync(file);
+  assert.throws(() => loadWebToolsConfig(world, sameOrigin, hostOrigin), /allowSameOrigin cannot be enabled/);
 });
 
 test('plugin scanning confines files, caps input, and ignores disabled plugins', async t => {
@@ -125,7 +173,7 @@ test('room disposal clears tracked timers and continues after a plugin disposal 
   for (const id of ['first', 'second']) {
     const descriptor = { id, name: id, apiVersion: 1 as const, version: '1', zoneKinds: [id] };
     plugins.set(id, {
-      descriptor, manifest: { ...descriptor, server: true, client: false }, assets: new Map(),
+      descriptor, manifest: { ...descriptor, server: true, client: false }, assets: new Map(), config: {},
       server: {
         create(ctx) {
           ctx.setTimeout(() => {}, 5000);
@@ -176,6 +224,8 @@ test('server boot evaluates enabled plugins and validates the world before openi
 function writeWorld(world: string) {
   copyFileSync(join(repoRoot, 'assets/maps/tiles.png'), join(world, 'tiles.png'));
   const source = createTestMap();
+  source.layers[3].objects.push({ id: 104, name: 'web-desk', class: 'web', x: 344, y: 360, width: 48, height: 60,
+    properties: [{ name: 'resourceId', type: 'string', value: webTool.resourceId }] });
   writeFileSync(join(world, 'annex.tmj'), JSON.stringify(source));
   source.layers[3].objects.push(
     { id: 100, name: 'overlap-board', class: 'board', x: 310, y: 360, width: 100, height: 60,
@@ -206,6 +256,7 @@ export default {
     if (zone.resourceId !== 'counter') throw new Error('Expected counter resource');
   },
   create(init: ServerPluginInitContext) {
+    if (init.config.secret !== 'server-only') throw new Error('Missing private plugin config');
     const waiting = new Map<string, () => void>();
     const count = (ctx: PluginRequestContext) => ctx.kv.get<number>(ctx.resourceId, 'count')?.value ?? 0;
     let revision = 0;
@@ -249,6 +300,7 @@ export default {
       onClose(ctx) {
         const key = 'closed-' + ctx.actor.sessionId;
         init.kv.set('audit', key, (init.kv.get<number>('audit', key)?.value ?? 0) + 1);
+        ctx.kv.set(ctx.resourceId, 'stale-close-mutation', true);
       },
     };
   },
@@ -298,13 +350,32 @@ function request(room: TestRoom, op: PluginRequest['op'], options: Partial<Plugi
   return room.request('plugin:request', { ...pollRequest, op, ...options });
 }
 
+function requestWeb(room: TestRoom, op: PluginRequest['op']) {
+  return request(room, op, webRequest);
+}
+
+function webParticipants(response: PluginResponse): PluginStageParticipant[] {
+  assert.equal(response.ok, true);
+  const { participants, tool } = response.data as { participants: PluginStageParticipant[]; tool: unknown };
+  assert.deepEqual(tool, webTool);
+  return participants;
+}
+
+function participantEvents(room: TestRoom) {
+  const events: PluginEventMessage[] = [];
+  room.onMessage('plugin:event', event => {
+    if (event.pluginId === 'web' && event.event === 'participants') events.push(event);
+  });
+  return events;
+}
+
 function playerFor(room: TestRoom) {
   const player = (matchMaker.getLocalRoomById(room.roomId) as SpaceRoom | undefined)?.state.players.get(room.sessionId);
   assert.ok(player);
   return player;
 }
 
-describe('external plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 }, () => {
+describe('plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 }, () => {
   let world: string;
   let endpoint: string;
   let server: BackendServer;
@@ -322,10 +393,16 @@ describe('external plugins over HTTP and real SpaceRoom WebSockets', { timeout: 
     mkdirSync(join(dir, 'assets', 'icons'), { recursive: true });
     writeFileSync(join(dir, 'assets', 'icons', 'poll.txt'), 'poll asset');
     writeFileSync(join(dir, 'assets', '.hidden.txt'), 'hidden');
+    writeFileSync(join(dir, 'assets', 'private.json'), JSON.stringify({ secret: 'server-only' }));
+    symlinkSync('assets/private.json', join(dir, 'config.json'));
     writePlugin(world, 'disabled', { server: true, client: true });
+    mkdirSync(join(world, 'plugins', 'web'));
+    const { resourceId, ...tool } = webTool;
+    writeFileSync(join(world, 'plugins', 'web', 'config.json'), JSON.stringify({ tools: { [resourceId]: tool } }));
     process.env.WORLD_DIR = world;
     process.env.DATABASE_PATH = join(world, 'world.sqlite');
     process.env.ENABLED_PLUGINS = 'poll';
+    process.env.EXTERNAL_TOOLS = JSON.stringify({ [resourceId]: { url: 'https://legacy.example/' } });
     ({ server } = await import('../src/app.config.js'));
     ({ db } = await import('../src/db.js'));
     ({ setRole } = await import('../src/identity.js'));
@@ -376,9 +453,8 @@ describe('external plugins over HTTP and real SpaceRoom WebSockets', { timeout: 
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     const { plugins } = pluginManifestResponseSchema.parse(await response.json());
-    assert.equal(plugins.length, 1);
-    const [plugin] = plugins;
-    assert.equal(plugin.id, 'poll');
+    assert.deepEqual(plugins.map(plugin => plugin.id), ['web', 'poll']);
+    const [, plugin] = plugins;
     assert.match(plugin.clientHash ?? '', /^[0-9a-f]{16}$/);
     assert.equal(plugin.clientUrl, `/api/plugins/poll/client.js?v=${plugin.clientHash}`);
     assert.equal(plugin.assetsBaseUrl, '/api/plugins/poll/assets/');
@@ -402,6 +478,7 @@ describe('external plugins over HTTP and real SpaceRoom WebSockets', { timeout: 
     assert.equal(await asset.text(), 'poll asset');
     for (const path of [
       '/api/plugins/poll/server.ts', '/api/plugins/poll/client.ts', '/api/plugins/poll/manifest.json',
+      '/api/plugins/poll/config.json', '/api/plugins/web/config.json', '/api/plugins/poll/assets/private.json',
       '/api/plugins/disabled/client.js', '/api/plugins/disabled/assets/icons/poll.txt',
       '/api/plugins/poll/assets/missing.txt', '/api/plugins/poll/assets/.hidden.txt',
       '/api/plugins/poll/assets/../server.ts', '/api/plugins/poll/assets/%2e%2e%2fserver.ts',
@@ -410,6 +487,7 @@ describe('external plugins over HTTP and real SpaceRoom WebSockets', { timeout: 
     ]) {
       assert.equal(await rawStatus(endpoint, path), 404, path);
     }
+    assert.deepEqual(await (await fetch(endpoint + '/api/tools')).json(), [webTool]);
   });
 
   test('malformed requests return errors and keep the socket connected', async () => {
@@ -474,6 +552,7 @@ describe('external plugins over HTTP and real SpaceRoom WebSockets', { timeout: 
 
     await leaver.leave();
     await until(() => closed(leaver.sessionId) === 1);
+    assert.equal(readStored('main', 'counter', 'stale-close-mutation'), undefined);
   });
 
   test('drop and takeover release subscriptions before the next connection can receive events', async () => {
@@ -558,6 +637,131 @@ describe('external plugins over HTTP and real SpaceRoom WebSockets', { timeout: 
     await Promise.all([request(publicRoom, 'resync'), request(privateRoom, 'resync')]);
     assert.deepEqual(publicEvents.map(event => event.revision), [1]);
     assert.deepEqual(privateEvents.map(event => event.revision), [2]);
+  });
+
+  test('web participants retain their seat on reopen and resync and get a new seat after closing', async t => {
+    const first = await joinRoom();
+    const second = await joinRoom();
+    const third = await joinRoom();
+    const firstSnapshot = await requestWeb(first, 'open');
+    const initial = webParticipants(firstSnapshot);
+    assert.equal(initial[0].sessionId, first.sessionId);
+    assert.ok(initial[0].joinedAt > 0);
+
+    await until(() => Date.now() > initial[0].joinedAt);
+    const sameTime = Date.now();
+    const now = t.mock.method(Date, 'now', () => sameTime);
+    const remaining = [second, third].sort((a, b) => b.sessionId.localeCompare(a.sessionId));
+    const events = participantEvents(first);
+    try {
+      assert.equal((await request(second, 'command', { ...webRequest, command: 'unused' })).code, 'UNSUPPORTED_COMMAND');
+      assert.deepEqual(await requestWeb(first, 'resync'), firstSnapshot);
+      for (const room of remaining) assert.equal((await requestWeb(room, 'open')).ok, true);
+    } finally {
+      now.mock.restore();
+    }
+    await until(() => events.length === 2);
+    const expected = [...initial, ...remaining.slice().reverse().map(room => ({ sessionId: room.sessionId, joinedAt: sameTime }))];
+    const reopened = await requestWeb(first, 'open');
+    assert.deepEqual(webParticipants(reopened), expected);
+    assert.deepEqual(events[1].payload, { participants: expected });
+    assert.equal(reopened.revision, events[1].revision);
+    assert.deepEqual(await requestWeb(first, 'resync'), reopened);
+    assert.equal(events.length, 2);
+
+    const peerEvents = participantEvents(second);
+    assert.equal((await requestWeb(first, 'close')).ok, true);
+    await until(() => peerEvents.length === 1);
+    assert.deepEqual(peerEvents[0].payload, { participants: expected.slice(1) });
+    assert.ok(peerEvents[0].revision > reopened.revision!);
+    await until(() => Date.now() > sameTime);
+    const next = webParticipants(await requestWeb(first, 'open'));
+    assert.deepEqual(next.slice(0, 2), expected.slice(1));
+    assert.equal(next[2].sessionId, first.sessionId);
+    assert.ok(next[2].joinedAt > sameTime);
+    assert.deepEqual(db.prepare("SELECT revision FROM plugin_resource_revisions WHERE plugin_id = 'web'").all(), []);
+  });
+
+  test('web presence clears on zone exit, map travel, socket drop, and leave', async () => {
+    const viewer = await joinRoom();
+    const peer = await joinRoom();
+    const initial = webParticipants(await requestWeb(peer, 'open'));
+    const peerEvents = participantEvents(peer);
+    const open = async () => {
+      const participants = webParticipants(await requestWeb(viewer, 'open'));
+      assert.deepEqual(participants.map(participant => participant.sessionId), [peer.sessionId, viewer.sessionId]);
+    };
+    const departure = async (count: number) => {
+      await until(() => peerEvents.length === count);
+      assert.deepEqual(peerEvents.at(-1)?.payload, { participants: initial });
+    };
+
+    await open();
+    viewer.send('input', { x: -1, y: 0 });
+    await departure(2);
+    assert.equal((await requestWeb(viewer, 'resync')).code, 'OUT_OF_ZONE');
+    viewer.send('input', { x: 0, y: 0 });
+    await until(() => playerFor(viewer).motion === 'idle');
+    playerFor(viewer).x = 352;
+
+    await open();
+    assert.equal((await viewer.request('quickTravel', { mapId: 'annex' })).ok, true);
+    await departure(4);
+    assert.deepEqual(webParticipants(await requestWeb(viewer, 'open')).map(p => p.sessionId), [viewer.sessionId]);
+    assert.deepEqual(webParticipants(await requestWeb(peer, 'resync')), initial);
+    assert.equal(peerEvents.length, 4);
+    await delay(510);
+    assert.equal((await viewer.request('quickTravel', { mapId: 'lobby' })).ok, true);
+
+    await open();
+    const socket = matchMaker.getLocalRoomById(viewer.roomId)?.clients.find(client => client.sessionId === viewer.sessionId);
+    assert.ok(socket instanceof WebSocketClient);
+    const reconnected = new Promise<void>(resolve => viewer.onReconnect.once(() => resolve()));
+    socket.ref.terminate();
+    await departure(6);
+    await reconnected;
+    assert.deepEqual(webParticipants(await requestWeb(peer, 'resync')), initial);
+
+    await open();
+    await viewer.leave();
+    await departure(8);
+  });
+
+  test('web snapshots and participant broadcasts isolate public and private viewers after a border crossing', async () => {
+    const publicRoom = await joinRoom();
+    const privateRoom = await joinRoom();
+    const crossing = await joinRoom();
+    for (const room of [privateRoom, crossing]) {
+      room.send('input', { x: 1, y: 0 });
+      await until(() => playerFor(room).privateAreaId === '102');
+      room.send('input', { x: 0, y: 0 });
+      await until(() => playerFor(room).motion === 'idle');
+    }
+
+    const publicEvents = participantEvents(publicRoom);
+    const privateEvents = participantEvents(privateRoom);
+    const publicParticipants = webParticipants(await requestWeb(publicRoom, 'open'));
+    const privateParticipants = webParticipants(await requestWeb(privateRoom, 'open'));
+    assert.deepEqual(publicParticipants.map(p => p.sessionId), [publicRoom.sessionId]);
+    assert.deepEqual(privateParticipants.map(p => p.sessionId), [privateRoom.sessionId]);
+    const beforeCrossing = webParticipants(await requestWeb(crossing, 'open'));
+    assert.deepEqual(beforeCrossing.map(p => p.sessionId), [privateRoom.sessionId, crossing.sessionId]);
+    await until(() => privateEvents.length === 2);
+    assert.deepEqual(privateEvents[1].payload, { participants: beforeCrossing });
+    assert.deepEqual(webParticipants(await requestWeb(publicRoom, 'resync')), publicParticipants);
+    assert.deepEqual(publicEvents.map(event => event.payload), [{ participants: publicParticipants }]);
+
+    crossing.send('input', { x: -1, y: 0 });
+    await until(() => playerFor(crossing).privateAreaId === '' && privateEvents.length === 3);
+    crossing.send('input', { x: 0, y: 0 });
+    assert.deepEqual(privateEvents[2].payload, { participants: privateParticipants });
+    const afterCrossing = webParticipants(await requestWeb(crossing, 'open'));
+    assert.deepEqual(afterCrossing.map(p => p.sessionId), [publicRoom.sessionId, crossing.sessionId]);
+    assert.ok(afterCrossing[1].joinedAt > beforeCrossing[1].joinedAt);
+    await until(() => publicEvents.length === 2);
+    assert.deepEqual(publicEvents[1].payload, { participants: afterCrossing });
+    assert.deepEqual(webParticipants(await requestWeb(privateRoom, 'resync')), privateParticipants);
+    assert.equal(privateEvents.length, 3);
   });
 
   test('Space KV and resource revisions survive room disposal and a fresh server process', async () => {

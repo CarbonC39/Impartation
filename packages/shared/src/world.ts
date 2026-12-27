@@ -96,7 +96,7 @@ export type InteractionDefinition = { validate(zone: Zone): void };
 export const portalPropertiesSchema = z.object({ targetMap: identifier, targetSpawn: identifier });
 export function createBaseInteractionDefinitions(): InteractionRegistry<InteractionDefinition> {
   const definitions = new InteractionRegistry<InteractionDefinition>();
-  for (const kind of ['board', 'pomodoro', 'web']) {
+  for (const kind of ['board', 'pomodoro']) {
     definitions.register(kind, { validate: zone => { identifier.parse(zone.resourceId); } });
   }
   definitions.register('wardrobe', { validate: zone => { z.object({}).parse(zone.properties); } });
@@ -106,6 +106,7 @@ export function createBaseInteractionDefinitions(): InteractionRegistry<Interact
   return definitions;
 }
 export const interactionDefinitions = createBaseInteractionDefinitions();
+interactionDefinitions.register('web', { validate: zone => { identifier.parse(zone.resourceId); } });
 
 /** Extract authoritative semantics without imposing renderer-specific Tiled restrictions. */
 export function parseWorldMap(raw: unknown, definitions = interactionDefinitions): WorldMap {

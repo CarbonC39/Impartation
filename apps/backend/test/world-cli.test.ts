@@ -357,17 +357,18 @@ test('world CLI discovers plugin zones and checks source without executing it', 
   const env = createHostileEnv(uncreatedDbDir);
   const discovery = runCliSubprocess(['--world', worldDir], env);
   assert.equal(discovery.status, 0, discovery.stderr);
-  assert.match(discovery.stdout, /Plugins \(1\): poll/);
+  assert.match(discovery.stdout, /Plugins \(2\): web, poll/);
   assert.match(discovery.stdout, /Set ENABLED_PLUGINS/);
 
   for (const args of [['--plugins', 'poll, poll'], ['--plugins=poll']]) {
     const explicit = runWorldCli(['--world', worldDir, ...args], { ...env, ENABLED_PLUGINS: 'missing' });
     assert.equal(explicit.exitCode, 0, explicit.stderr);
-    assert.match(explicit.stdout, /Plugins \(1\): poll/);
+    assert.match(explicit.stdout, /Plugins \(2\): web, poll/);
     assert.doesNotMatch(explicit.stdout, /Set ENABLED_PLUGINS/);
   }
-  assert.match(runWorldCli([worldDir], { ...env, ENABLED_PLUGINS: 'poll' }).stdout, /Plugins \(1\): poll/);
-  assert.match(runWorldCli([worldDir, '--plugins='], env).stdout, /Plugins \(0\)/);
+  assert.match(runWorldCli([worldDir], { ...env, ENABLED_PLUGINS: 'poll' }).stdout, /Plugins \(2\): web, poll/);
+  assert.match(runWorldCli([worldDir, '--plugins='], env).stdout, /Plugins \(1\): web/);
+  assert.match(runWorldCli([worldDir, '--plugins='], { ...env, OFFICIAL_PLUGINS: '' }).stdout, /Plugins \(0\)/);
   assert.match(runWorldCli([worldDir, '--plugins=../poll'], env).stderr, /Invalid plugin ID/);
 
   writeFileSync(manifestPath, JSON.stringify({ ...manifest, apiVersion: 2 }));
@@ -392,4 +393,43 @@ test('world CLI discovers plugin zones and checks source without executing it', 
   assert.equal(invalidResource.exitCode, 1);
   assert.match(invalidResource.stderr, /Too small/);
   assert.equal(existsSync(uncreatedDbDir), false);
+});
+
+test('world CLI validates official web zones and config in a config-only directory', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'world-cli-official-web-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const { worldDir } = createTempWorld(scratch);
+  const env = createHostileEnv(join(scratch, 'no-db'), { IDENTITY_BASE_URL: 'https://workspace.example/' });
+  const configDir = join(worldDir, 'plugins', 'web');
+  mkdirSync(configDir, { recursive: true });
+  const file = join(configDir, 'config.json');
+  const tool = { url: 'https://tools.example/editor', mode: 'embed', allowSameOrigin: true };
+  writeFileSync(file, JSON.stringify({ tools: { 'shared-canvas': tool } }));
+  const valid = runCliSubprocess(['--world', worldDir], env);
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /Plugins \(1\): web/);
+  assert.doesNotMatch(valid.stdout, /Set ENABLED_PLUGINS/);
+
+  writeFileSync(file, JSON.stringify({ 'shared-canvas': { ...tool, url: 'https://workspace.example/editor' } }));
+  assert.match(runWorldCli([worldDir], env).stderr, /allowSameOrigin cannot be enabled/);
+  writeFileSync(file, JSON.stringify({ 'shared-canvas': { ...tool, mode: 'invalid' } }));
+  assert.equal(runWorldCli([worldDir], env).exitCode, 1);
+  writeFileSync(file, JSON.stringify({ 'message-wall': tool }));
+  assert.match(runWorldCli([worldDir], env).stderr, /message-wall must match a web interaction resource/);
+
+  writeFileSync(file, ' '.repeat(64 * 1024 + 1));
+  assert.match(runWorldCli([worldDir], env).stderr, /web plugin config.*exceeds maximum allowed size/);
+  const outside = join(scratch, 'outside.json');
+  writeFileSync(outside, '{}');
+  rmSync(file);
+  symlinkSync(outside, file);
+  assert.match(runWorldCli([worldDir], env).stderr, /web plugin config.*outside world root/);
+  rmSync(file);
+  const invalidZone = createTempWorld(join(scratch, 'invalid-zone'), { extraInteractionObjects: [
+    { id: 99, name: 'unconfigured', class: 'web', x: 320, y: 360, width: 32, height: 32 },
+  ] });
+  assert.match(runWorldCli([invalidZone.worldDir], env).stderr, /Too small/);
+  const disabled = runWorldCli([invalidZone.worldDir], { ...env, OFFICIAL_PLUGINS: '' });
+  assert.equal(disabled.exitCode, 0, disabled.stderr);
+  assert.match(disabled.stdout, /Plugins \(0\)/);
 });
