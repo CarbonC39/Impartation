@@ -47,6 +47,7 @@ export class ModalHost {
   private readonly handleBackdropClick = () => { this.close(); };
   private readonly handleCloseClick = () => { this.close(); };
   private active?: ActiveModal;
+  private suppressed = false;
   private disposed = false;
 
   constructor(private root: HTMLElement, private hooks?: ModalHostHooks) {
@@ -118,6 +119,7 @@ export class ModalHost {
     };
 
     this.active = record;
+    this.suppressed = false;
     this.applyHeader(options.title, options.subtitle);
     this.applyStatus('');
     this.dialog.setAttribute('data-modal-size', options.size ?? 'md');
@@ -187,6 +189,16 @@ export class ModalHost {
     return this.active?.id === id;
   }
 
+  setSuppressed(suppressed: boolean): void {
+    if (this.disposed) return;
+    this.suppressed = Boolean(this.active) && suppressed;
+    this.syncVisibility();
+  }
+
+  isBlockingMapInput(): boolean {
+    return this.isOpen() && !this.suppressed;
+  }
+
   activeId(): string | undefined {
     return this.active?.id;
   }
@@ -247,6 +259,7 @@ export class ModalHost {
   }
 
   private resetShell(): void {
+    this.suppressed = false;
     this.bodyEl.replaceChildren();
     this.titleEl.textContent = '';
     this.applySubtitle(undefined);
@@ -254,8 +267,17 @@ export class ModalHost {
     this.dialog.removeAttribute('id');
     this.dialog.removeAttribute('data-modal-id');
     this.dialog.setAttribute('data-modal-size', 'md');
-    this.root.hidden = true;
-    this.doc.body?.classList.remove('modal-open');
+    this.syncVisibility();
+  }
+
+  private syncVisibility(): void {
+    const visible = Boolean(this.active) && !this.suppressed;
+    this.root.hidden = !visible;
+    if (visible) {
+      this.doc.body?.classList.add('modal-open');
+    } else {
+      this.doc.body?.classList.remove('modal-open');
+    }
   }
 
   private applyHeader(title: string, subtitle?: string): void {

@@ -987,60 +987,66 @@ async function walkToTool(page: Page, observer: Room<SpaceProtocol>, target: typ
   await expect(zoneEntry(page, '网页工具')).toBeVisible();
 }
 
-for (const target of toolCases) {
-  test(`${target.resourceId} web map entry opens its configured page in an isolated tab`, async ({ page, context }) => {
-    test.setTimeout(30000);
-    await page.route('**/api/tools', route => route.fulfill({ json: toolDirectory }));
-    await context.route('https://tools.example/**', route => route.fulfill({
-      contentType: 'text/html', body: '<!doctype html><title>Web tool fixture</title><p>Tool page</p>',
-    }));
-    await enter(page, 'E2ETool');
-    const observer = await observe();
-    try {
-      await walkToTool(page, observer, target);
-      await expect(zoneEntry(page, '网页工具')).toHaveAttribute('aria-label', '网页工具');
-      const url = `https://tools.example/resources/${target.resourceId}`;
-      const popupReady = page.waitForEvent('popup');
-      await zoneEntry(page, '网页工具').click();
-      const popup = await popupReady;
-      await popup.waitForLoadState('domcontentloaded');
-      await expect(popup).toHaveURL(url);
-      expect(await popup.evaluate(() => window.opener === null)).toBe(true);
-      expect(await popup.evaluate(() => document.referrer)).toBe('');
-      await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
-      await popup.close();
-      await page.bringToFront();
-      await page.locator('#game canvas').focus();
-      const direction = target.x > 352 ? 'a' : 'd';
-      await page.keyboard.down(direction);
-      try { await expect(zoneEntry(page, '网页工具')).toBeHidden(); }
-      finally { await page.keyboard.up(direction); }
-    } finally { if (observer.connection.isOpen) await observer.leave(); }
-  });
-}
+test('external web plugin entry renders a safe link card modal and opens an isolated tab', async ({ page, context }) => {
+  test.setTimeout(30000);
+  const target = toolCases[3];
+  const url = `https://tools.example/resources/${target.resourceId}`;
+  await context.route('https://tools.example/**', route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><title>Web tool fixture</title><p>Tool page</p>',
+  }));
+  await enter(page, 'E2ETool');
+  const observer = await observe();
+  try {
+    await walkToTool(page, observer, target);
+    await expect(zoneEntry(page, '网页工具')).toHaveAttribute('aria-label', '网页工具');
+    await zoneEntry(page, '网页工具').click();
+    const modal = page.locator('#plugin-panel-web');
+    await expect(modal).toBeVisible();
+    await expectModalCentered(page, 'plugin-panel-web');
+    await expect(modal).toContainText('tools.example');
+    await expect(modal).toContainText(url);
+    await expect(modal).toContainText('不会传递 Impartation 凭据');
+    const openLink = modal.getByRole('link', { name: '在新标签页打开', exact: true });
+    await expect(openLink).toHaveAttribute('href', url);
+    await expect(openLink).toHaveAttribute('target', '_blank');
+    await expect(openLink).toHaveAttribute('rel', 'noopener noreferrer');
+    const popupReady = page.waitForEvent('popup');
+    await openLink.click();
+    const popup = await popupReady;
+    await popup.waitForLoadState('domcontentloaded');
+    await expect(popup).toHaveURL(url);
+    expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+    expect(await popup.evaluate(() => document.referrer)).toBe('');
+    await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
+    await popup.close();
+    await page.bringToFront();
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await page.locator('#game canvas').focus();
+    await page.keyboard.down('a');
+    try { await expect(zoneEntry(page, '网页工具')).toBeHidden(); }
+    finally { await page.keyboard.up('a'); }
+  } finally { if (observer.connection.isOpen) await observer.leave(); }
+});
 
-for (const scenario of [
-  { name: 'unconfigured', response: { json: [] }, message: '尚未配置工具地址' },
-  { name: 'unavailable', response: { status: 503 }, message: '工具入口加载失败' },
-  { name: 'invalid URL', response: { json: [{ ...toolDirectory[1], url: 'javascript:alert(1)' }] }, message: '工具入口加载失败' },
-]) {
-  test(`${scenario.name} tool directory keeps the space usable without an active link`, async ({ page }) => {
-    await page.route('**/api/tools', route => route.fulfill(scenario.response));
-    await enter(page, 'E2EToolFallback');
-    const observer = await observe();
-    try {
-      await walkToTool(page, observer, toolCases[1]);
-      await zoneEntry(page, '网页工具').click();
-      await expect(page.locator('#tool-status')).toContainText(scenario.message);
-      await expect(page.locator('#map-indicators #tool-status')).toHaveCount(0);
-      await expect(page.locator('#map-indicators')).not.toContainText(scenario.message);
-      await expect(zoneEntry(page, '网页工具')).toBeVisible();
-      await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
-      await page.locator('#leave').click();
-      await expect(zoneEntry(page, '网页工具')).toBeHidden();
-    } finally { if (observer.connection.isOpen) await observer.leave(); }
-  });
-}
+test('unconfigured web plugin resource shows a cozy notice and keeps the space usable', async ({ page }) => {
+  await enter(page, 'E2EToolFallback');
+  const observer = await observe();
+  try {
+    await walkToTool(page, observer, toolCases[2]);
+    await zoneEntry(page, '网页工具').click();
+    const modal = page.locator('#plugin-panel-web');
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText('此区域尚未配置工具地址');
+    await expect(modal).toContainText('config.json');
+    await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await expect(zoneEntry(page, '网页工具')).toBeVisible();
+    await page.locator('#leave').click();
+    await expect(zoneEntry(page, '网页工具')).toBeHidden();
+  } finally { if (observer.connection.isOpen) await observer.leave(); }
+});
 
 test('map board panel publishes safe text, synchronizes browsers and keeps notes after rejoining', async ({ page, browser }, testInfo) => {
   test.setTimeout(30000);
@@ -1682,8 +1688,7 @@ test('logging into a second browser restores the same account, profile, outfits 
 
 
 test('embed presentation uses a sandboxed container and clears it when leaving', async ({ page, context }) => {
-  const target = toolCases[1];
-  await page.route('**/api/tools', route => route.fulfill({ json: [{ ...toolDirectory[1], mode: 'embed' }] }));
+  const target = toolCases[0];
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>Embedded tool fixture</p>' }));
   await enter(page, 'E2EPresentation');
   const observer = await observe();
@@ -1693,8 +1698,8 @@ test('embed presentation uses a sandboxed container and clears it when leaving',
     await expect(frame).toHaveCount(0);
     await zoneEntry(page, '网页工具').click();
     await expect(frame).toBeVisible();
-    await expect(zoneEntry(page, '网页工具')).toBeVisible();
-    await expect(zoneEntry(page, '网页工具')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#game-modal-host')).toBeHidden();
+    await expect(zoneEntry(page, '网页工具')).toBeHidden();
     await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-popups');
     await expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
     await expect(page.frameLocator('#tool-window iframe').getByText('Embedded tool fixture')).toBeVisible();
@@ -1753,6 +1758,7 @@ test('embed presentation uses a sandboxed container and clears it when leaving',
     await expect(frame).toHaveCount(0);
     await expect(page.locator('#tool-window')).toBeHidden();
     await expect(page.locator('#tool-backdrop')).toBeHidden();
+    await expect(page.locator('#tool-stage')).toBeHidden();
     await expect(zoneEntry(page, '网页工具')).toBeVisible();
     await expect(zoneEntry(page, '网页工具')).toHaveAttribute('aria-pressed', 'false');
     await zoneEntry(page, '网页工具').click();
@@ -1768,6 +1774,12 @@ test('embed presentation uses a sandboxed container and clears it when leaving',
     try {
       await expect.poll(() => startY - observer.state.players.get(sessionId)!.y).toBeGreaterThan(4);
     } finally { await page.keyboard.up('w'); }
+    // Escape closes the tool window and restores the world prompt.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#tool-window')).toBeHidden();
+    await expect(page.locator('#tool-stage')).toBeHidden();
+    await zoneEntry(page, '网页工具').click();
+    await expect(frame).toBeVisible();
     await page.locator('#leave').click();
     await expect(frame).toHaveCount(0);
   } finally { if (observer.connection.isOpen) await observer.leave(); }
@@ -1787,8 +1799,7 @@ async function steerToTool(room: Room<SpaceProtocol>, target: typeof toolCases[n
 
 test('embed stage seats people with the same tool open center-outward', async ({ page, context }) => {
   test.setTimeout(90000);
-  const target = toolCases[1];
-  await page.route('**/api/tools', route => route.fulfill({ json: [{ ...toolDirectory[1], mode: 'embed' }] }));
+  const target = toolCases[0];
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>Embedded tool fixture</p>' }));
   await enter(page, 'E2EStage');
   const first = await observe();
@@ -1811,19 +1822,20 @@ test('embed stage seats people with the same tool open center-outward', async ({
     await steerToTool(first, target);
     await page.waitForTimeout(300);
     expect(await order()).toEqual([own]);
-    first.send('webTool', { open: true });
+    const firstOpen = await first.request('plugin:request', { pluginId: 'web', zoneId: target.resourceId, op: 'open' });
+    expect(firstOpen.ok).toBe(true);
     await expect.poll(order).toEqual([own, first.sessionId]);
     await expect.poll(charWidth).toBeLessThan(alone.char - 10);
     expect(await deskWidth()).toBeCloseTo(alone.desk, 0);
     await steerToTool(second, target);
-    second.send('webTool', { open: true });
+    const secondOpen = await second.request('plugin:request', { pluginId: 'web', zoneId: target.resourceId, op: 'open' });
+    expect(secondOpen.ok).toBe(true);
     await expect.poll(order).toEqual([second.sessionId, own, first.sessionId]);
     // The third opener takes the left seat and slides in from the left.
     expect(await page.locator(`#tool-stage-seats [data-session="${second.sessionId}"]`).evaluate(seat => (seat as HTMLElement).style.getPropertyValue('--enter-from'))).toBe('-1');
     // Seats follow opening time, so the second opener sits right of the first in everyone's view.
-    const openers = [...first.state.players.entries()].filter(([, player]) => player.webToolZone === target.resourceId)
-      .sort(([a, x], [b, y]) => x.webToolAt - y.webToolAt || a.localeCompare(b)).map(([id]) => id);
-    expect(openers).toEqual([own, first.sessionId, second.sessionId]);
+    const participants = (secondOpen.data as { participants: Array<{ sessionId: string; joinedAt: number }> }).participants;
+    expect(participants.map(participant => participant.sessionId)).toEqual([own, first.sessionId, second.sessionId]);
     // Typing in chat shows on the seated character; the title bar button hides and restores the desk.
     first.send('typing', { typing: true });
     await expect(page.locator(`#tool-stage-seats [data-session="${first.sessionId}"]`)).toHaveClass(/typing/);
@@ -1834,9 +1846,9 @@ test('embed stage seats people with the same tool open center-outward', async ({
     await expect(page.locator('#tool-stage-toggle')).toHaveText('显示小人');
     await page.locator('#tool-stage-toggle').click();
     await expect(page.locator('#tool-stage')).toBeVisible();
-    second.send('webTool', { open: false });
+    expect((await second.request('plugin:request', { pluginId: 'web', zoneId: target.resourceId, op: 'close' })).ok).toBe(true);
     await expect.poll(order).toEqual([own, first.sessionId]);
-    second.send('webTool', { open: true });
+    expect((await second.request('plugin:request', { pluginId: 'web', zoneId: target.resourceId, op: 'open' })).ok).toBe(true);
     await expect.poll(order).toEqual([second.sessionId, own, first.sessionId]);
     // Leaving re-centers the row: the remaining arrival takes the first seat beside the own character.
     await first.leave();
@@ -1848,7 +1860,6 @@ test('embed stage seats people with the same tool open center-outward', async ({
 
 
 test('embed presentation provides a manual external link and clears both on zone exit', async ({ page, context }) => {
-  await page.route('**/api/tools', route => route.fulfill({ json: [{ ...toolDirectory[1], mode: 'embed', manualExternalOpen: true }] }));
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>Web tool fallback fixture</p>' }));
   await enter(page, 'E2EWebFallback');
   const observer = await observe();
@@ -1870,9 +1881,10 @@ test('embed presentation provides a manual external link and clears both on zone
     await page.bringToFront();
     await page.locator('#game canvas').focus();
     await page.keyboard.down('d');
-    try { await expect(zoneEntry(page, '网页工具')).toBeHidden(); }
+    try { await expect(page.locator('#tool-window')).toBeHidden(); }
     finally { await page.keyboard.up('d'); }
-    await expect(page.locator('#tool-window')).toBeHidden();
+    await expect(zoneEntry(page, '网页工具')).toBeHidden();
+    await expect(page.locator('#tool-stage')).toBeHidden();
     await expect(page.locator('#tool-window iframe')).toHaveCount(0);
     await expect(fallback).toHaveCount(0);
   } finally { if (observer.connection.isOpen) await observer.leave(); }
@@ -2041,9 +2053,6 @@ test('scene selectors render chosen tiles, private members control locks, and a 
 
 test('selector choices coexist with web areas, survive state patches, and visibly clear tiles', async ({ page, context }) => {
   test.setTimeout(45000);
-  await page.route('**/api/tools', route => route.fulfill({ json: [{
-    resourceId: 'shared-canvas', url: 'https://tools.example/selector', mode: 'embed',
-  }] }));
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<p>Selector overlap fixture</p>' }));
   await enter(page, 'SelectorPixels', 'mint', async () => {
     await captureRenderedScene(page);
@@ -2245,7 +2254,6 @@ test('Space occupancy is shown in the list and quick travel follows live map occ
 
 test('quick travel stays clickable above an embedded tool and closes its map context', async ({ page, context }) => {
   test.setTimeout(30_000);
-  await page.route('**/api/tools', route => route.fulfill({ json: [{ ...toolDirectory[1], mode: 'embed' }] }));
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>Travel fixture</p>' }));
   await enter(page, 'TravelFromTool');
   const sessionId = await sessionOf(page); const observer = await observe();
@@ -2253,11 +2261,18 @@ test('quick travel stays clickable above an embedded tool and closes its map con
     await walkToTool(page, observer, toolCases[1]);
     await zoneEntry(page, '网页工具').click();
     await expect(page.locator('#tool-window iframe')).toBeVisible();
+    await expect(page.locator('#tool-stage')).toBeVisible();
     await page.locator('#map-navigation-toggle').click();
     await page.locator('#map-navigation-list [data-quick-travel="studio"]').click();
     await expect(page.locator('#game canvas')).toHaveAttribute('data-map-id', 'studio');
+    await expect(page.locator('#tool-window')).toBeHidden();
+    await expect(page.locator('#tool-stage')).toBeHidden();
     await expect(page.locator('#tool-window iframe')).toHaveCount(0);
-    await expect.poll(() => observer.state.players.get(sessionId)?.webToolZone).toBe('');
+    await steerToTool(observer, toolCases[1]);
+    const observerOpen = await observer.request('plugin:request', { pluginId: 'web', zoneId: toolCases[1].resourceId, op: 'open' });
+    expect(observerOpen.ok).toBe(true);
+    const participants = (observerOpen.data as { participants: Array<{ sessionId: string }> }).participants;
+    expect(participants.map(participant => participant.sessionId)).toEqual([observer.sessionId]);
     expect(await sessionOf(page)).toBe(sessionId);
   } finally { if (observer.connection.isOpen) await observer.leave(); }
 });

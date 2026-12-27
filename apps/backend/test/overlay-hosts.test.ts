@@ -568,11 +568,28 @@ test('ModalHost manages modal lifecycle, re-entrant cleanup, stale controls, and
     title: 'Final',
     mount: () => () => { disposedCleanup++; },
   });
+
+  // setSuppressed hides modal visually and unblocks map input while keeping session mounted
+  assert.equal(host.isBlockingMapInput(), true);
+  host.setSuppressed(true);
+  assert.equal(host.isOpen('final'), true);
+  assert.equal(host.isBlockingMapInput(), false);
+  assert.equal(root.hidden, true);
+  assert.equal(doc.body.classList.contains('modal-open'), false);
+  assert.equal(disposedCleanup, 0);
+
+  host.setSuppressed(false);
+  assert.equal(host.isBlockingMapInput(), true);
+  assert.equal(root.hidden, false);
+  assert.equal(doc.body.classList.contains('modal-open'), true);
+
+  host.setSuppressed(true);
   unsubscribe();
   host.dispose();
   host.dispose();
   assert.equal(disposedCleanup, 1);
   assert.equal(host.isOpen(), false);
+  assert.equal(host.isBlockingMapInput(), false);
   assert.equal(root.hidden, true);
   assert.equal(root.children.length, 0);
   assert.equal(doc.body.classList.contains('modal-open'), false);
@@ -614,6 +631,7 @@ test('InputRouter enforces focus/IME/modal priority, interact precedence, and Es
   const win = new EventTarget();
   let mapOpen = true;
   let modalOpen = false;
+  let toolWindowOpen = false;
   let auxOpen = false;
   let hasPrimaryEntry = false;
   let hidden = false;
@@ -630,6 +648,12 @@ test('InputRouter enforces focus/IME/modal priority, interact precedence, and Es
   const router = new InputRouter({
     isMapOpen: () => mapOpen,
     isModalOpen: () => modalOpen,
+    closeToolWindow: () => {
+      if (!toolWindowOpen) return false;
+      toolWindowOpen = false;
+      events.push('closeToolWindow');
+      return true;
+    },
     closeModal: () => {
       if (!modalOpen) return false;
       modalOpen = false;
@@ -704,6 +728,19 @@ test('InputRouter enforces focus/IME/modal priority, interact precedence, and Es
   hasPrimaryEntry = false;
   router.handlePrimaryInteract();
   assert.deepEqual(events, ['primary', 'fallback']);
+
+  // Escape closes toolWindow BEFORE modal and auxiliary layers
+  events.length = 0;
+  toolWindowOpen = true;
+  modalOpen = true;
+  auxOpen = true;
+  const escTool = createKeydownEvent('Escape');
+  win.dispatchEvent(escTool);
+  assert.equal(escTool.defaultPrevented, true);
+  assert.equal(toolWindowOpen, false);
+  assert.equal(modalOpen, true);
+  assert.equal(auxOpen, true);
+  assert.deepEqual(events, ['closeToolWindow', 'focusCanvas']);
 
   // Escape closes open modal BEFORE auxiliary layers
   events.length = 0;

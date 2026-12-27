@@ -17,6 +17,7 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": [
-    "./**/*.ts"
+    "./**/*.ts",
+    "../../plugins/**/*.ts"
   ]
 }

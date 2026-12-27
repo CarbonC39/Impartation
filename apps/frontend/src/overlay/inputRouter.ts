@@ -24,6 +24,7 @@ export interface InputRouterDocument {
 export interface InputRouterOptions {
   isMapOpen: () => boolean;
   isModalOpen: () => boolean;
+  closeToolWindow?: () => boolean;
   closeModal: () => boolean;
   closeAuxiliaryLayers?: () => boolean;
   activatePrimaryEntry: () => boolean;
@@ -123,6 +124,12 @@ export class InputRouter {
     if (keyEvent.defaultPrevented) return;
     if (keyEvent.key !== 'Escape') return;
     if (this.composing || keyEvent.isComposing) return;
+
+    if (this.options.closeToolWindow?.()) {
+      keyEvent.preventDefault();
+      this.options.focusMapCanvas?.();
+      return;
+    }
 
     if (this.options.isModalOpen()) {
       if (this.options.closeModal()) {
