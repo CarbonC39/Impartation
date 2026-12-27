@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
 
 /** Stable room geometry independent of the editable product map. */
-export function createRoomWorldFixture() {
+export function createRoomWorldFixture({ includePortal = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'workspace-room-world-'));
   copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(directory, 'tiles.png'));
   const source = createTestMap();
@@ -21,10 +21,25 @@ export function createRoomWorldFixture() {
     image: 'tiles.png',
   })) };
   writeFileSync(join(directory, 'lobby.tmj'), JSON.stringify(map));
+  if (includePortal) {
+    const studio = createTestMap();
+    studio.layers[1].objects[0]!.x = 24;
+    studio.layers[1].objects[0]!.y = 24;
+    studio.layers[3].objects.push({ id: 999, name: 'return-to-lobby', class: 'Portal', x: 16, y: 16, width: 32, height: 32,
+      properties: [
+        { name: 'targetMap', type: 'string', value: 'lobby' },
+        { name: 'targetSpawn', type: 'string', value: 'default' },
+      ] });
+    writeFileSync(join(directory, 'studio.tmj'), JSON.stringify({ ...studio, tilesets: map.tilesets }));
+  }
   const registryPath = join(directory, 'registry.json');
   writeFileSync(registryPath, JSON.stringify({ maps: [
     { id: 'lobby', file: 'lobby.tmj', defaultSpawn: 'default' },
     { id: 'unused', file: 'lobby.tmj', defaultSpawn: 'default' },
-  ], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'lobby', maps: ['lobby'] }, { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'lobby', maps: ['lobby'] }] }));
+    ...(includePortal ? [{ id: 'studio', file: 'studio.tmj', defaultSpawn: 'default' }] : []),
+  ], spaces: [
+    { id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'lobby', maps: includePortal ? ['lobby', 'studio'] : ['lobby'] },
+    { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'lobby', maps: ['lobby'] },
+  ] }));
   return { directory, registryPath };
 }

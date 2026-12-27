@@ -1,5 +1,5 @@
 import type { Room } from '@colyseus/sdk';
-import { InteractionRegistry, type SpaceProtocol, type WorldMap } from '@impartation/shared';
+import { InteractionRegistry, type ClientPluginAudioControls, type SpaceProtocol, type WorldMap } from '@impartation/shared';
 import type { ModalHost } from '../overlay/modalHost';
 import type { ToolStage } from '../overlay/toolStage';
 import type { ToolWindow } from '../overlay/toolWindow';
@@ -16,6 +16,7 @@ import { ExternalPluginInteraction } from './plugin/handler';
 
 export interface InteractionHostDeps {
   modalHost: ModalHost;
+  audio?: ClientPluginAudioControls;
   toolStage?: ToolStage;
   toolWindow?: ToolWindow;
   entriesContainer: HTMLElement;
@@ -41,6 +42,7 @@ export function createInteractions(
       .register('variantSelector', new VariantSelectorInteraction(room, deps.world, deps.modalHost));
     for (const plugin of deps.plugins ?? []) {
       const handler = new ExternalPluginInteraction(room, deps.modalHost, plugin, {
+        audio: deps.audio,
         toolStage: deps.toolStage,
         toolWindow: deps.toolWindow,
       });

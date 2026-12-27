@@ -328,6 +328,8 @@ export class SpaceScene extends Phaser.Scene {
         bubble: this.bubbles.get(id)?.text,
         typing: player.connected && player.typing && id !== this.room.sessionId,
         speaking: player.connected && this.hooks.speaking(id),
+        away: player.connected && player.away,
+        focus: player.connected && player.focus,
       }, time, this.mapEntry.world.height + 1);
     }
     this.ownAnchor = nextOwnAnchor;

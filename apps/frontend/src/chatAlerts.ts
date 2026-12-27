@@ -1,3 +1,4 @@
+import type { AudioMixer } from './audio/mixer';
 import { readPreference, writePreference } from './preferences';
 
 const SOUND_KEY = 'virtual-workspace-chat-alert-sound';
@@ -9,22 +10,18 @@ function saved(key: string) { return readPreference(key) === 'true'; }
 export class ChatAlerts {
   private soundEnabled = saved(SOUND_KEY);
   private notificationEnabled = saved(NOTIFICATION_KEY);
-  private audio: AudioContext | undefined;
 
   constructor(
     private readonly soundSwitch: HTMLButtonElement,
     private readonly notificationSwitch: HTMLButtonElement,
     private readonly status: HTMLElement,
+    private readonly audioMixer: AudioMixer,
   ) {
     this.render();
-    // A saved sound preference still needs a fresh user gesture after reloading the page.
-    const unlock = () => { if (this.soundEnabled) void this.resumeAudio(); };
-    document.addEventListener('pointerdown', unlock, { once: true });
-    document.addEventListener('keydown', unlock, { once: true });
     soundSwitch.addEventListener('click', () => {
       this.soundEnabled = !this.soundEnabled;
       writePreference(SOUND_KEY, String(this.soundEnabled));
-      if (this.soundEnabled) void this.resumeAudio();
+      if (this.soundEnabled) this.audioMixer.unlock();
       this.render();
     });
     notificationSwitch.addEventListener('click', () => { void this.toggleNotifications(); });
@@ -32,7 +29,10 @@ export class ChatAlerts {
 
   notify(senderId: string, ownSessionId: string, name: string, text: string) {
     if ((!document.hidden && document.hasFocus()) || senderId === ownSessionId) return;
-    if (this.soundEnabled) this.playSound();
+    if (this.audioMixer.isFocusDnd()) return;
+    if (this.soundEnabled) {
+      this.audioMixer.playSfx('notify', { social: true, allowBackground: true });
+    }
     if (this.notificationEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       try {
         new Notification(`${name} 发来消息`, { body: text.slice(0, 120), tag: `chat-${senderId}` });
@@ -67,32 +67,6 @@ export class ChatAlerts {
     this.notificationEnabled = true;
     writePreference(NOTIFICATION_KEY, 'true');
     this.render();
-  }
-
-  private async resumeAudio() {
-    if (typeof AudioContext === 'undefined') return;
-    try {
-      this.audio ??= new AudioContext();
-      if (this.audio.state === 'suspended') await this.audio.resume();
-    } catch { /* Audio is an optional enhancement. */ }
-  }
-
-  private playSound() {
-    void this.resumeAudio().then(() => {
-      const audio = this.audio;
-      if (!audio || audio.state !== 'running') return;
-      const oscillator = audio.createOscillator();
-      const gain = audio.createGain();
-      oscillator.type = 'sine';
-      oscillator.frequency.value = 880;
-      gain.gain.setValueAtTime(0.0001, audio.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.12, audio.currentTime + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.16);
-      oscillator.connect(gain);
-      gain.connect(audio.destination);
-      oscillator.start();
-      oscillator.stop(audio.currentTime + 0.17);
-    });
   }
 
   private render(showDefaultStatus = true) {

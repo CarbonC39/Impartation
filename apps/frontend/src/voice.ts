@@ -28,7 +28,7 @@ export class ProximityVoice {
   private timer?: number;
   private generation = 0;
   private muted = false;
-  private deafened = false;
+  private voiceGain = 1;
   private disposed = false;
   private connected = true;
   private error = '';
@@ -63,7 +63,7 @@ export class ProximityVoice {
     this.micButton.setAttribute('aria-label', micLabel);
     this.micButton.title = micLabel;
     this.disconnectButton.hidden = !enabled;
-    const extras = `${this.muted ? ' · 麦克风已关' : ''}${this.deafened ? ' · 声音已关' : ''}`;
+    const extras = `${this.muted ? ' · 麦克风已关' : ''}${this.voiceGain <= 0 ? ' · 声音已关' : ''}`;
     this.status.textContent = this.error ? `语音错误：${this.error}` : enabled ?
       `语音已开启${extras} · 附近 ${this.peers.size} 人` : '语音已关闭';
   }
@@ -75,9 +75,9 @@ export class ProximityVoice {
     await this.enable();
   }
 
-  /** Silences every incoming voice without touching the microphone. */
-  setDeafened(deafened: boolean) {
-    this.deafened = deafened;
+  /** Scales every incoming voice cleanly (0 mutes without touching the microphone or private-area isolation). */
+  setVoiceGain(gain: number) {
+    this.voiceGain = Number.isFinite(gain) ? Math.max(0, Math.min(1, gain)) : 0;
     for (const peer of this.peers.values()) {
       this.updateVolume(peer);
       if (!peer.audio.muted) void peer.audio.play().catch(() => {});
@@ -250,7 +250,7 @@ export class ProximityVoice {
     const connection = new RTCPeerConnection({ iceServers });
     const audio = document.createElement('audio');
     audio.autoplay = true;
-    audio.muted = this.deafened;
+    audio.muted = this.voiceGain <= 0;
     audio.setAttribute('playsinline', '');
     audio.dataset.voicePeer = id;
     audio.style.display = 'none';
@@ -317,10 +317,10 @@ export class ProximityVoice {
     const other = this.room.state.players.get(peer.id);
     if (!own || !other || !this.config || own.mapId !== other.mapId) { peer.audio.volume = 0; peer.audio.muted = true; return; }
     const tileSize = this.tileSizeForMap(own.mapId);
-    peer.audio.muted = this.deafened || !canHear(other, own, this.config.disconnectRadius, tileSize);
+    peer.audio.muted = this.voiceGain <= 0 || !canHear(other, own, this.config.disconnectRadius, tileSize);
     const disconnectRadius = voiceRadiusForTileSize(this.config.disconnectRadius, tileSize);
     const fraction = Math.min(1, Math.hypot(own.x - other.x, own.y - other.y) / disconnectRadius);
-    peer.audio.volume = Math.max(0, 1 - fraction * fraction);
+    peer.audio.volume = Math.max(0, Math.min(1, this.voiceGain * Math.max(0, 1 - fraction * fraction)));
   }
 
   private updateOutgoingTrack(peer: Peer) {

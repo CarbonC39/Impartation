@@ -285,6 +285,16 @@ body.map-open #app-shell { max-width: none; padding: 0; }
 .map-state-icon[aria-pressed="true"]::after { content: ''; position: absolute; bottom: 0; width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .map-topbar .hud-buttons { margin-left: auto; flex: none; }
+#focus-toggle[aria-pressed="true"] { background: color-mix(in srgb, var(--sel) 45%, #d9cef8); color: #3f3458; }
+.zen-exit { display: none; position: fixed; z-index: 7; top: 16px; right: 16px; min-height: 36px; padding: 6px 12px; font-size: 13px; align-items: center; background: color-mix(in srgb, var(--panel) 84%, transparent); backdrop-filter: blur(3px); }
+body.map-open.zen-mode .zen-exit { display: inline-flex; }
+body.zen-mode .map-topbar,
+body.zen-mode #positional-controls,
+body.zen-mode #settings-panel,
+body.zen-mode #map-navigation-panel,
+body.zen-mode #chat-card,
+body.zen-mode #touch-controls,
+body.zen-mode .world-prompt-entries { display: none !important; }
 #status:empty, #feature-status:empty, #tool-status:empty, #variant-status:empty { display: none; }
 #status { color: var(--ink2); overflow-wrap: anywhere; }
 #voice-status { color: var(--ink2); overflow-wrap: anywhere; }
@@ -334,6 +344,7 @@ body.map-open #app-shell { max-width: none; padding: 0; }
 #messages li:first-child { margin-top: auto; }
 #messages .chat-private { font-weight: 700; }
 #messages .chat-system { opacity: .7; font-size: 12px; }
+#messages .chat-presence { opacity: .62; font-size: 12px; color: var(--ink2); }
 #chat-form > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .compose { display: flex; gap: 8px; padding: 4px 0; }
 .compose input { min-height: 40px; padding: 8px 10px; font-size: 14px; background: color-mix(in srgb, var(--field) 75%, transparent); text-shadow: none; }
@@ -703,6 +714,8 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   #messages { height: var(--chat-height, min(20vh, 150px)); }
   .map-dock { left: auto; right: 10px; bottom: auto; top: 118px; transform: none; gap: 8px; padding: 6px; }
   .map-dock .icon-button { width: 44px; min-height: 44px; }
+  body.zen-mode .zen-exit { top: 10px; right: 10px; }
+  body.zen-mode .map-dock { left: 50%; right: auto; top: auto; bottom: 14px; transform: translateX(-50%); }
   .positional-controls { right: 10px; bottom: calc(20px + min(24vh, 190px)); width: min(250px, calc(100vw - 20px)); }
   #object-feedback { max-width: 40vw; white-space: normal; text-align: right; }
   .compose input { font-size: 16px; } /* iOS zooms into inputs below 16px on focus. */
