@@ -1,14 +1,11 @@
 import { currentZones } from '@impartation/shared';
-import Phaser from 'phaser';
 import { Client, CloseCode, type Room } from '@colyseus/sdk';
 import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
 import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
-import { SpaceScene } from './SpaceScene';
 import { drawAppearancePreview } from './appearancePreview';
 import { createInteractions } from './interactions';
 import type { InteractionDispatcher } from './interactions/dispatcher';
-import { z } from 'zod';
 import { loadProfile, saveProfile, type Profile } from './identity';
 import { mountAccounts } from './accounts';
 import './style.css';
@@ -23,13 +20,16 @@ import { ProximityVoice } from './voice';
 import { TouchPad } from './touchPad';
 import { LayoutEditor } from './layoutEditor';
 import { ChatLayout } from './chatLayout';
-import { PanelAnchor, PanelLayout } from './panelLayout';
 import { mountPrejoin, type VoicePlan } from './prejoin';
 import { fillMicrophoneSelect, preferredMicrophone, setPreferredMicrophone } from './microphone';
 import { automaticCameraZoom, CAMERA_ZOOM_STEP, cameraZoomPreference, formatCameraZoom, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, setCameraZoomPreference } from './cameraZoom';
 import { setRangeFill } from './range';
 import { leaveConnection, watchConnection, type ConnectionState } from './connection';
 import { OccupancyPoller } from './occupancy';
+import { SceneHost } from './game/sceneHost';
+import { WorldOverlayHost } from './overlay/worldOverlayHost';
+import { ModalHost } from './overlay/modalHost';
+import { InputRouter } from './overlay/inputRouter';
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -43,22 +43,23 @@ const leave = element<HTMLButtonElement>('leave');
 const send = element<HTMLButtonElement>('send');
 const messageInput = element<HTMLInputElement>('message');
 const messages = element<HTMLOListElement>('messages');
-let game: Phaser.Game | undefined;
-let scene: SpaceScene | undefined;
-let gameDestruction: Promise<void> = Promise.resolve();
-/** Phaser destroys on the next frame; serialize replacement against that lifecycle. */
-function destroyScene(): Promise<void> {
-  const previous = game;
-  game = undefined; scene = undefined;
-  if (previous) {
-    // Remove the old canvas immediately, including during leave/rejoin on the same page.
-    previous.canvas?.remove();
-    const destroyed = new Promise<void>(resolve => { previous.events.once(Phaser.Core.Events.DESTROY, resolve); });
-    previous.destroy(true);
-    gameDestruction = Promise.all([gameDestruction, destroyed]).then(() => {});
-  }
-  return gameDestruction;
-}
+const sceneHost = new SceneHost('game');
+const worldOverlayHost = new WorldOverlayHost(element('world-overlay'));
+const zoneEntriesElement = document.createElement('div');
+zoneEntriesElement.id = 'zone-entries';
+zoneEntriesElement.className = 'zone-entries world-prompt-entries';
+zoneEntriesElement.setAttribute('aria-label', '互动入口');
+worldOverlayHost.setAnchor('zone-prompt', {
+  element: zoneEntriesElement,
+  worldX: 0,
+  worldY: 0,
+  offsetY: -12,
+  clampToViewport: true,
+  interactive: true,
+  hidden: true,
+});
+let latestOwnAnchor: { x: number; y: number } | undefined;
+let stopInteractionEntries: (() => void) | undefined;
 mountThemePanel(element<HTMLButtonElement>('theme-toggle'), element('theme-panel'));
 const client = new Client(import.meta.env.VITE_SERVER_URL || window.location.origin);
 let room: Room<SpaceProtocol> | undefined;
@@ -100,9 +101,6 @@ let spaceDirectory: WorldRegistry | undefined;
 let occupancy: Occupancy | undefined;
 let occupancyLoaded = false;
 let selectedSpaceId = '';
-let renderedMap = '';
-let renderingMap = '';
-let renderGeneration = 0;
 let joinGeneration = 0;
 let queueAttempt: SpaceQueueClient | undefined;
 let pendingJoinStream: MediaStream | undefined;
@@ -174,7 +172,6 @@ element<HTMLButtonElement>('chat-reset').addEventListener('click', event => {
   chatLayout.reset();
   (event.currentTarget as HTMLButtonElement).blur();
 });
-for (const panel of document.querySelectorAll<HTMLElement>('#interaction-panels .feature-panel')) new PanelLayout(panel);
 chatToggle.addEventListener('click', () => {
   setChatCollapsed(!chatCard.classList.contains('collapsed'));
   chatToggle.blur(); // Return keyboard movement to the map.
@@ -209,7 +206,7 @@ function renderCameraZoom() {
 function setCameraZoom(value: number | null) {
   setCameraZoomPreference(value);
   renderCameraZoom();
-  scene?.refreshCameraZoom();
+  sceneHost.refreshCameraZoom();
 }
 cameraZoomInput.addEventListener('input', () => setCameraZoom(Number(cameraZoomInput.value)));
 cameraZoomAuto.addEventListener('click', () => setCameraZoom(cameraZoomPreference() === null ? automaticZoom : null));
@@ -271,6 +268,8 @@ function showScreen(id: string) {
   document.body.classList.toggle('map-open', id === 'map-screen');
   document.body.classList.toggle('avatar-open', id === 'avatar-screen');
   if (id === 'map-screen') { touchPad.refresh(); layoutEditor.refresh(); chatLayout.refresh(); element('theme-panel').hidden = true; element('theme-toggle').setAttribute('aria-expanded', 'false'); }
+  else { modalHost.close(); }
+  syncWorldPromptVisibility();
   if (id === 'login-screen') {
     renderWelcome();
     if (currentProfile && !document.body.dataset.resetActive) loadLobbyData();
@@ -545,7 +544,7 @@ async function quickTravel(mapId: string) {
   element('map-navigation-feedback').textContent = `正在前往 ${mapId}…`;
   activeRoom.send('input', { x: 0, y: 0 });
   touchPad.clear();
-  scene?.stopInput();
+  sceneHost.stopInput();
   renderMapNavigation();
   try {
     const result: InteractionResult = await activeRoom.request('quickTravel', { mapId });
@@ -563,8 +562,54 @@ async function quickTravel(mapId: string) {
 const mapNavigationToggle = element<HTMLButtonElement>('map-navigation-toggle');
 const mapNavigationPanel = element('map-navigation-panel');
 const settingsPanel = element('settings-panel');
-new PanelAnchor(settingsPanel);
-new PanelAnchor(mapNavigationPanel);
+function shouldShowWorldPrompt(): boolean {
+  return document.body.classList.contains('map-open')
+    && !modalHost.isOpen()
+    && !document.body.classList.contains('tool-open')
+    && Boolean(latestOwnAnchor)
+    && Boolean(interactions?.hasEntries());
+}
+function syncWorldPromptVisibility(): void {
+  const visible = shouldShowWorldPrompt();
+  worldOverlayHost.updateAnchor('zone-prompt', {
+    ...(latestOwnAnchor ? { worldX: latestOwnAnchor.x, worldY: latestOwnAnchor.y } : {}),
+    hidden: !visible,
+  });
+  worldOverlayHost.sync();
+}
+const modalHost = new ModalHost(element('game-modal-host'), {
+  onOpen: () => {
+    sceneHost.stopInput();
+    touchPad.clear();
+    if (connected && room?.connection.isOpen) room.send('input', { x: 0, y: 0 });
+    syncWorldPromptVisibility();
+  },
+  onClose: () => {
+    syncWorldPromptVisibility();
+  },
+});
+const inputRouter = new InputRouter({
+  isMapOpen: () => document.body.classList.contains('map-open'),
+  isModalOpen: () => modalHost.isOpen(),
+  closeModal: () => modalHost.close(),
+  closeAuxiliaryLayers: () => {
+    let closed = false;
+    if (!settingsPanel.hidden) {
+      settingsPanel.hidden = true;
+      settingsToggle.setAttribute('aria-expanded', 'false');
+      closed = true;
+    }
+    if (!mapNavigationPanel.hidden) {
+      mapNavigationPanel.hidden = true;
+      mapNavigationToggle.setAttribute('aria-expanded', 'false');
+      closed = true;
+    }
+    return closed;
+  },
+  activatePrimaryEntry: () => interactions?.activatePrimaryEntry() ?? false,
+  activateFallbackAction: () => { void actions?.activate(); },
+  focusMapCanvas: () => { sceneHost.getCanvas()?.focus(); },
+});
 mapNavigationToggle.addEventListener('click', () => {
   mapNavigationPanel.hidden = !mapNavigationPanel.hidden;
   mapNavigationToggle.setAttribute('aria-expanded', String(!mapNavigationPanel.hidden));
@@ -582,6 +627,13 @@ function setConnectionState(value: ConnectionState, message: string, notify = fa
   status.textContent = message;
   setConnected(value === 'connected');
   connectionNotice.hidden = !notify;
+  if (notify || value === 'disconnected') modalHost.close();
+  if (value === 'disconnected') {
+    latestOwnAnchor = undefined;
+    worldOverlayHost.updateAnchor('zone-prompt', { hidden: true });
+    worldOverlayHost.detachCamera();
+    void sceneHost.clear();
+  }
   if (notify) for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) dialog.close();
   connectionMessage.textContent = message;
   reconnectButton.hidden = value === 'reconnecting';
@@ -601,21 +653,26 @@ function cleanup() {
   touchPad.clear();
   layoutEditor.close();
   resetTyping();
-  renderGeneration++;
-  worldRegistry = undefined; renderedMap = ''; renderingMap = '';
+  worldRegistry = undefined;
   travelPending = false;
   mapNavigationPanel.hidden = true;
   mapNavigationToggle.setAttribute('aria-expanded', 'false');
   element('map-navigation-feedback').textContent = '';
   renderMapNavigation();
+  stopInteractionEntries?.();
+  stopInteractionEntries = undefined;
   interactions?.dispose();
   voice?.dispose();
   voice = undefined;
   interactions = undefined;
   actions?.dispose();
   actions = undefined;
+  modalHost.close();
+  latestOwnAnchor = undefined;
+  worldOverlayHost.updateAnchor('zone-prompt', { hidden: true });
+  worldOverlayHost.detachCamera();
   element('object-feedback').textContent = '';
-  void destroyScene();
+  void sceneHost.clear();
   room = undefined;
   setUnread(0);
   setConnected(false);
@@ -754,9 +811,14 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     if (!isCurrentJoin() || room !== joinedRoom) { stopPlannedStream(); leaveConnection(joinedRoom); return; }
     const nativeRoom = room;
     interactions = createInteractions(room, undefined, {
+      modalHost,
+      entriesContainer: zoneEntriesElement,
       world: () => worldRegistry?.maps.find(map => map.id === nativeRoom.state.players.get(nativeRoom.sessionId)?.mapId)?.world,
       openWardrobe: () => {
-        nativeRoom.send('input', { x: 0, y: 0 }); touchPad.clear();
+        modalHost.close();
+        sceneHost.stopInput();
+        nativeRoom.send('input', { x: 0, y: 0 });
+        touchPad.clear();
         worldWardrobe = true; join.disabled = false;
         join.textContent = '保存并返回地图';
         const back = document.querySelector<HTMLButtonElement>('#avatar-screen [data-back]')!;
@@ -764,6 +826,9 @@ async function enterWorld(plan: VoicePlan, retry = false) {
         showScreen('avatar-screen');
       },
       speaking: id => voice?.isSpeaking(id) ?? false,
+    });
+    stopInteractionEntries = interactions.onEntriesChanged(() => {
+      syncWorldPromptVisibility();
     });
     voice = new ProximityVoice(room, voiceMic, voiceDisconnect, element('voice-status'),
       mapId => worldRegistry?.maps.find(map => map.id === mapId)?.world.tileSize ?? TILE_SIZE);
@@ -789,7 +854,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       chatAlerts.notify(message.sessionId, room.sessionId, message.name, message.text);
       appendChat(`${message.privateAreaId ? '［房间］' : ''}${message.name}：${message.text}`, message.privateAreaId ? 'chat-private' : undefined);
       if (chatCard.classList.contains('collapsed')) setUnread(unread + 1);
-      scene?.showBubble(message.sessionId, message.text);
+      sceneHost.showBubble(message.sessionId, message.text);
     });
     // The server routes chat and voice by private area; tell the player when their audience changes.
     let audience = '';
@@ -811,7 +876,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       if (room !== activeRoom) return;
       renderMapNavigation();
       const mapId = activeRoom.state.players.get(activeRoom.sessionId)?.mapId;
-      if (mapId && renderedMap !== mapId && renderingMap !== mapId) {
+      if (mapId && sceneHost.currentMapId !== mapId && sceneHost.renderingMapId !== mapId) {
         void renderWorld(mapId, activeRoom).catch(error => { status.textContent = `地图加载失败：${String(error)}`; });
       }
     });
@@ -864,47 +929,58 @@ window.addEventListener('pageshow', event => {
   setConnectionState('disconnected', '已离开，可以重新进入');
   showScreen(currentProfile ? 'avatar-screen' : 'login-screen');
 });
-const renderMapSchema = z.object({
-  tilewidth: z.number().positive(), tileheight: z.number().positive(),
-  tilesets: z.array(z.object({ name: z.string(), image: z.string().optional() }).passthrough()).default([]),
-}).passthrough();
 async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
   const entry = worldRegistry?.maps.find(map => map.id === mapId);
   if (!entry) throw new Error(`Unknown map: ${mapId}`);
-  const generation = ++renderGeneration;
-  if (renderedMap && renderedMap !== mapId) voice?.mapChanged();
-  renderingMap = mapId;
   interactions?.setZone(undefined);
-  try {
-    const response = await fetch(entry.url, { signal: AbortSignal.timeout(12_000) });
-    if (!response.ok) throw new Error('地图加载失败');
-    const renderMap = renderMapSchema.parse(await response.json());
-    automaticZoom = automaticCameraZoom(renderMap.tilewidth, renderMap.tileheight);
-    renderCameraZoom();
-    if (generation !== renderGeneration || room !== activeRoom) return;
-    await destroyScene();
-    if (generation !== renderGeneration || room !== activeRoom) return;
-    scene = new SpaceScene(activeRoom, entry, renderMap, {
+  latestOwnAnchor = undefined;
+  worldOverlayHost.updateAnchor('zone-prompt', { hidden: true });
+  worldOverlayHost.detachCamera();
+  await sceneHost.loadMap({
+    entry,
+    room: activeRoom,
+    isCurrentRoom: () => room === activeRoom,
+    hooks: {
+      canReceiveKeyboardInput: () => inputRouter.canReceiveMapInput(),
+      virtualInput: () => (modalHost.isOpen() ? { x: 0, y: 0 } : touchPad.read()),
+      activate: () => inputRouter.handlePrimaryInteract(),
+      connected: () => connected && !travelPending && !sceneHost.isRendering && sceneHost.currentMapId === activeRoom.state.players.get(activeRoom.sessionId)?.mapId,
       zoneChanged: () => {
-        if (generation !== renderGeneration || room !== activeRoom) return;
         const player = activeRoom.state.players.get(activeRoom.sessionId);
         interactions?.setZones(player?.mapId === entry.id ? currentZones(entry.world, player) : []);
       },
-      activate: () => { void actions?.activate(); },
-      connected: () => connected && !travelPending && !renderingMap && renderedMap === activeRoom.state.players.get(activeRoom.sessionId)?.mapId,
-      virtualInput: () => touchPad.read(),
       namesVisible: () => namesVisible,
       speaking: id => voice?.isSpeaking(id) ?? false,
-    });
-    game = new Phaser.Game({
-      type: Phaser.AUTO, parent: 'game', width: entry.world.width, height: entry.world.height,
-      backgroundColor: '#2b423e',
-      pixelArt: true,
-      scale: { mode: Phaser.Scale.RESIZE },
-      scene,
-    });
-    renderedMap = mapId;
-  } finally { if (generation === renderGeneration) renderingMap = ''; }
+      onRenderSync: (_camera, ownAnchor) => {
+        latestOwnAnchor = ownAnchor;
+        if (ownAnchor) {
+          worldOverlayHost.updateAnchor('zone-prompt', {
+            worldX: ownAnchor.x,
+            worldY: ownAnchor.y,
+            hidden: !shouldShowWorldPrompt(),
+          });
+        } else {
+          worldOverlayHost.updateAnchor('zone-prompt', { hidden: true });
+        }
+        worldOverlayHost.sync();
+      },
+    },
+    onMapData: (tilewidth, tileheight) => {
+      automaticZoom = automaticCameraZoom(tilewidth, tileheight);
+      renderCameraZoom();
+    },
+    onMapChanged: () => {
+      modalHost.close();
+      voice?.mapChanged();
+    },
+    onSceneReady: () => {
+      worldOverlayHost.attachCamera({
+        getCamera: () => sceneHost.getCamera(),
+        getCanvas: () => sceneHost.getCanvas(),
+      });
+      worldOverlayHost.sync();
+    },
+  });
 }
 
 function leaveWorld() {
@@ -928,7 +1004,7 @@ element('connection-refresh').addEventListener('click', () => window.location.re
 // While it has focus, every key edits text, so arrow keys move the caret as usual.
 function focusMap() {
   messageInput.blur();
-  document.querySelector<HTMLCanvasElement>('#game canvas')?.focus();
+  sceneHost.getCanvas()?.focus();
 }
 messageInput.addEventListener('keydown', event => {
   if (event.isComposing) return;
@@ -939,7 +1015,7 @@ messageInput.addEventListener('keydown', event => {
 });
 window.addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.isComposing || event.repeat || !connected || messageInput.disabled) return;
-  if (!document.body.classList.contains('map-open')) return;
+  if (!document.body.classList.contains('map-open') || modalHost.isOpen()) return;
   const target = event.target;
   if (target instanceof HTMLElement && target !== document.body && !(target instanceof HTMLCanvasElement)) return;
   event.preventDefault();

@@ -12,20 +12,62 @@ export interface InteractionHandler {
   onZoneEntriesChanged?(listener: () => void): void;
 }
 
+interface AvailableEntry {
+  entry: ZoneEntry;
+  activate(): void;
+}
+
+interface EntryButtonRecord {
+  button: HTMLButtonElement;
+  slot: HTMLSpanElement;
+  keyBadge: HTMLElement;
+  iconWrap: HTMLSpanElement;
+  labelEl: HTMLSpanElement;
+  exit?: Animation;
+  activate(): void;
+}
+
 /** Routes lifecycle events; the dispatcher has no interaction-specific branches. */
 export class InteractionDispatcher implements InteractionHandler {
   private zones: Zone[] = [];
   private selected = new Map<InteractionHandler, Zone>();
   private connected = true;
-  private buttons = new Map<string, { button: HTMLButtonElement; slot: HTMLSpanElement; exit?: Animation; activate(): void }>();
+  private disposed = false;
+  private availableEntries = new Map<string, AvailableEntry>();
+  private buttons = new Map<string, EntryButtonRecord>();
+  private entryListeners = new Set<(count: number) => void>();
+  private lastEntryCount = 0;
 
   constructor(private registry: InteractionRegistry<InteractionHandler>, private entries?: HTMLElement) {
     for (const handler of new Set(registry.values())) handler.onZoneEntriesChanged?.(this.renderEntries);
     this.renderEntries();
   }
+
+  hasEntries(): boolean {
+    return this.availableEntries.size > 0;
+  }
+
+  activatePrimaryEntry(): boolean {
+    if (this.disposed) return false;
+    for (const item of this.availableEntries.values()) {
+      if (item.entry.disabled) continue;
+      item.activate();
+      this.renderEntries();
+      return true;
+    }
+    return false;
+  }
+
+  onEntriesChanged(listener: (count: number) => void): () => void {
+    this.entryListeners.add(listener);
+    return () => {
+      this.entryListeners.delete(listener);
+    };
+  }
+
   private renderEntries = () => {
-    if (!this.entries) return;
-    const available = new Map<string, { entry: ZoneEntry; activate(): void }>();
+    if (this.disposed) return;
+    const available = new Map<string, AvailableEntry>();
     for (const handler of new Set(this.registry.values())) {
       const zones = this.zones.filter(zone => this.registry.get(zone.kind) === handler);
       for (const entry of handler.zoneEntries?.() ?? []) {
@@ -33,21 +75,53 @@ export class InteractionDispatcher implements InteractionHandler {
           available.set(entry.id, { entry, activate: () => handler.activateZoneEntry?.(entry.id) });
           continue;
         }
-        // A handler owns one panel; each overlapping source gets an entry selecting its context.
+        // A handler owns one modal; each overlapping source gets an entry selecting its context.
         for (const zone of zones) {
           const id = JSON.stringify([entry.id, zone.id]);
-          available.set(id, { entry: { ...entry, id, label: `${entry.label} · ${zone.id}`,
-            pressed: this.selected.get(handler) === zone && entry.pressed }, activate: () => {
-            if (this.selected.get(handler) !== zone) {
-              handler.setZone(undefined);
-              this.selected.set(handler, zone);
-              handler.setZone(zone);
-            }
-            handler.activateZoneEntry?.(entry.id);
-          } });
+          available.set(id, {
+            entry: {
+              ...entry,
+              id,
+              label: `${entry.label} · ${zone.id}`,
+              pressed: this.selected.get(handler) === zone && entry.pressed,
+            },
+            activate: () => {
+              if (this.selected.get(handler) !== zone) {
+                handler.setZone(undefined);
+                this.selected.set(handler, zone);
+                handler.setZone(zone);
+              }
+              handler.activateZoneEntry?.(entry.id);
+            },
+          });
         }
       }
     }
+
+    this.availableEntries = available;
+
+    if (this.entries) {
+      this.reconcileButtons(this.entries, available);
+    }
+
+    const nextCount = available.size;
+    if (nextCount !== this.lastEntryCount) {
+      this.lastEntryCount = nextCount;
+      for (const listener of [...this.entryListeners]) {
+        listener(nextCount);
+      }
+    }
+  };
+
+  private reconcileButtons(container: HTMLElement, available: Map<string, AvailableEntry>): void {
+    let primaryId: string | undefined;
+    for (const [id, item] of available) {
+      if (!item.entry.disabled) {
+        primaryId = id;
+        break;
+      }
+    }
+
     for (const [id, record] of this.buttons) {
       if (available.has(id)) continue;
       if (record.exit) continue;
@@ -56,40 +130,102 @@ export class InteractionDispatcher implements InteractionHandler {
       record.button.setAttribute('aria-hidden', 'true');
       const exit = record.exit;
       const remove = () => {
-        if (this.buttons.get(id) !== record || record.exit !== exit) return;
-        animateEntryLayout(this.entries!, () => record.slot.remove());
+        if (this.disposed || this.buttons.get(id) !== record || record.exit !== exit) return;
+        animateEntryLayout(container, () => record.slot.remove());
         this.buttons.delete(id);
       };
       if (exit) exit.onfinish = remove; else remove();
     }
-    for (const [id, { entry, activate }] of available) {
+
+    const doc = container.ownerDocument ?? document;
+    const orderedIds = [...available.keys()];
+
+    for (let index = 0; index < orderedIds.length; index++) {
+      const id = orderedIds[index]!;
+      const { entry, activate } = available.get(id)!;
       let record = this.buttons.get(id);
       if (!record) {
-        const button = this.entries.ownerDocument.createElement('button');
-        button.type = 'button'; button.className = 'map-state-icon'; button.dataset.zoneEntry = id;
-        const slot = this.entries.ownerDocument.createElement('span');
-        slot.className = 'zone-entry-slot'; slot.append(button);
+        const button = doc.createElement('button');
+        button.type = 'button';
+        button.className = 'world-prompt-pill map-state-icon';
+        button.dataset.zoneEntry = id;
+
+        const keyBadge = doc.createElement('kbd');
+        keyBadge.className = 'world-prompt-key';
+        keyBadge.setAttribute('aria-hidden', 'true');
+        keyBadge.textContent = 'E';
+
+        const iconWrap = doc.createElement('span');
+        iconWrap.className = 'world-prompt-icon';
+        iconWrap.setAttribute('aria-hidden', 'true');
+
+        const labelEl = doc.createElement('span');
+        labelEl.className = 'world-prompt-label';
+
+        button.append(iconWrap, labelEl);
+
+        const slot = doc.createElement('span');
+        slot.className = 'zone-entry-slot';
+        slot.append(button);
+
         button.addEventListener('click', () => {
           this.buttons.get(id)?.activate();
-          this.renderEntries(); button.blur();
+          this.renderEntries();
+          button.blur();
         });
-        record = { button, slot, activate }; this.buttons.set(id, record);
-        animateEntryLayout(this.entries, () => this.entries!.append(slot));
+
+        record = { button, slot, keyBadge, iconWrap, labelEl, activate };
+        this.buttons.set(id, record);
+
+        let anchorSlot: HTMLSpanElement | null = null;
+        for (let next = index + 1; next < orderedIds.length; next++) {
+          const candidate = this.buttons.get(orderedIds[next]!);
+          if (candidate && candidate.slot.parentElement === container) {
+            anchorSlot = candidate.slot;
+            break;
+          }
+        }
+        animateEntryLayout(container, () => {
+          if (anchorSlot) {
+            container.insertBefore(slot, anchorSlot);
+          } else {
+            container.append(slot);
+          }
+        });
         animateIconIn(button);
       }
+
       if (record.exit) {
-        record.exit.cancel(); record.exit = undefined;
+        record.exit.cancel();
+        record.exit = undefined;
         record.button.removeAttribute('aria-hidden');
         animateIconIn(record.button);
       }
+
       record.activate = activate;
       const button = record.button;
+
+      const isPrimary = id === primaryId;
+      if (isPrimary) {
+        if (!record.keyBadge.isConnected) {
+          button.prepend(record.keyBadge);
+        }
+      } else if (record.keyBadge.isConnected) {
+        record.keyBadge.remove();
+      }
+
       if (button.dataset.icon !== entry.icon) {
         const icon = createInteractionIcon(entry.icon);
-        button.replaceChildren(...(icon ? [icon] : [entry.icon]));
+        record.iconWrap.replaceChildren(...(icon ? [icon] : [entry.icon]));
         button.dataset.icon = entry.icon;
       }
-      button.title = entry.label; button.setAttribute('aria-label', entry.label);
+
+      if (record.labelEl.textContent !== entry.label) {
+        record.labelEl.textContent = entry.label;
+      }
+
+      button.title = entry.label;
+      button.setAttribute('aria-label', entry.label);
       if (entry.panelId) {
         button.setAttribute('aria-controls', entry.panelId);
         button.setAttribute('aria-expanded', String(entry.pressed ?? false));
@@ -97,9 +233,10 @@ export class InteractionDispatcher implements InteractionHandler {
         button.removeAttribute('aria-controls');
         button.removeAttribute('aria-expanded');
       }
-      button.setAttribute('aria-pressed', String(entry.pressed ?? false)); button.disabled = entry.disabled ?? false;
+      button.setAttribute('aria-pressed', String(entry.pressed ?? false));
+      button.disabled = entry.disabled ?? false;
     }
-  };
+  }
 
   setZone(zone: Zone | undefined) { this.setZones(zone ? [zone] : []); }
   setZones(zones: Zone[]) {
@@ -124,6 +261,8 @@ export class InteractionDispatcher implements InteractionHandler {
     this.renderEntries();
   }
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     for (const handler of new Set(this.registry.values())) handler.onZoneEntriesChanged?.(() => {});
     for (const record of this.buttons.values()) {
       record.exit?.cancel();
@@ -132,8 +271,18 @@ export class InteractionDispatcher implements InteractionHandler {
       record.slot.remove();
     }
     this.buttons.clear();
+    this.availableEntries.clear();
     for (const handler of new Set(this.registry.values())) handler.dispose();
     this.selected.clear();
     this.zones = [];
+    const hadEntries = this.lastEntryCount !== 0;
+    this.lastEntryCount = 0;
+    const listeners = [...this.entryListeners];
+    this.entryListeners.clear();
+    if (hadEntries) {
+      for (const listener of listeners) {
+        listener(0);
+      }
+    }
   }
 }

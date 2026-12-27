@@ -245,11 +245,11 @@ for (const renderer of ['WebGL', 'Canvas'] as const) {
     const entries = page.locator('#zone-entries');
     await entries.getByRole('button', { name: '留言板 · overlap-b', exact: true }).click();
     await expect(page.locator('#board-panel')).toBeVisible();
-    await expect(entries.getByRole('button', { name: '留言板 · overlap-b', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#board-panel')).toBeHidden();
     await entries.getByRole('button', { name: '留言板 · overlap-a', exact: true }).click();
     await expect(page.locator('#board-panel')).toBeVisible();
-    await expect(entries.getByRole('button', { name: '留言板 · overlap-b', exact: true })).toHaveAttribute('aria-pressed', 'false');
-    await entries.getByRole('button', { name: '留言板 · overlap-a', exact: true }).click();
+    await page.keyboard.press('Escape');
     await expect(page.locator('#board-panel')).toBeHidden();
     await expect(entries.getByRole('button', { name: '更衣处', exact: true })).toBeVisible();
 

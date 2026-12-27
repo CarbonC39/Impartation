@@ -915,17 +915,15 @@ async function joinSavedProfile(page: Page) {
   await expect(page.locator('#game canvas')).toBeVisible();
 }
 const zoneEntry = (page: Page, label: string) => page.locator('#zone-entries').getByRole('button', { name: label, exact: true });
-async function expectPanelBelowEntry(page: Page, panelId: string, label: string) {
-  await expect.poll(() => page.evaluate(({ targetPanel, entryLabel }) => {
-    const entry = Array.from(document.querySelectorAll<HTMLButtonElement>('#zone-entries button'))
-      .find(button => button.getAttribute('aria-label') === entryLabel);
+async function expectModalCentered(page: Page, panelId: string) {
+  await expect.poll(() => page.evaluate(targetPanel => {
     const panel = document.getElementById(targetPanel);
-    if (!entry || !panel || panel.hidden) return false;
-    const entryRect = entry.getBoundingClientRect();
-    const panelRect = panel.getBoundingClientRect();
-    const gap = panelRect.top - entryRect.bottom;
-    return gap >= 0 && gap <= 16 && Math.abs(panelRect.left - entryRect.left) <= 16;
-  }, { targetPanel: panelId, entryLabel: label })).toBe(true);
+    if (!panel || panel.hidden) return false;
+    const rect = panel.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    return Math.abs(centerX - window.innerWidth / 2) <= 24 && Math.abs(centerY - window.innerHeight / 2) <= 24;
+  }, panelId)).toBe(true);
 }
 async function observe(spaceId = 'main'): Promise<Room<SpaceProtocol>> {
   const endpoint = test.info().project.use.baseURL!;
@@ -987,7 +985,6 @@ async function walkToTool(page: Page, observer: Room<SpaceProtocol>, target: typ
     await expect.poll(() => observer.state.players.get(sessionId)?.zoneId).toBe(target.resourceId);
   } finally { await page.keyboard.up('w'); }
   await expect(zoneEntry(page, '网页工具')).toBeVisible();
-  await expect(page.locator('#map-indicators')).toBeVisible();
 }
 
 for (const target of toolCases) {
@@ -1056,7 +1053,7 @@ test('map board panel publishes safe text, synchronizes browsers and keeps notes
     await walkTo(page, observer, 'E2EBoardAlice', 'board');
     await page.locator('#board-text').fill(note);
     await page.locator('#board-post').click();
-    await expect(page.locator('#feature-status')).toContainText('留言已发布');
+    await expect(page.locator('#board-panel .game-modal-status')).toContainText('留言已发布');
     await expect(page.locator('#board-notes')).toContainText(note);
     await expect(page.locator('#board-notes b')).toHaveCount(0);
     await walkTo(bob, observer, 'E2EBoardBob', 'board');
@@ -1071,7 +1068,9 @@ test('map board panel publishes safe text, synchronizes browsers and keeps notes
     await page.waitForTimeout(550); // Respect the server mutation cooldown.
     await page.locator('#board-text').fill(note);
     await page.locator('#board-post').click();
-    await expect(page.locator('#feature-status')).toContainText('留言已发布');
+    await expect(page.locator('#board-panel .game-modal-status')).toContainText('留言已发布');
+    await page.locator('#board-panel .game-modal-close').click();
+    await expect(page.locator('#board-panel')).toBeHidden();
     await page.locator('#leave').click();
     await expect(page.locator('#board-panel')).toBeHidden();
     await joinSavedProfile(page);
@@ -1097,7 +1096,12 @@ test('board entry icon loads transparently and cleans up through a quick zone re
   const player = () => observer.state.players.get(sessionId)!;
   const entry = zoneEntry(page, '留言板');
   try {
-    await walkTo(page, observer, 'E2EIconCycle', 'board');
+    await expect.poll(() => player()?.name).toBe('E2EIconCycle');
+    await page.locator('#game canvas').focus();
+    await page.keyboard.down('d');
+    try { await expect.poll(() => player().zoneId, { intervals: [10] }).toBe('message-wall'); }
+    finally { await page.keyboard.up('d'); }
+    await expect(entry).toBeVisible();
     const initialEntry = await entry.elementHandle();
     if (!initialEntry) throw new Error('Board entry was not rendered');
     const icon = await entry.locator('img').evaluate(async image => {
@@ -1649,7 +1653,8 @@ test('logging into a second browser restores the same account, profile, outfits 
     const note = `跨设备 ${Date.now()}`;
     await page.locator('#board-text').fill(note);
     await page.locator('#board-post').click();
-    await expect(page.locator('#feature-status')).toContainText('留言已发布');
+    await expect(page.locator('#board-panel .game-modal-status')).toContainText('留言已发布');
+    await page.locator('#board-panel .game-modal-close').click();
     await page.locator('#leave').click();
     await expect(page.locator('#status')).toContainText('已离开');
     await target.goto('/login');
@@ -1665,7 +1670,7 @@ test('logging into a second browser restores the same account, profile, outfits 
     await joinSavedProfile(target);
     await walkTo(target, observer, 'E2EBound', 'board');
     await target.locator('#board-notes li').filter({ hasText: note }).getByRole('button').click();
-    await expect(target.locator('#feature-status')).toContainText('留言已删除');
+    await expect(target.locator('#board-panel .game-modal-status')).toContainText('留言已删除');
     const outsiderAccount = await createTestAccount(outsider, 'E2EOutsider');
     await outsider.goto('/');
     await expect(outsider.locator('#account-status')).toContainText(`@${outsiderAccount.username}`);
@@ -1991,8 +1996,7 @@ test('scene selectors render chosen tiles, private members control locks, and a 
     await expect(zoneEntry(page, '私密区域')).toBeVisible();
     await zoneEntry(page, '图块选择').click();
     await expect(page.locator('#variant-selector-panel')).toBeVisible();
-    await expectPanelBelowEntry(page, 'variant-selector-panel', '图块选择');
-    await expect(zoneEntry(page, '私密区域')).toBeVisible();
+    await expectModalCentered(page, 'variant-selector-panel');
     await expect.poll(() => player().actionTargetId).toBe('20');
     await page.waitForTimeout(550);
     await page.locator('#variant-choices [data-variant="book"]').click();
@@ -2002,21 +2006,21 @@ test('scene selectors render chosen tiles, private members control locks, and a 
       return scene?.children.list.some(child => child instanceof Object && 'frame' in child &&
         (child as Phaser.GameObjects.Image).frame?.name === 'world-variant-19');
     })).toBe(true);
-    await page.locator('#variant-selector-panel .panel-heading').dblclick();
-    await expectPanelBelowEntry(page, 'variant-selector-panel', '图块选择');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#variant-selector-panel')).toBeHidden();
     await move('s', () => player().actionTargetId === '');
     await expect(page.locator('#variant-selector-panel')).toBeHidden();
     await expect(page.locator('#private-area-panel')).toBeHidden();
     await zoneEntry(page, '私密区域').click();
     await expect(page.locator('#private-area-panel')).toBeVisible();
+    await expectModalCentered(page, 'private-area-panel');
     await page.waitForTimeout(550); await page.locator('#private-area-lock').click();
     await expect(page.locator('#private-area-lock')).toHaveText('解锁');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#private-area-panel')).toBeHidden();
     await move('a', () => player().x < 346);
-    await expect(page.locator('#wardrobe-panel')).toBeHidden();
-    await zoneEntry(page, '更衣处').click();
-    await expect(page.locator('#wardrobe-panel')).toBeVisible();
     const roomId = await page.evaluate(() => (window as RenderingWindow).sceneUnderTest?.['room'].roomId);
-    await page.locator('#wardrobe-open').click();
+    await zoneEntry(page, '更衣处').click();
     await expect(page.locator('#avatar-screen')).toBeVisible();
     await page.locator('[data-appearance-category="top"]').click();
     await page.locator('#appearance-choices [data-appearance-item="shirt"]').click();
@@ -2026,7 +2030,8 @@ test('scene selectors render chosen tiles, private members control locks, and a 
     await expect.poll(() => JSON.parse(player().appearance).top.assetId).toBe('shirt');
     expect(await page.evaluate(() => (window as RenderingWindow).sceneUnderTest?.['room'].roomId)).toBe(roomId);
     expect(await sessionOf(page)).toBe(sessionId);
-    await page.locator('#wardrobe-open').click();
+    await zoneEntry(page, '更衣处').click();
+    await expect(page.locator('#avatar-screen')).toBeVisible();
     await page.locator('#avatar-screen [data-back]').click();
     await expect(page.locator('#map-screen')).toBeVisible();
     expect(errors).toEqual([]);
@@ -2084,9 +2089,9 @@ test('selector choices coexist with web areas, survive state patches, and visibl
     // Submit the same UI intent through the scene's real connection while the window is open.
     await page.evaluate(async () => { await (window as RenderingWindow).sceneUnderTest!['room'].request('activateAction', { action: 'sit' }); });
     await expect(page.locator('#tool-window')).toBeVisible();
+    await page.locator('#tool-close').click();
     await expect(zoneEntry(page, '网页工具')).toBeVisible();
     await expect(zoneEntry(page, '图块选择')).toHaveCount(1);
-    await page.locator('#tool-close').click();
     await zoneEntry(page, '图块选择').click();
     await expect(page.locator('#variant-selector-panel')).toBeVisible();
     await page.waitForTimeout(550);
@@ -2114,10 +2119,12 @@ test('selector choices coexist with web areas, survive state patches, and visibl
     await expect.poll(() => observer.state.worldObjects.get('workspace')?.objects.get('90')?.variantCleared).toBe(true);
     await expect.poll(() => player().actionTargetId).toBe('20');
     await expect(page.locator('#variant-selector-panel')).toBeVisible();
-    await expect(zoneEntry(page, '图块选择')).toHaveCount(1);
     await expect(page.locator('#variant-clear')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#variant-clear')).toBeDisabled();
     await expect.poll(targetPixel).toEqual(outsideAreaPixel([51, 102, 153]));
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#variant-selector-panel')).toBeHidden();
+    await expect(zoneEntry(page, '图块选择')).toHaveCount(1);
     await moveUntilActionReleased();
     await expect(page.locator('#variant-selector-panel')).toBeHidden();
     await expect.poll(() => observer.state.worldObjects.get('workspace')?.objects.get('90')?.variantCleared).toBe(false);

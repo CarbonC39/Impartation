@@ -258,7 +258,7 @@ body.map-open #app-shell { max-width: none; padding: 0; }
 .space-queue-panel[open] { display: flex; flex-direction: column; gap: 16px; }
 .space-queue-panel h2 { font-size: 22px; }
 .map-screen { touch-action: manipulation; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.map-screen :is(input, textarea, select, #messages, .feature-panel) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.map-screen :is(input, textarea, select, #messages, .game-modal) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 #map-layout, .map-stage, #game { position: absolute; inset: 0; }
 #game canvas { display: block; width: 100% !important; height: 100% !important; image-rendering: pixelated; }
 #game:has(canvas) .empty-room { display: none; }
@@ -269,7 +269,7 @@ body.map-open #app-shell { max-width: none; padding: 0; }
 .map-topbar strong { font-size: 18px; font-weight: 900; }
 .map-info { flex: none; flex-wrap: wrap; max-width: calc(100% - 220px); }
 .map-indicators { display: none; flex: none; align-items: center; align-content: flex-start; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 280px); }
-.map-indicators:has(> .zone-entries:not(:empty), #attachment-clear:not([hidden])) { display: flex; }
+.map-indicators:has(#attachment-clear:not([hidden])) { display: flex; }
 .zone-entries, .map-state-choices { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .zone-entries:empty { display: none; }
 .zone-entry-slot { display: inline-flex; flex: none; }
@@ -390,40 +390,76 @@ body.layout-editing .touch-controls.dragging, body.layout-editing .positional-co
 /* Controls are edited around the panel; while one is dragged the panel fades and lets it pass underneath. */
 body.layout-editing:has(.dragging) .layout-panel { opacity: .35; pointer-events: none; }
 
-/* Interaction panels */
-#interaction-panels { position: absolute; z-index: 6; inset: 0; display: grid; place-items: center; align-content: center; gap: 12px; pointer-events: none; }
-.feature-panel { position: relative; width: var(--panel-width, min(340px, calc(100vw - 32px))); height: var(--panel-height, auto); max-height: var(--panel-height, 50vh); display: flex; flex-direction: column; padding: 12px 16px 16px; background: var(--panel); color: var(--ink); box-shadow: var(--px-sm); pointer-events: auto; }
-.feature-panel[hidden] { display: none; }
-/* Dragged panels leave the default stack; viewport coordinates come from PanelLayout. */
-.feature-panel.floating { position: fixed; }
-/* Panels controlled by an entry icon use viewport coordinates beneath that icon. */
-.anchored-panel { position: fixed !important; right: auto !important; bottom: auto !important; }
-.feature-panel.collapsed { width: auto; height: auto; max-height: none; padding-bottom: 12px; }
-.feature-panel.adjusting { user-select: none; -webkit-user-select: none; }
-.panel-heading { display: flex; align-items: center; gap: 8px; cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
-.panel-heading h2 { flex: 1; margin: 0; font-size: 18px; }
+/* World-anchored DOM overlays */
+.world-overlay { position: fixed; inset: 0; z-index: 8; pointer-events: none; overflow: hidden; }
+.world-prompt-entries {
+  display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 8px; padding: 0;
+  pointer-events: auto;
+}
+.world-prompt-entries[hidden], .world-prompt-entries:empty { display: none; }
+.world-prompt-pill {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px;
+  width: auto; height: auto; font-size: 13px; font-weight: 700; white-space: nowrap;
+  background: color-mix(in srgb, var(--panel) 95%, transparent); color: var(--ink); box-shadow: var(--px-sm);
+}
+.world-prompt-pill:hover:not(:disabled) { transform: translateY(-1px); background: var(--soft); }
+.world-prompt-pill:active:not(:disabled) { transform: translateY(1px); }
+.world-prompt-pill[aria-pressed="true"] { background: var(--sel); color: var(--sel-ink); }
+.world-prompt-key {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 20px; padding: 0 5px;
+  font-family: var(--pixel); font-size: 12px; font-weight: 700; line-height: 1;
+  background: var(--soft); color: var(--ink); box-shadow: inset 0 -2px 0 var(--drop);
+}
+.world-prompt-icon {
+  width: 18px; height: 18px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+}
+.world-prompt-icon svg, .world-prompt-icon img { width: 18px; height: 18px; display: block; pointer-events: none; }
+.world-prompt-label { line-height: 1.2; }
+
+/* Interaction status & centered game modal host */
+#interaction-panels { position: fixed; z-index: 6; top: 72px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
 .panel-toggle { flex: none; min-height: 32px; padding: 0 8px; background: none; box-shadow: none; font-size: 13px; }
-/* Padding keeps pixel outlines, button drop shadows and the hover lift inside the scroll clip;
-   negative margins cancel it so the visible spacing is unchanged. */
-.panel-body { flex: 1; min-height: 0; overflow: auto; margin: 4px -4px -4px; padding: 4px 4px 8px; }
-.panel-resize { position: absolute; right: -6px; bottom: -6px; z-index: 1; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
-.feature-panel.collapsed .panel-resize { display: none; }
-.feature-panel p { margin: 6px 0; font-size: 13px; }
-.feature-panel ol { max-height: 180px; overflow: auto; padding-left: 22px; }
-.feature-panel form, .timer-controls { display: flex; flex-direction: column; gap: 10px; }
-.timer-controls { flex-flow: row wrap; align-items: end; }
+.game-modal-host { position: fixed; inset: 0; z-index: 15; display: grid; place-items: center; padding: 16px; }
+.game-modal-host[hidden] { display: none; }
+.game-modal-backdrop { position: fixed; inset: 0; background: rgb(16 24 30 / 0.42); }
+.game-modal {
+  position: relative; z-index: 1; width: min(440px, calc(100vw - 32px)); max-height: min(76vh, 640px);
+  display: flex; flex-direction: column; padding: 0; background: var(--panel); color: var(--ink);
+  box-shadow: var(--px); overflow: hidden;
+}
+.game-modal[data-modal-size="sm"] { width: min(360px, calc(100vw - 32px)); }
+.game-modal[data-modal-size="md"] { width: min(480px, calc(100vw - 32px)); }
+.game-modal[data-modal-size="lg"] { width: min(680px, calc(100vw - 32px)); }
+.game-modal-header {
+  background: var(--line); color: #fff; padding: 8px 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.game-modal-heading { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.game-modal-title { margin: 0; font-size: 16px; line-height: 1.3; color: #fff; }
+.game-modal-subtitle { font-size: 12px; color: #fffc; font-weight: 700; }
+.game-modal-close {
+  flex: none; min-height: 32px; padding: 0 10px;
+  background: var(--accent); color: var(--accent-ink); box-shadow: none; font-size: 13px;
+}
+.game-modal-body {
+  flex: 1; min-height: 0; overflow: auto; padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.game-modal-body p { margin: 0; font-size: 13px; line-height: 1.5; }
+.game-modal-body ol { margin: 0; padding-left: 22px; max-height: 220px; overflow: auto; }
+.game-modal-body form { display: flex; flex-direction: column; gap: 10px; }
+.game-modal-status { margin: 0; padding: 6px 16px 12px; font-size: 12px; color: var(--ink2); }
+.game-modal-status:empty, .game-modal-status[hidden] { display: none; }
+.timer-controls { display: flex; flex-flow: row wrap; align-items: end; gap: 10px; }
 /* Desk item picker shown while seated. */
-.map-state-choices { gap: 4px; }
-#variant-body { display: flex; flex-direction: column; gap: 10px; }
-#variant-body[hidden] { display: none; }
+.map-state-choices { gap: 6px; }
 .map-state-choices button[aria-pressed="true"]:disabled { opacity: 1; }
 
 /* Message board notes: own/admin notes get a trash button centred on the right. */
-/* The note list takes the space a resized panel gives it; the form stays in view. */
-#board-body { display: flex; flex-direction: column; }
-#board-notes { flex: 1 1 auto; min-height: 60px; max-height: none; }
+#board-notes { flex: 1 1 auto; min-height: 60px; max-height: 240px; }
 #board-notes li { margin-bottom: 8px; }
-/* Only grows vertically, from its initial three rows up to a bound that keeps it inside the panel. */
+/* Only grows vertically, from its initial three rows up to a bound that keeps it inside the modal. */
 #board-text { resize: vertical; min-height: calc(3lh + 20px); max-height: 30vh; }
 .note-row { display: flex; align-items: center; gap: 8px; }
 .note-row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -431,8 +467,8 @@ body.layout-editing:has(.dragging) .layout-panel { opacity: .35; pointer-events:
 .note-delete { flex: none; width: 32px; min-height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; box-shadow: none; color: var(--ink2); }
 .note-delete:hover:not(:disabled) { background: #ffd2c2; color: #4a3d60; }
 .note-delete svg { width: 16px; height: 16px; }
-#pomodoro-time { display: block; margin: 8px 0; font-family: var(--pixel); font-size: 36px; }
-#feature-status { color: #fff; font-size: 13px; text-shadow: 0 1px 3px #14202dcc; }
+#pomodoro-time { display: block; margin: 4px 0; font-family: var(--pixel); font-size: 36px; }
+#feature-status, #tool-status { padding: 4px 10px; background: rgb(20 32 45 / 0.78); color: #fff; font-size: 13px; font-weight: 700; text-shadow: 0 1px 2px #0008; }
 
 /* Embedded tools in a draggable TV frame. */
 .tv-window { --drag-x: 0px; --drag-y: 0px; position: fixed; z-index: 20; left: 50%; top: 50%; width: var(--tv-width, min(880px, calc(100vw - 32px))); display: flex; flex-direction: column; align-items: center; transform: translate(calc(-50% + var(--drag-x)), calc(-50% + var(--drag-y))); }
@@ -662,7 +698,7 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   .map-info { max-width: calc(100vw - 20px); flex-wrap: wrap; gap: 6px 10px; }
   .map-indicators { max-width: calc(100vw - 20px); margin-left: 0; }
   .map-topbar .hud-buttons { justify-content: flex-start; margin-left: 0; }
-  .settings-panel { top: 118px; right: 10px; }
+  .settings-panel, .map-navigation-panel { top: 118px; right: 10px; }
   .chat-card { left: auto; right: 10px; bottom: 10px; width: var(--chat-width, min(240px, 60vw)); }
   #messages { height: var(--chat-height, min(20vh, 150px)); }
   .map-dock { left: auto; right: 10px; bottom: auto; top: 118px; transform: none; gap: 8px; padding: 6px; }

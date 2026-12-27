@@ -1,5 +1,6 @@
 import type { Room } from '@colyseus/sdk';
 import { InteractionRegistry, type SpaceProtocol, type WorldMap } from '@impartation/shared';
+import type { ModalHost } from '../overlay/modalHost';
 import { InteractionDispatcher, type InteractionHandler } from './dispatcher';
 import { BoardInteraction } from './board/handler';
 import { PomodoroInteraction } from './pomodoro/handler';
@@ -9,20 +10,35 @@ import { VariantSelectorInteraction } from './variantSelector/handler';
 import { PrivateAreaInteraction } from './privateArea/handler';
 import { WardrobeInteraction } from './wardrobe/handler';
 import { AttachmentInteraction } from './attachment/handler';
-import { element } from './panel';
 import type { PresentationRegistry } from './web/presentations';
 
+export interface InteractionHostDeps {
+  modalHost: ModalHost;
+  entriesContainer: HTMLElement;
+  world(): WorldMap | undefined;
+  openWardrobe(): void;
+  speaking?(sessionId: string): boolean;
+}
+
 /** Composition root: register concrete interactions with the generic dispatcher. */
-export function createInteractions(room: Room<SpaceProtocol>, presentations?: PresentationRegistry, native?: { world(): WorldMap | undefined; openWardrobe(): void; speaking?(sessionId: string): boolean }) {
-  const registry = new InteractionRegistry<InteractionHandler>()
-    .register('board', new BoardInteraction(room))
-    .register('pomodoro', new PomodoroInteraction(room))
-    .register('Portal', new PortalInteraction(room))
-    .register('web', new WebToolInteraction(presentations, room, native?.speaking));
-  registry.register('attachment', new AttachmentInteraction(room));
-  if (native) registry
-    .register('privateArea', new PrivateAreaInteraction(room))
-    .register('wardrobe', new WardrobeInteraction(native.openWardrobe));
-  if (native) registry.register('variantSelector', new VariantSelectorInteraction(room, native.world));
-  return new InteractionDispatcher(registry, element('zone-entries'));
+export function createInteractions(
+  room: Room<SpaceProtocol>,
+  presentations?: PresentationRegistry,
+  deps?: InteractionHostDeps,
+): InteractionDispatcher {
+  const registry = new InteractionRegistry<InteractionHandler>();
+  if (deps) {
+    registry
+      .register('board', new BoardInteraction(room, deps.modalHost))
+      .register('pomodoro', new PomodoroInteraction(room, deps.modalHost))
+      .register('Portal', new PortalInteraction(room))
+      .register('web', new WebToolInteraction(presentations, room, deps.speaking, deps.modalHost))
+      .register('attachment', new AttachmentInteraction(room, deps.modalHost))
+      .register('privateArea', new PrivateAreaInteraction(room, deps.modalHost))
+      .register('wardrobe', new WardrobeInteraction(deps.openWardrobe, deps.modalHost))
+      .register('variantSelector', new VariantSelectorInteraction(room, deps.world, deps.modalHost));
+  } else {
+    registry.register('Portal', new PortalInteraction(room));
+  }
+  return new InteractionDispatcher(registry, deps?.entriesContainer);
 }
