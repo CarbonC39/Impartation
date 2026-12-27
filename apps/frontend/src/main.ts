@@ -1,6 +1,6 @@
 import { currentZones } from '@impartation/shared';
 import { Client, CloseCode, type Room } from '@colyseus/sdk';
-import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
+import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, emoteSendSchema, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
 import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
 import { drawAppearancePreview } from './appearancePreview';
@@ -36,6 +36,9 @@ import { InputRouter } from './overlay/inputRouter';
 import { ToolStage } from './overlay/toolStage';
 import { ToolWindow } from './overlay/toolWindow';
 import { loadClientPlugins, type LoadedClientPlugin } from './plugins/loader';
+import { EmoteCatalog, fetchEmoteCatalog } from './emotes/catalog';
+import { EmoteBubbleManager } from './emotes/bubbles';
+import { EmotePickerController } from './emotes/picker';
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -156,6 +159,7 @@ function setZenMode(enabled: boolean) {
   document.body.classList.toggle('zen-mode', enabled);
   zenToggle.setAttribute('aria-pressed', String(enabled));
   if (enabled) {
+    emotePicker.close();
     settingsPanel.hidden = true;
     settingsToggle.setAttribute('aria-expanded', 'false');
     mapNavigationPanel.hidden = true;
@@ -206,6 +210,8 @@ let selectedWorld = '阳光大厅';
 let leavingIntentionally = false;
 let currentProfile: Profile | undefined;
 let clientPluginsPromise: Promise<LoadedClientPlugin[]> | undefined;
+let emoteCatalogPromise: Promise<EmoteCatalog> | undefined;
+let emoteCatalog = new EmoteCatalog({ packs: [] });
 
 function getClientPlugins(): Promise<LoadedClientPlugin[]> {
   if (!clientPluginsPromise) {
@@ -217,6 +223,18 @@ function getClientPlugins(): Promise<LoadedClientPlugin[]> {
     clientPluginsPromise = pending;
   }
   return clientPluginsPromise;
+}
+
+function getEmoteCatalog(): Promise<EmoteCatalog> {
+  if (!emoteCatalogPromise) {
+    const pending = fetchEmoteCatalog(import.meta.env.VITE_SERVER_URL || '').catch(error => {
+      console.warn('[emotes] Unexpected error loading emote catalog:', error);
+      if (emoteCatalogPromise === pending) emoteCatalogPromise = undefined;
+      return new EmoteCatalog({ packs: [] });
+    });
+    emoteCatalogPromise = pending;
+  }
+  return emoteCatalogPromise;
 }
 
 function setLoginRoute(enabled: boolean, push = false) {
@@ -350,6 +368,7 @@ settingsToggle.addEventListener('click', () => {
   settingsPanel.hidden = !settingsPanel.hidden;
   settingsToggle.setAttribute('aria-expanded', String(!settingsPanel.hidden));
   if (!settingsPanel.hidden) {
+    emotePicker.close();
     mapNavigationPanel.hidden = true;
     mapNavigationToggle.setAttribute('aria-expanded', 'false');
     refreshVoiceDevices();
@@ -365,7 +384,7 @@ function showScreen(id: string) {
   document.body.classList.toggle('map-open', id === 'map-screen');
   document.body.classList.toggle('avatar-open', id === 'avatar-screen');
   if (id === 'map-screen') { touchPad.refresh(); layoutEditor.refresh(); chatLayout.refresh(); element('theme-panel').hidden = true; element('theme-toggle').setAttribute('aria-expanded', 'false'); }
-  else { toolWindow.close(); toolStage.hide(); modalHost.close(); }
+  else { emotePicker.close(); emoteBubbles.clearAll(); toolWindow.close(); toolStage.hide(); modalHost.close(); }
   syncWorldPromptVisibility();
   if (id === 'login-screen') {
     renderWelcome();
@@ -553,7 +572,10 @@ saveAppearance.addEventListener('click', () => {
 renderWelcome();
 const touchPad = new TouchPad(element('touch-controls'), element('touch-grip'), element('touch-hint'));
 window.addEventListener('blur', () => touchPad.clear());
-document.addEventListener('visibilitychange', () => { if (document.hidden) touchPad.clear(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) touchPad.clear();
+  emoteBubbles.onVisibilityChange(document.hidden);
+});
 const layoutEditor = new LayoutEditor({
   panel: element('layout-panel'), scale: element<HTMLInputElement>('pad-scale'), scaleValue: element<HTMLOutputElement>('pad-scale-value'),
   reset: element<HTMLButtonElement>('layout-reset'), done: element<HTMLButtonElement>('layout-done'),
@@ -608,6 +630,7 @@ function setConnected(value: boolean) {
   messageInput.disabled = !value;
   interactions?.setConnected(value);
   actions?.setConnected(value);
+  emotePicker.setConnected(value);
   renderMapNavigation();
 }
 function renderMapNavigation() {
@@ -670,6 +693,7 @@ function syncWorldPromptVisibility(): void {
   const visible = shouldShowWorldPrompt();
   worldOverlayHost.updateAnchor('zone-prompt', {
     ...(latestOwnAnchor ? { worldX: latestOwnAnchor.x, worldY: latestOwnAnchor.y } : {}),
+    offsetY: room && emoteBubbles.hasActive(room.sessionId) ? -82 : -12,
     hidden: !visible,
   });
   worldOverlayHost.sync();
@@ -677,6 +701,7 @@ function syncWorldPromptVisibility(): void {
 const toolStage = new ToolStage();
 const toolWindow = new ToolWindow({
   onOpen: () => {
+    emotePicker.close();
     syncWorldPromptVisibility();
   },
   onClose: () => {
@@ -685,6 +710,7 @@ const toolWindow = new ToolWindow({
 });
 const modalHost = new ModalHost(element('game-modal-host'), {
   onOpen: () => {
+    emotePicker.close();
     sceneHost.stopInput();
     touchPad.clear();
     if (connected && room?.connection.isOpen) room.send('input', { x: 0, y: 0 });
@@ -696,6 +722,36 @@ const modalHost = new ModalHost(element('game-modal-host'), {
     syncWorldPromptVisibility();
   },
 });
+const emoteBubbles = new EmoteBubbleManager({
+  overlayHost: worldOverlayHost,
+  getCatalog: () => emoteCatalog,
+  getCurrentMapId: () => sceneHost.currentMapId,
+});
+const emotePicker = new EmotePickerController({
+  toggleButton: element<HTMLButtonElement>('emote-toggle'),
+  quickbarElement: element('emote-quickbar'),
+  pickerElement: element('emote-picker'),
+  catalog: emoteCatalog,
+  onSendEmote: emoteId => {
+    if (!connected || !room || !room.connection.isOpen) return false;
+    const parsed = emoteSendSchema.safeParse({ emoteId });
+    if (!parsed.success) return false;
+    room.send('emote', parsed.data);
+    return true;
+  },
+  onOpen: () => {
+    settingsPanel.hidden = true;
+    settingsToggle.setAttribute('aria-expanded', 'false');
+    mapNavigationPanel.hidden = true;
+    mapNavigationToggle.setAttribute('aria-expanded', 'false');
+  },
+  onPlayClick: () => {
+    audioMixer.playSfx('uiClick');
+  },
+  focusMapCanvas: () => {
+    sceneHost.getCanvas()?.focus();
+  },
+});
 setZenMode(zenMode);
 const inputRouter = new InputRouter({
   isMapOpen: () => document.body.classList.contains('map-open'),
@@ -703,6 +759,7 @@ const inputRouter = new InputRouter({
   closeToolWindow: () => toolWindow.close(),
   closeModal: () => modalHost.close(),
   closeAuxiliaryLayers: () => {
+    if (emotePicker.close()) return true;
     let closed = false;
     if (!settingsPanel.hidden) {
       settingsPanel.hidden = true;
@@ -722,12 +779,14 @@ const inputRouter = new InputRouter({
   },
   activatePrimaryEntry: () => interactions?.activatePrimaryEntry() ?? false,
   activateFallbackAction: () => { void actions?.activate(); },
+  onQuickEmote: slotIndex => !zenMode && !toolWindow.isOpen() && emotePicker.triggerQuickSlot(slotIndex),
   focusMapCanvas: () => { sceneHost.getCanvas()?.focus(); },
 });
 mapNavigationToggle.addEventListener('click', () => {
   mapNavigationPanel.hidden = !mapNavigationPanel.hidden;
   mapNavigationToggle.setAttribute('aria-expanded', String(!mapNavigationPanel.hidden));
   if (!mapNavigationPanel.hidden) {
+    emotePicker.close();
     settingsPanel.hidden = true;
     settingsToggle.setAttribute('aria-expanded', 'false');
     renderMapNavigation();
@@ -742,11 +801,13 @@ function setConnectionState(value: ConnectionState, message: string, notify = fa
   setConnected(value === 'connected');
   connectionNotice.hidden = !notify;
   if (notify || value === 'disconnected') {
+    emotePicker.close();
     toolWindow.close();
     toolStage.hide();
     modalHost.close();
   }
   if (value === 'disconnected') {
+    emoteBubbles.clearAll();
     toolStage.detachRoom();
     latestOwnAnchor = undefined;
     worldOverlayHost.updateAnchor('zone-prompt', { hidden: true });
@@ -791,6 +852,8 @@ function cleanup() {
   renderFocusToggle(false);
   presenceFeed?.dispose();
   presenceFeed = undefined;
+  emotePicker.close();
+  emoteBubbles.clearAll();
   toolWindow.close();
   toolStage.detachRoom();
   modalHost.close();
@@ -874,6 +937,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     showScreen('map-screen');
     status.textContent = '轮到你了，正在连接…';
     const pluginsReady = getClientPlugins();
+    const emoteCatalogReady = getEmoteCatalog();
     const pendingRoom = client.joinOrCreate<SpaceProtocol>(ROOM_NAME, { ...roomOptions, ...(queueTicket ? { queueTicket } : {}) });
     let joinedRoom: Room<SpaceProtocol>;
     try { joinedRoom = await withTimeout(pendingRoom, 15_000, '连接空间超时，请检查服务是否启动后重试'); }
@@ -980,8 +1044,10 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     if (!joinedRoom.state?.players) await withTimeout(new Promise<void>(resolve => joinedRoom.onStateChange.once(() => resolve())),
       10_000, '空间已连接，但没有收到地图角色数据');
     if (!isCurrentJoin() || room !== joinedRoom) { stopPlannedStream(); leaveConnection(joinedRoom); return; }
-    const clientPlugins = await pluginsReady;
+    const [clientPlugins, loadedEmoteCatalog] = await Promise.all([pluginsReady, emoteCatalogReady]);
     if (!isCurrentJoin() || room !== joinedRoom) { stopPlannedStream(); leaveConnection(joinedRoom); return; }
+    emoteCatalog = loadedEmoteCatalog;
+    emotePicker.setCatalog(loadedEmoteCatalog);
     const nativeRoom = room;
     toolStage.attachRoom(room, id => voice?.isSpeaking(id) ?? false);
     interactions = createInteractions(room, {
@@ -1033,7 +1099,13 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       chatAlerts.notify(message.sessionId, room.sessionId, message.name, message.text);
       appendChat(`${message.privateAreaId ? '［房间］' : ''}${message.name}：${message.text}`, message.privateAreaId ? 'chat-private' : undefined);
       if (chatCard.classList.contains('collapsed')) setUnread(unread + 1);
+      emoteBubbles.clearPlayer(message.sessionId);
       sceneHost.showBubble(message.sessionId, message.text);
+    });
+    room.onMessage('emote', event => {
+      if (room !== nativeRoom) return;
+      sceneHost.clearBubble(event.sessionId);
+      emoteBubbles.show(event);
     });
     presenceFeed?.dispose();
     presenceFeed = new PresenceFeed({
@@ -1134,6 +1206,7 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
   if (!entry) throw new Error(`Unknown map: ${mapId}`);
   interactions?.setZone(undefined);
   latestOwnAnchor = undefined;
+  emoteBubbles.clearAll();
   worldOverlayHost.updateAnchor('zone-prompt', { hidden: true });
   worldOverlayHost.detachCamera();
   await sceneHost.loadMap({
@@ -1151,12 +1224,14 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       },
       namesVisible: () => namesVisible,
       speaking: id => voice?.isSpeaking(id) ?? false,
-      onRenderSync: (_camera, ownAnchor) => {
+      onRenderSync: (_camera, ownAnchor, playerAnchors) => {
         latestOwnAnchor = ownAnchor;
+        emoteBubbles.syncAnchors(playerAnchors);
         if (ownAnchor) {
           worldOverlayHost.updateAnchor('zone-prompt', {
             worldX: ownAnchor.x,
             worldY: ownAnchor.y,
+            offsetY: emoteBubbles.hasActive(activeRoom.sessionId) ? -82 : -12,
             hidden: !shouldShowWorldPrompt(),
           });
         } else {
@@ -1170,6 +1245,8 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       renderCameraZoom();
     },
     onMapChanged: () => {
+      emotePicker.close();
+      emoteBubbles.clearAll();
       toolWindow.close();
       toolStage.hide();
       modalHost.close();

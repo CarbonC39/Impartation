@@ -148,5 +148,8 @@ export function loadWorldRegistry(
     renderMaps.set(entry.id, render);
     return { id: entry.id, defaultSpawn: entry.defaultSpawn, url: `${base}/map.json`, world };
   }) };
-  return { registry: validateWorldRegistry(registry), renderMaps, assets, covers, worldRoot };
+  return {
+    registry: validateWorldRegistry(registry), renderMaps, assets, covers, worldRoot,
+    includeDefaultEmotes: input.emotes?.includeDefault ?? true,
+  };
 }

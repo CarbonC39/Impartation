@@ -4,6 +4,7 @@ import { WebSocketClient } from '@colyseus/ws-transport';
 import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSchema, typingSchema, playerStatusSchema, TYPING_TIMEOUT_MS, stepMovement, currentZone, currentZones,
   TILE_SIZE, TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
   voiceIceCandidateSchema, voiceEndSchema, type VoiceOffer, type VoiceAnswer, type VoiceIceCandidate, type VoiceEnd,
+  EMOTE_COOLDOWN_MS, emoteSendSchema, type EmoteEvent,
   type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone,
   type PlayerStatusInput, type PluginRequest, type PluginResponse } from '@impartation/shared';
 import { worldRegistry, worlds as allMaps } from '../world.js';
@@ -18,6 +19,7 @@ import { PresenceTracker } from './PresenceTracker.js';
 import { clearPlayerAttachment } from '../interactions/attachment/handler.js';
 import { spaceQueue } from '../space-queue.js';
 import { loadedPlugins } from '../plugins/index.js';
+import { loadedEmotes } from '../emotes/index.js';
 import { PluginRoomHost } from '../plugins/room-host.js';
 
 const STATUS_BURST = 10;
@@ -47,6 +49,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private commandCursor = 0;
   private movementInputs = new Map<string, MovementInput & { receivedAt: number }>();
   private lastChat = new Map<string, number>();
+  private lastEmote = new Map<string, number>();
   private statusRates = new Map<string, { tokens: number; updatedAt: number }>();
   private typingUntil = new Map<string, number>();
   private lastInteraction = new Map<string, number>();
@@ -234,6 +237,23 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       for (const target of this.clients) {
         const listener = this.state.players.get(target.sessionId);
         if (listener?.connected && canReceive(player, listener)) target.send('chat', message);
+      }
+    }),
+    emote: validate(emoteSendSchema, async (client: SpaceClient, { emoteId }) => {
+      if (!await this.authorize(client)) return;
+      const { sessionId } = client;
+      const player = this.state.players.get(sessionId);
+      if (!player?.connected || !loadedEmotes.byQualifiedId.has(emoteId)) return;
+      const now = Date.now();
+      const last = this.lastEmote.get(sessionId);
+      if (last !== undefined && now - last < EMOTE_COOLDOWN_MS) return;
+      this.lastEmote.set(sessionId, now);
+      const event: EmoteEvent = {
+        eventId: randomUUID(), sessionId, userId: player.userId, name: player.name, emoteId, mapId: player.mapId, sentAt: now,
+      };
+      for (const target of this.clients) {
+        const listener = this.state.players.get(target.sessionId);
+        if (listener?.connected && listener.mapId === player.mapId && canReceive(player, listener)) target.send('emote', event);
       }
     }),
     typing: validate(typingSchema, async (client: SpaceClient, { typing }: { typing: boolean }) => {
@@ -491,6 +511,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.state.players.delete(sessionId);
     this.movementInputs.delete(sessionId);
     this.lastChat.delete(sessionId);
+    this.lastEmote.delete(sessionId);
     this.statusRates.delete(sessionId);
     this.typingUntil.delete(sessionId);
     this.lastInteraction.delete(sessionId);
