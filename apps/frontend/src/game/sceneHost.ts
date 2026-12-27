@@ -62,6 +62,10 @@ export class SceneHost {
     this.scene?.showBubble(sessionId, text);
   }
 
+  clearBubble(sessionId: string): void {
+    this.scene?.clearBubble(sessionId);
+  }
+
   refreshCameraZoom(): void {
     this.scene?.refreshCameraZoom();
   }
@@ -97,8 +101,8 @@ export class SceneHost {
         zoneChanged: id => { if (isCurrent()) hooks.zoneChanged(id); },
         activate: () => { if (isCurrent()) hooks.activate(); },
         ...(hooks.onRenderSync ? {
-          onRenderSync: (camera, ownAnchor) => {
-            if (isCurrent()) hooks.onRenderSync?.(camera, ownAnchor);
+          onRenderSync: (camera, ownAnchor, playerAnchors) => {
+            if (isCurrent()) hooks.onRenderSync?.(camera, ownAnchor, playerAnchors);
           },
         } : {}),
       };

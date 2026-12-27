@@ -29,6 +29,7 @@ export interface InputRouterOptions {
   closeAuxiliaryLayers?: () => boolean;
   activatePrimaryEntry: () => boolean;
   activateFallbackAction: () => void;
+  onQuickEmote?: (slotIndex: number) => boolean;
   focusMapCanvas?: () => void;
   /** Optional overrides for headless/unit testing; defaults to global `window` and `document`. */
   targetWindow?: InputRouterWindow;
@@ -122,26 +123,44 @@ export class InputRouter {
   private readonly handleKeyDown = (event: Event): void => {
     const keyEvent = event as KeyboardEvent;
     if (keyEvent.defaultPrevented) return;
-    if (keyEvent.key !== 'Escape') return;
     if (this.composing || keyEvent.isComposing) return;
 
-    if (this.options.closeToolWindow?.()) {
-      keyEvent.preventDefault();
-      this.options.focusMapCanvas?.();
-      return;
-    }
+    if (keyEvent.key === 'Escape') {
+      if (this.options.closeToolWindow?.()) {
+        keyEvent.preventDefault();
+        this.options.focusMapCanvas?.();
+        return;
+      }
 
-    if (this.options.isModalOpen()) {
-      if (this.options.closeModal()) {
+      if (this.options.isModalOpen()) {
+        if (this.options.closeModal()) {
+          keyEvent.preventDefault();
+          this.options.focusMapCanvas?.();
+        }
+        return;
+      }
+
+      if (this.options.closeAuxiliaryLayers?.()) {
         keyEvent.preventDefault();
         this.options.focusMapCanvas?.();
       }
       return;
     }
 
-    if (this.options.closeAuxiliaryLayers?.()) {
-      keyEvent.preventDefault();
-      this.options.focusMapCanvas?.();
+    if (
+      keyEvent.key.length === 1 &&
+      keyEvent.key >= '1' &&
+      keyEvent.key <= '6' &&
+      !keyEvent.repeat &&
+      !keyEvent.ctrlKey &&
+      !keyEvent.metaKey &&
+      !keyEvent.altKey
+    ) {
+      if (!this.canReceiveMapInput()) return;
+      if (isEditableTarget(keyEvent.target)) return;
+      if (this.options.onQuickEmote?.(Number(keyEvent.key) - 1)) {
+        keyEvent.preventDefault();
+      }
     }
   };
 }

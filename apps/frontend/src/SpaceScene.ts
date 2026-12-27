@@ -15,6 +15,7 @@ type AttachmentSourceVisual = {
   baseGid: number; displayedGid: number; animated: boolean; width: number; height: number;
 };
 type ChatBubble = { text: string; expiresAt: number };
+export type PlayerOverlayAnchor = { x: number; y: number; hasStatusRow: boolean };
 export type SceneHooks = {
   connected(): boolean;
   zoneChanged(id: string): void;
@@ -27,7 +28,11 @@ export type SceneHooks = {
   /** Optional external keyboard input gate; falls back to inline DOM focus/map-open check when omitted. */
   canReceiveKeyboardInput?(): boolean;
   /** Invoked after camera/player visual positions sync so DOM overlays can track world anchors with zero lag. */
-  onRenderSync?(camera: Phaser.Cameras.Scene2D.Camera, ownAnchor: { x: number; y: number } | undefined): void;
+  onRenderSync?(
+    camera: Phaser.Cameras.Scene2D.Camera,
+    ownAnchor: { x: number; y: number } | undefined,
+    playerAnchors: ReadonlyMap<string, PlayerOverlayAnchor>,
+  ): void;
 };
 const BUBBLE_MS = 5000;
 const BUBBLE_CHARS = 60;
@@ -56,6 +61,7 @@ export class SpaceScene extends Phaser.Scene {
   private animationElapsed = 0;
   private canvasTiles: { tile: Phaser.Tilemaps.Tile; gid: number; tileset: Phaser.Tilemaps.Tileset }[] = [];
   private ownAnchor?: { x: number; y: number };
+  private playerAnchors = new Map<string, PlayerOverlayAnchor>();
   private pendingActivate = false;
   private tornDown = false;
 
@@ -68,6 +74,9 @@ export class SpaceScene extends Phaser.Scene {
     const chars = [...text.replace(/\s+/g, ' ')];
     const clipped = chars.length > BUBBLE_CHARS ? `${chars.slice(0, BUBBLE_CHARS).join('')}…` : chars.join('');
     this.bubbles.set(sessionId, { text: clipped, expiresAt: performance.now() + BUBBLE_MS });
+  }
+  clearBubble(sessionId: string): void {
+    this.bubbles.delete(sessionId);
   }
   preload() {
     this.cache.tilemap.add('world', { format: Phaser.Tilemaps.Formats.TILED_JSON, data: this.renderMap });
@@ -155,7 +164,7 @@ export class SpaceScene extends Phaser.Scene {
     const syncViewport = () => {
       if (this.tornDown || !this.cameras?.main) return;
       this.syncPrivateAreaMask(this.cameras.main);
-      this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor);
+      this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor, this.playerAnchors);
     };
     this.cameras.main.on(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, syncViewport);
     this.scale.on(Phaser.Scale.Events.RESIZE, syncViewport);
@@ -186,6 +195,7 @@ export class SpaceScene extends Phaser.Scene {
       this.tornDown = true;
       this.pendingActivate = false;
       this.ownAnchor = undefined;
+      this.playerAnchors.clear();
       this.keys?.E?.off(Phaser.Input.Keyboard.Events.DOWN, onActivateKeyDown);
       this.events.off('shutdown', teardown);
       this.events.off('destroy', teardown);
@@ -235,7 +245,7 @@ export class SpaceScene extends Phaser.Scene {
     this.cameras.main.setZoom(zoom);
     for (const sprite of this.sprites.values()) sprite.status.setZoom(zoom);
     this.syncPrivateAreaMask(this.cameras.main);
-    this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor);
+    this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor, this.playerAnchors);
   }
   stopInput() {
     this.pendingActivate = false;
@@ -250,7 +260,8 @@ export class SpaceScene extends Phaser.Scene {
     const players = this.room.state?.players;
     if (!players) {
       this.ownAnchor = undefined;
-      this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor);
+      this.playerAnchors.clear();
+      this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor, this.playerAnchors);
       return;
     }
     this.objectVisuals?.update(this.room.state.worldObjects.get(this.mapEntry.id), this.animationElapsed);
@@ -267,6 +278,7 @@ export class SpaceScene extends Phaser.Scene {
     const namesVisible = this.hooks.namesVisible();
     const characterScale = this.characterScale;
     let nextOwnAnchor: { x: number; y: number } | undefined;
+    const nextPlayerAnchors = new Map<string, PlayerOverlayAnchor>();
     for (const [id, player] of players) {
       if (player.mapId !== this.mapEntry.id) continue;
       let sprite = this.sprites.get(id);
@@ -320,19 +332,25 @@ export class SpaceScene extends Phaser.Scene {
         .setPosition(sprite.groundX, visualY).setAlpha(player.connected ? 1 : 0.35);
       const footY = sprite.groundY + characterScale;
       const headY = sprite.groundY - avatar.groundAnchor.y * characterScale - characterScale - visualOffsetY;
-      if (id === this.room.sessionId && player.connected) {
-        nextOwnAnchor = { x: sprite.groundX, y: headY };
+      const typing = player.connected && player.typing && id !== this.room.sessionId;
+      const speaking = player.connected && this.hooks.speaking(id);
+      if (player.connected) {
+        nextPlayerAnchors.set(id, { x: sprite.groundX, y: headY, hasStatusRow: Boolean(speaking || typing) });
+        if (id === this.room.sessionId) {
+          nextOwnAnchor = { x: sprite.groundX, y: headY };
+        }
       }
       sprite.status.update(sprite.groundX, footY, headY, {
         name: player.name, nameVisible: namesVisible, connected: player.connected,
         bubble: this.bubbles.get(id)?.text,
-        typing: player.connected && player.typing && id !== this.room.sessionId,
-        speaking: player.connected && this.hooks.speaking(id),
+        typing,
+        speaking,
         away: player.connected && player.away,
         focus: player.connected && player.focus,
       }, time, this.mapEntry.world.height + 1);
     }
     this.ownAnchor = nextOwnAnchor;
+    this.playerAnchors = nextPlayerAnchors;
     const now = performance.now();
     for (const [id, bubble] of this.bubbles) {
       const visible = players.get(id)?.mapId === this.mapEntry.id;
@@ -389,7 +407,7 @@ export class SpaceScene extends Phaser.Scene {
       }
     }
     if (!this.tornDown && this.cameras?.main) {
-      this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor);
+      this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor, this.playerAnchors);
     }
   }
   private readKeyboardGate(): boolean {

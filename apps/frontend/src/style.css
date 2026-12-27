@@ -294,7 +294,10 @@ body.zen-mode #settings-panel,
 body.zen-mode #map-navigation-panel,
 body.zen-mode #chat-card,
 body.zen-mode #touch-controls,
-body.zen-mode .world-prompt-entries { display: none !important; }
+body.zen-mode .world-prompt-entries,
+body.zen-mode #emote-toggle,
+body.zen-mode #emote-quickbar,
+body.zen-mode #emote-picker { display: none !important; }
 #status:empty, #feature-status:empty, #tool-status:empty, #variant-status:empty { display: none; }
 #status { color: var(--ink2); overflow-wrap: anywhere; }
 #voice-status { color: var(--ink2); overflow-wrap: anywhere; }
@@ -322,8 +325,48 @@ body.zen-mode .world-prompt-entries { display: none !important; }
   background: color-mix(in srgb, var(--panel) 80%, transparent); box-shadow: var(--px-sm); }
 .map-dock .icon-button { width: 52px; min-height: 48px; }
 .map-dock .state-icon svg { width: 24px; height: 24px; }
+.map-dock .emote-toggle-btn { min-height: 48px; padding: 0 14px; font-size: 14px; }
+#emote-toggle[aria-expanded="true"] { background: var(--sel); color: var(--sel-ink); }
 /* An open mic is the state people most need to notice. */
 #voice-mic[aria-pressed="true"] { background: #b4e3c8; color: #2f4a3a; }
+
+/* Emote quickbar (1-6) and picker panel */
+.emote-quickbar { position: absolute; z-index: 5; left: 50%; bottom: 96px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; padding: 6px;
+  background: color-mix(in srgb, var(--panel) 84%, transparent); box-shadow: var(--px-sm); }
+.emote-quick-slot { position: relative; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 5px; display: inline-flex; align-items: center; justify-content: center; background: var(--field); }
+.emote-quick-thumb { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; pointer-events: none; }
+.emote-slot-key { position: absolute; left: 2px; top: 1px; font-family: var(--pixel); font-size: 10px; line-height: 1; font-weight: 700; color: var(--ink2); pointer-events: none; }
+.emote-quickbar.is-cooling .emote-quick-slot { opacity: .65; }
+.emote-picker { position: absolute; z-index: 12; left: 50%; bottom: 164px; transform: translateX(-50%); width: min(364px, calc(100vw - 32px)); max-height: min(390px, calc(100vh - 226px));
+  padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+#emote-quickbar[hidden] + .emote-picker { bottom: 96px; max-height: min(390px, calc(100vh - 160px)); }
+.emote-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.emote-picker-head h2 { font-size: 16px; }
+.emote-picker-actions { display: inline-flex; align-items: center; gap: 8px; }
+.emote-pin-toggle { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+.emote-picker-close { width: 32px; min-width: 32px; min-height: 32px; padding: 0; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
+.emote-pin-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 8px; background: var(--soft); box-shadow: var(--px-flat); }
+.emote-pin-hint { font-size: 12px; font-weight: 700; color: var(--ink2); }
+.emote-pin-slots { display: inline-flex; align-items: center; gap: 6px; }
+.emote-pin-slot { width: 28px; min-width: 28px; min-height: 28px; padding: 0; font-family: var(--pixel); font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
+.emote-pack-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 2px 4px; scrollbar-width: thin; }
+.emote-pack-tab { flex: none; min-height: 32px; padding: 4px 10px; font-size: 13px; }
+.emote-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; overflow-y: auto; padding: 3px 3px 6px; min-height: 0; }
+.emote-tile { position: relative; min-height: 76px; padding: 8px 4px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: var(--field); font-size: 11px; }
+.emote-tile-thumb { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; pointer-events: none; }
+.emote-tile-label { display: block; max-width: 100%; font-size: 11px; font-weight: 700; line-height: 1.25; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emote-pinned-badge { position: absolute; left: 3px; top: 3px; min-width: 16px; height: 16px; padding: 0 3px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--pixel); font-size: 10px; line-height: 1; background: var(--sel); color: var(--sel-ink); pointer-events: none; }
+.emote-anim-badge { position: absolute; right: 3px; top: 3px; padding: 1px 3px; font-size: 9px; line-height: 1.1; font-weight: 900; background: var(--soft); color: var(--ink2); pointer-events: none; }
+.emote-empty { padding: 20px 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; background: var(--cell); box-shadow: inset 0 0 0 2px var(--soft); }
+.emote-empty-title { font-size: 14px; font-weight: 900; color: var(--ink); }
+.emote-media { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.emote-pixel { image-rendering: pixelated; }
+
+/* Overhead world-anchored emote bubble (constant screen size, not scaled by Phaser zoom) */
+.emote-bubble { padding: 5px; background: var(--panel); box-shadow: var(--px-sm); pointer-events: none; }
+.emote-bubble::after { content: ''; position: absolute; left: 50%; bottom: -7px; width: 8px; height: 6px; transform: translateX(-50%); background: var(--panel); clip-path: polygon(0 0, 100% 0, 50% 100%); filter: drop-shadow(0 2px 0 var(--line)); }
+.emote-bubble-stage { width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; animation: emote-pop-in .18s cubic-bezier(.22, 1.32, .36, 1); }
+@keyframes emote-pop-in { from { opacity: 0; transform: scale(.72) translateY(6px); } to { opacity: 1; transform: scale(1) translateY(0); } }
 
 /* Chat overlay: transparent, half (default) or solid. */
 .chat-card { position: absolute; z-index: 5; left: 16px; bottom: 16px; width: var(--chat-width, min(340px, calc(100vw - 32px))); display: flex; flex-direction: column; padding: 6px 10px; color: #4a3d60; }
@@ -534,6 +577,9 @@ body.tool-adjusting .tv-screen iframe { pointer-events: none; }
 /* While a tool is open the chat stays above the window and the voice dock moves to the left edge above it. */
 body.tool-open .chat-card { z-index: 22; }
 body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: column; }
+body.tool-open #emote-toggle,
+body.tool-open .emote-quickbar,
+body.tool-open .emote-picker { display: none !important; }
 
 /* Desktop start page fits one screen whether signed in or out: the account card and the world list share the height and
    scroll inside themselves if a long form (registration) needs more. The open theme panel lets the page scroll again. */
@@ -714,6 +760,9 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   #messages { height: var(--chat-height, min(20vh, 150px)); }
   .map-dock { left: auto; right: 10px; bottom: auto; top: 118px; transform: none; gap: 8px; padding: 6px; }
   .map-dock .icon-button { width: 44px; min-height: 44px; }
+  .map-dock .emote-toggle-btn { min-height: 44px; padding: 0 10px; font-size: 13px; }
+  .emote-quickbar { left: auto; right: 10px; bottom: auto; top: 174px; transform: none; max-width: calc(100vw - 20px); overflow-x: auto; }
+  .emote-picker, #emote-quickbar[hidden] + .emote-picker { left: 10px; right: 10px; bottom: auto; top: 174px; transform: none; width: auto; max-height: calc(100vh - 200px); }
   body.zen-mode .zen-exit { top: 10px; right: 10px; }
   body.zen-mode .map-dock { left: 50%; right: auto; top: auto; bottom: 14px; transform: translateX(-50%); }
   .positional-controls { right: 10px; bottom: calc(20px + min(24vh, 190px)); width: min(250px, calc(100vw - 20px)); }
@@ -731,7 +780,7 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   .touch-only { display: block; }
   .compose input { font-size: 16px; }
 }
-@media (prefers-reduced-motion: reduce) { button, .map-state-icon, .switch-track::after, .tool-stage-seat, .tool-stage-seat canvas { transition: none; } .action-preview, .tool-stage-seat.entering, .tool-stage-seat canvas, .tool-stage-seat.typing::after { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { button, .map-state-icon, .switch-track::after, .tool-stage-seat, .tool-stage-seat canvas { transition: none; } .action-preview, .tool-stage-seat.entering, .tool-stage-seat canvas, .tool-stage-seat.typing::after, .emote-bubble-stage { animation: none !important; } }
 .connection-notice {
   position: fixed;
   inset: 0;
