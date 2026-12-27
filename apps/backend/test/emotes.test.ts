@@ -8,8 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Client, type Room } from '@colyseus/sdk';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
 import {
-  EMOTE_COOLDOWN_MS, EMOTE_MAX_FILE_BYTES, EMOTE_MAX_FRAMES, EMOTE_MAX_PER_PACK, EMOTE_MAX_SCAN_BYTES, EMOTE_MAX_SCAN_MS, EMOTE_MAX_TOTAL,
-  emoteManifestResponseSchema, emoteSendSchema, type ChatMessage, type EmoteEvent,
+  EMOTE_MAX_FILE_BYTES, EMOTE_MAX_FRAMES, EMOTE_MAX_PER_PACK, EMOTE_MAX_SCAN_BYTES, EMOTE_MAX_SCAN_MS, EMOTE_MAX_TOTAL,
+  MAX_EMOTES_PER_CHAT_MESSAGE, emoteManifestResponseSchema, emoteShortcodeSchema, parseChatEmotes, type ChatMessage,
 } from '@impartation/shared';
 import { inspectEmoteImage } from '../src/emotes/inspect.js';
 import { loadEmoteCatalog } from '../src/emotes/loader.js';
@@ -60,25 +60,64 @@ test('inspectEmoteImage identifies supported formats and frames from binary head
   assert.equal(inspectEmoteImage(paddedJpeg.subarray(0, -1), '.jpg').ok, false);
 });
 
-test('emote contracts reject caller-supplied identity and unexpected fields', () => {
-  const input = { emoteId: 'pack:emote' };
-  assert.deepEqual(emoteSendSchema.parse(input), input);
-  for (const key of ['sessionId', 'userId', 'name', 'mapId']) {
-    assert.equal(emoteSendSchema.safeParse({ ...input, [key]: 'client value' }).success, false);
+const heart = { type: 'emote', emote: 'heart', raw: ':比心:' } as const;
+const tea = { type: 'emote', emote: 'tea', raw: ':喝茶:' } as const;
+const shortcodeEmotes = new Map([['比心', heart.emote], ['喝茶', tea.emote]]);
+const resolveByShortcode = (shortcode: string) => shortcodeEmotes.get(shortcode);
+const textSegment = (text: string) => ({ type: 'text' as const, text });
+
+test('parseChatEmotes preserves plain text, Unicode emoji, unknown tokens and timestamps', () => {
+  for (const text of ['早安 🎉', ':unknown:', '12:30:00', '：比心：']) {
+    assert.deepEqual(parseChatEmotes(text, resolveByShortcode), {
+      kind: 'text-only', segments: [textSegment(text)], emoteCount: 0,
+    });
   }
-  assert.equal(emoteSendSchema.safeParse({ emoteId: '../emote' }).success, false);
+  assert.deepEqual(parseChatEmotes('', resolveByShortcode), { kind: 'text-only', segments: [], emoteCount: 0 });
 });
 
-test('catalog keeps deterministic URL-safe IDs and NFC labels across file names and sources', t => {
+test('parseChatEmotes classifies single and mixed emotes while preserving whitespace', () => {
+  assert.deepEqual(parseChatEmotes(':比心:', resolveByShortcode), {
+    kind: 'single-emote', segments: [heart], emoteCount: 1,
+  });
+  assert.deepEqual(parseChatEmotes('  :比心:  ', resolveByShortcode), {
+    kind: 'single-emote', segments: [textSegment('  '), heart, textSegment('  ')], emoteCount: 1,
+  });
+  assert.deepEqual(parseChatEmotes('早安 :喝茶: 大家', resolveByShortcode), {
+    kind: 'mixed', segments: [textSegment('早安 '), tea, textSegment(' 大家')], emoteCount: 1,
+  });
+  assert.deepEqual(parseChatEmotes(':比心::喝茶:', resolveByShortcode), {
+    kind: 'mixed', segments: [heart, tea], emoteCount: 2,
+  });
+  assert.deepEqual(parseChatEmotes('早安 :unknown:比心: 大家 🎉', resolveByShortcode), {
+    kind: 'mixed', segments: [textSegment('早安 :unknown'), heart, textSegment(' 大家 🎉')], emoteCount: 1,
+  });
+  assert.deepEqual(parseChatEmotes(':unknown:比心:', resolveByShortcode), {
+    kind: 'mixed', segments: [textSegment(':unknown'), heart], emoteCount: 1,
+  });
+});
+
+test('parseChatEmotes caps resolved tokens and preserves the rest as one text segment', () => {
+  assert.equal(MAX_EMOTES_PER_CHAT_MESSAGE, 8);
+  assert.deepEqual(parseChatEmotes(heart.raw.repeat(10), resolveByShortcode), {
+    kind: 'mixed', segments: [...Array.from({ length: 8 }, () => heart), textSegment(heart.raw.repeat(2))],
+    emoteCount: 8,
+  });
+  assert.deepEqual(parseChatEmotes(':比心::喝茶:', resolveByShortcode, 1), {
+    kind: 'mixed', segments: [heart, textSegment(tea.raw)], emoteCount: 1,
+  });
+});
+
+test('catalog keeps deterministic IDs, NFC labels and globally unique shortcodes across packs', t => {
   const worldRoot = scratch(t);
   const pack = makePack(worldRoot, '表情 包');
-  const fileNames = ['开心 (1) 🎉.png', 'happy.png', 'happy.gif', 'Happy.png', 'Cafe\u0301.png'];
+  const fileNames = ['开心 (1) 🎉.png', 'happy.png', 'happy.gif', 'Happy.png', 'Cafe\u0301.png', '比心.png'];
   for (const name of fileNames) writeFileSync(join(pack, name), name.endsWith('.gif') ? gif() : png());
   writeFileSync(join(pack, '.DS_Store'), 'ignored');
   writeFileSync(join(pack, 'pack.json'), JSON.stringify({ name: '  Friends  ', pixelArt: true }));
   const builtinDir = join(worldRoot, 'builtin');
   mkdirSync(join(builtinDir, 'faces'), { recursive: true });
   writeFileSync(join(builtinDir, 'faces', 'hi.png'), png());
+  writeFileSync(join(builtinDir, 'faces', '比心.png'), png());
   const conflicting = makePack(worldRoot, 'faces');
   writeFileSync(join(conflicting, 'hi.png'), png());
   writeFileSync(join(conflicting, 'pack.json'), '{"pixelArt":false}');
@@ -92,7 +131,15 @@ test('catalog keeps deterministic URL-safe IDs and NFC labels across file names 
   assert.equal(catalog.manifest.packs[0]?.id, 'faces');
   assert.match(catalog.manifest.packs[1]!.id, /^faces-[a-f0-9]{8}$/);
   const friends = catalog.manifest.packs[2]!;
-  assert.deepEqual(friends.emotes.map(emote => emote.label), ['Café', 'Happy', 'happy', 'happy', '开心 (1) 🎉']);
+  assert.deepEqual(friends.emotes.map(emote => [emote.label, emote.shortcode]), [
+    ['Café', 'Café'], ['Happy', 'Happy'], ['happy', 'happy_2'], ['happy', 'happy_3'],
+    ['开心 (1) 🎉', '开心_(1)_🎉'], ['比心', '比心_2'],
+  ]);
+  assert.deepEqual(catalog.manifest.packs.slice(0, 2).map(item => item.emotes.map(emote => emote.shortcode)), [
+    ['hi', '比心'], ['hi_2'],
+  ]);
+  const shortcodes = catalog.manifest.packs.flatMap(item => item.emotes.map(emote => emote.shortcode.toLowerCase()));
+  assert.equal(new Set(shortcodes).size, shortcodes.length);
   assert.equal(new Set(friends.emotes.map(emote => emote.id)).size, fileNames.length);
   for (const item of friends.emotes) {
     assert.match(item.emoteId, /^[a-z0-9][a-z0-9_-]*-[a-f0-9]{8}$/);
@@ -106,6 +153,19 @@ test('catalog keeps deterministic URL-safe IDs and NFC labels across file names 
   writeFileSync(join(equivalentPack, 'Café.png'), png());
   const equivalent = loadEmoteCatalog({ worldRoot: equivalentRoot, includeDefault: false });
   assert.deepEqual(equivalent.manifest.packs[0]?.emotes[0], cafe);
+});
+
+test('catalog normalizes shortcode separators, clamps safely and falls back to the emote ID', t => {
+  const worldRoot = scratch(t);
+  const pack = makePack(worldRoot, 'shortcodes');
+  const prefix = 'a'.repeat(47);
+  for (const name of ['__早安 :： 大家__.png', '___.png', prefix + '🎉.png', prefix + '🎈.png']) {
+    writeFileSync(join(pack, name), png());
+  }
+  const items = loadEmoteCatalog({ worldRoot, includeDefault: false }).manifest.packs[0]!.emotes;
+  assert.deepEqual(items.map(item => emoteShortcodeSchema.parse(item.shortcode)), [
+    items[0]!.emoteId, '早安_大家', prefix, prefix + '_2',
+  ]);
 });
 
 test('invalid or oversized pack configuration falls back, and hidden or empty directories are silent', t => {
@@ -319,6 +379,7 @@ describe('emotes over HTTP and Colyseus WebSocket', { timeout: 30_000 }, () => {
     assert.ok(item);
     assert.equal(item.id, emoteId);
     assert.equal(item.label, '开心 (1) 🎉');
+    assert.equal(item.shortcode, '开心_(1)_🎉');
     const [assetPath] = item.url.split('?');
     for (const [path, cache] of [
       [item.url, 'public, max-age=31536000, immutable'],
@@ -345,29 +406,22 @@ describe('emotes over HTTP and Colyseus WebSocket', { timeout: 30_000 }, () => {
       body: JSON.stringify({ username, password: 'password1234', displayName: name }),
     });
     assert.equal(registered.status, 200, await registered.clone().text());
-    const { id: userId } = await registered.json() as { id: string };
     const cookie = registered.headers.getSetCookie().map(header => header.split(';')[0]).join('; ');
     const client = new Client<typeof import('../src/app.config.js').server>(endpoint, { headers: { Cookie: cookie } });
     const room = await client.joinOrCreate('space', { name: 'Client-supplied name', spaceId: 'main' });
     connections.push(room);
-    const emotes: EmoteEvent[] = [];
     const chat: ChatMessage[] = [];
     room.onMessage('presence', () => {});
     room.onMessage('chat', event => chat.push(event));
-    room.onMessage('emote', event => emotes.push(event));
     await room.waitForInitialState();
-    return { room, emotes, chat, userId, name };
+    return { room, chat };
   }
 
-  test('filters by map and private area, uses authoritative identity and throttles only emotes', async () => {
-    const sender = await joinRoom('Sender');
+  test('chat with a shortcode preserves private-area isolation', async () => {
+    const sender = await joinRoom('Private sender');
+    const peer = await joinRoom('Private peer');
     const publicPeer = await joinRoom('Public peer');
-    const privateSender = await joinRoom('Private sender');
-    const privatePeer = await joinRoom('Private peer');
     const otherArea = await joinRoom('Other private area');
-    const remote = await joinRoom('Remote map');
-    assert.equal((await remote.room.request('quickTravel', { mapId: 'studio' })).ok, true);
-
     const room = harness.getRoomById<SpaceRoom>(sender.room.roomId);
     const place = (client: Room<SpaceRoom>, x: number, y: number) => {
       const player = room.state.players.get(client.sessionId)!;
@@ -375,45 +429,30 @@ describe('emotes over HTTP and Colyseus WebSocket', { timeout: 30_000 }, () => {
       player.y = y;
       return player;
     };
-    place(sender.room, 500, 350);
-    const a = place(privateSender.room, 168, 160);
-    const b = place(privatePeer.room, 200, 180);
+    const a = place(sender.room, 168, 160);
+    const b = place(peer.room, 200, 180);
     const c = place(otherArea.room, 500, 460);
+    const d = place(publicPeer.room, 500, 350);
     room['interactions'].access.tick();
-    assert.deepEqual([a.privateAreaId, b.privateAreaId, c.privateAreaId], ['31', '31', '32']);
+    assert.deepEqual([a.privateAreaId, b.privateAreaId, c.privateAreaId, d.privateAreaId], ['31', '31', '32', '']);
 
-    const started = Date.now();
-    sender.room.send('emote', { emoteId: 'custom:unknown' });
-    sender.room.send('emote', { emoteId });
-    sender.room.send('emote', { emoteId });
-    await until(() => privatePeer.emotes.length >= 1);
-    sender.room.send('chat', { text: 'Public chat reaches the other map' });
-    assert.equal((await sender.room.request('boardPost', { resourceId: 'message-wall', text: 'Independent interaction' })).ok, true);
-    privateSender.room.send('emote', { emoteId });
-    await until(() => privatePeer.emotes.length >= 2 && remote.chat.length === 1);
-    await delay(80);
+    const text = '早安 :开心_(1)_🎉:';
+    sender.room.send('chat', { text });
+    await until(() => peer.chat.length === 1);
 
-    const publicEvent = sender.emotes[0]!;
-    const privateEvent = privateSender.emotes.find(event => event.sessionId === privateSender.room.sessionId)!;
-    assert.match(publicEvent.eventId, /^[a-f0-9-]{36}$/);
-    assert.notEqual(privateEvent.eventId, publicEvent.eventId);
-    assert.ok(publicEvent.sentAt >= started && publicEvent.sentAt <= Date.now());
-    assert.deepEqual(publicEvent, {
-      eventId: publicEvent.eventId, sentAt: publicEvent.sentAt, sessionId: sender.room.sessionId,
-      name: sender.name, userId: sender.userId, emoteId, mapId: 'lobby',
-    });
-    assert.deepEqual(sender.emotes, [publicEvent]);
-    assert.deepEqual(publicPeer.emotes, [publicEvent]);
-    assert.deepEqual(privateSender.emotes, [publicEvent, privateEvent]);
-    assert.deepEqual(privatePeer.emotes, [publicEvent, privateEvent]);
-    assert.deepEqual(otherArea.emotes, [publicEvent]);
-    assert.deepEqual(remote.emotes, []);
-    assert.equal(remote.chat[0]?.text, 'Public chat reaches the other map');
+    // The public message also confirms delivery on each excluded client's connection.
+    const publicText = 'Public chat';
+    const listeners = [sender, peer, publicPeer, otherArea];
+    publicPeer.room.send('chat', { text: publicText });
+    await until(() => listeners.every(listener => listener.chat.some(message => message.text === publicText)));
 
-    await delay(Math.max(0, publicEvent.sentAt + EMOTE_COOLDOWN_MS - Date.now()) + 10);
-    sender.room.send('emote', { emoteId });
-    await until(() => sender.emotes.length === 2);
-    assert.notEqual(sender.emotes[1]!.eventId, publicEvent.eventId);
-    assert.ok(sender.emotes[1]!.sentAt - publicEvent.sentAt >= EMOTE_COOLDOWN_MS);
+    const message = peer.chat[0]!;
+    assert.equal(message.text, text);
+    assert.equal(message.name, 'Private sender');
+    assert.equal(message.sessionId, sender.room.sessionId);
+    assert.equal(message.privateAreaId, '31');
+    assert.deepEqual(sender.chat[0], message);
+    assert.deepEqual(publicPeer.chat.map(event => event.text), [publicText]);
+    assert.deepEqual(otherArea.chat.map(event => event.text), [publicText]);
   });
 });
