@@ -1,6 +1,6 @@
 import { currentZones } from '@impartation/shared';
 import { Client, CloseCode, type Room } from '@colyseus/sdk';
-import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, emoteSendSchema, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
+import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, appearanceSchema, joinSchema, chatSchema, parseChatEmotes, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
 import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
 import { drawAppearancePreview } from './appearancePreview';
@@ -36,9 +36,12 @@ import { InputRouter } from './overlay/inputRouter';
 import { ToolStage } from './overlay/toolStage';
 import { ToolWindow } from './overlay/toolWindow';
 import { loadClientPlugins, type LoadedClientPlugin } from './plugins/loader';
-import { EmoteCatalog, fetchEmoteCatalog } from './emotes/catalog';
+import { EmoteCatalog, fetchEmoteCatalog, insertIntoChatInput } from './emotes/catalog';
 import { EmoteBubbleManager } from './emotes/bubbles';
 import { EmotePickerController } from './emotes/picker';
+import { ChatEmoteAutocomplete } from './emotes/autocomplete';
+import { renderChatMessageNode } from './emotes/render';
+import { isReducedMotionPreferred } from './emotes/media';
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -160,6 +163,7 @@ function setZenMode(enabled: boolean) {
   zenToggle.setAttribute('aria-pressed', String(enabled));
   if (enabled) {
     emotePicker.close();
+    emoteAutocomplete.close();
     settingsPanel.hidden = true;
     settingsToggle.setAttribute('aria-expanded', 'false');
     mapNavigationPanel.hidden = true;
@@ -288,7 +292,12 @@ element<HTMLButtonElement>('chat-reset').addEventListener('click', event => {
   (event.currentTarget as HTMLButtonElement).blur();
 });
 chatToggle.addEventListener('click', () => {
-  setChatCollapsed(!chatCard.classList.contains('collapsed'));
+  const nextCollapsed = !chatCard.classList.contains('collapsed');
+  if (nextCollapsed) {
+    emotePicker.close();
+    emoteAutocomplete.close();
+  }
+  setChatCollapsed(nextCollapsed);
   chatToggle.blur(); // Return keyboard movement to the map.
 });
 
@@ -384,7 +393,7 @@ function showScreen(id: string) {
   document.body.classList.toggle('map-open', id === 'map-screen');
   document.body.classList.toggle('avatar-open', id === 'avatar-screen');
   if (id === 'map-screen') { touchPad.refresh(); layoutEditor.refresh(); chatLayout.refresh(); element('theme-panel').hidden = true; element('theme-toggle').setAttribute('aria-expanded', 'false'); }
-  else { emotePicker.close(); emoteBubbles.clearAll(); toolWindow.close(); toolStage.hide(); modalHost.close(); }
+  else { emotePicker.close(); emoteAutocomplete.close(); emoteBubbles.clearAll(); toolWindow.close(); toolStage.hide(); modalHost.close(); }
   syncWorldPromptVisibility();
   if (id === 'login-screen') {
     renderWelcome();
@@ -702,6 +711,7 @@ const toolStage = new ToolStage();
 const toolWindow = new ToolWindow({
   onOpen: () => {
     emotePicker.close();
+    emoteAutocomplete.close();
     syncWorldPromptVisibility();
   },
   onClose: () => {
@@ -711,6 +721,7 @@ const toolWindow = new ToolWindow({
 const modalHost = new ModalHost(element('game-modal-host'), {
   onOpen: () => {
     emotePicker.close();
+    emoteAutocomplete.close();
     sceneHost.stopInput();
     touchPad.clear();
     if (connected && room?.connection.isOpen) room.send('input', { x: 0, y: 0 });
@@ -724,22 +735,35 @@ const modalHost = new ModalHost(element('game-modal-host'), {
 });
 const emoteBubbles = new EmoteBubbleManager({
   overlayHost: worldOverlayHost,
+  isPlayerOnCurrentMap: sessionId => {
+    const player = room?.state?.players?.get(sessionId);
+    return Boolean(player && player.mapId === sceneHost.currentMapId);
+  },
+});
+const emoteAutocomplete = new ChatEmoteAutocomplete({
+  input: messageInput,
+  popup: element('emote-autocomplete'),
   getCatalog: () => emoteCatalog,
-  getCurrentMapId: () => sceneHost.currentMapId,
+  onOpen: () => {
+    emotePicker.close();
+  },
+  onInserted: recent => {
+    emotePicker.recordRecent(recent);
+    audioMixer.playSfx('uiClick');
+  },
 });
 const emotePicker = new EmotePickerController({
   toggleButton: element<HTMLButtonElement>('emote-toggle'),
-  quickbarElement: element('emote-quickbar'),
   pickerElement: element('emote-picker'),
+  anchorElement: element('chat-form'),
   catalog: emoteCatalog,
-  onSendEmote: emoteId => {
-    if (!connected || !room || !room.connection.isOpen) return false;
-    const parsed = emoteSendSchema.safeParse({ emoteId });
-    if (!parsed.success) return false;
-    room.send('emote', parsed.data);
-    return true;
+  onInsert: snippet => {
+    if (chatCard.classList.contains('collapsed')) setChatCollapsed(false);
+    insertIntoChatInput(messageInput, snippet);
+    messageInput.focus();
   },
   onOpen: () => {
+    emoteAutocomplete.close();
     settingsPanel.hidden = true;
     settingsToggle.setAttribute('aria-expanded', 'false');
     mapNavigationPanel.hidden = true;
@@ -748,8 +772,9 @@ const emotePicker = new EmotePickerController({
   onPlayClick: () => {
     audioMixer.playSfx('uiClick');
   },
-  focusMapCanvas: () => {
-    sceneHost.getCanvas()?.focus();
+  focusInput: () => {
+    if (!messageInput.disabled) messageInput.focus();
+    else sceneHost.getCanvas()?.focus();
   },
 });
 setZenMode(zenMode);
@@ -759,6 +784,7 @@ const inputRouter = new InputRouter({
   closeToolWindow: () => toolWindow.close(),
   closeModal: () => modalHost.close(),
   closeAuxiliaryLayers: () => {
+    if (emoteAutocomplete.close()) return true;
     if (emotePicker.close()) return true;
     let closed = false;
     if (!settingsPanel.hidden) {
@@ -779,7 +805,6 @@ const inputRouter = new InputRouter({
   },
   activatePrimaryEntry: () => interactions?.activatePrimaryEntry() ?? false,
   activateFallbackAction: () => { void actions?.activate(); },
-  onQuickEmote: slotIndex => !zenMode && !toolWindow.isOpen() && emotePicker.triggerQuickSlot(slotIndex),
   focusMapCanvas: () => { sceneHost.getCanvas()?.focus(); },
 });
 mapNavigationToggle.addEventListener('click', () => {
@@ -802,6 +827,7 @@ function setConnectionState(value: ConnectionState, message: string, notify = fa
   connectionNotice.hidden = !notify;
   if (notify || value === 'disconnected') {
     emotePicker.close();
+    emoteAutocomplete.close();
     toolWindow.close();
     toolStage.hide();
     modalHost.close();
@@ -853,6 +879,7 @@ function cleanup() {
   presenceFeed?.dispose();
   presenceFeed = undefined;
   emotePicker.close();
+  emoteAutocomplete.close();
   emoteBubbles.clearAll();
   toolWindow.close();
   toolStage.detachRoom();
@@ -1086,26 +1113,38 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     });
     setConnected(connectionState === 'connected');
     messages.replaceChildren();
-    const appendChat = (text: string, className?: string) => {
-      const li = document.createElement('li');
-      li.textContent = text;
-      if (className) li.className = className;
+    const appendChatNode = (li: HTMLLIElement) => {
       messages.append(li);
       if (messages.children.length > 100) messages.firstElementChild?.remove();
       messages.scrollTop = messages.scrollHeight;
     };
+    const appendChat = (text: string, className?: string) => {
+      const li = document.createElement('li');
+      li.textContent = text;
+      if (className) li.className = className;
+      appendChatNode(li);
+    };
     room.onMessage('chat', message => {
       if (room !== nativeRoom) return;
       chatAlerts.notify(message.sessionId, room.sessionId, message.name, message.text);
-      appendChat(`${message.privateAreaId ? '［房间］' : ''}${message.name}：${message.text}`, message.privateAreaId ? 'chat-private' : undefined);
+      const parsed = parseChatEmotes(message.text, code => emoteCatalog.getByShortcode(code));
+      appendChatNode(renderChatMessageNode(document, message, parsed, {
+        reducedMotion: isReducedMotionPreferred(),
+      }));
       if (chatCard.classList.contains('collapsed')) setUnread(unread + 1);
-      emoteBubbles.clearPlayer(message.sessionId);
-      sceneHost.showBubble(message.sessionId, message.text);
-    });
-    room.onMessage('emote', event => {
-      if (room !== nativeRoom) return;
-      sceneHost.clearBubble(event.sessionId);
-      emoteBubbles.show(event);
+      if (parsed.kind === 'single-emote') {
+        const emoteSegment = parsed.segments.find(segment => segment.type === 'emote');
+        sceneHost.clearBubble(message.sessionId);
+        if (emoteSegment) {
+          emoteBubbles.showSingleEmote(message.sessionId, emoteSegment.emote, message.sentAt);
+        }
+      } else if (parsed.kind === 'mixed') {
+        sceneHost.clearBubble(message.sessionId);
+        emoteBubbles.showMixedBubble(message.sessionId, parsed.segments, message.sentAt);
+      } else {
+        emoteBubbles.clearPlayer(message.sessionId);
+        sceneHost.showBubble(message.sessionId, message.text);
+      }
     });
     presenceFeed?.dispose();
     presenceFeed = new PresenceFeed({
@@ -1246,6 +1285,7 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
     },
     onMapChanged: () => {
       emotePicker.close();
+      emoteAutocomplete.close();
       emoteBubbles.clearAll();
       toolWindow.close();
       toolStage.hide();
@@ -1287,8 +1327,16 @@ function focusMap() {
 }
 messageInput.addEventListener('keydown', event => {
   if (event.isComposing) return;
-  if (event.key === 'Escape' || event.key === 'Tab' || (event.key === 'Enter' && !messageInput.value.trim())) {
+  if (emoteAutocomplete.handleKeyDown(event)) return;
+  if (event.key === 'Escape') {
     event.preventDefault();
+    if (emotePicker.close()) return;
+    focusMap();
+    return;
+  }
+  if (event.key === 'Tab' || (event.key === 'Enter' && !messageInput.value.trim())) {
+    event.preventDefault();
+    emotePicker.close();
     focusMap();
   }
 });
@@ -1348,6 +1396,8 @@ element<HTMLFormElement>('chat-form').addEventListener('submit', event => {
   if (!connected || !room) return;
   const payload = chatSchema.safeParse({ text: messageInput.value });
   if (!payload.success) return;
+  emoteAutocomplete.close();
+  emotePicker.close();
   room.send('chat', payload.data);
   messageInput.value = '';
   // The server clears typing when it accepts the message; keep local state in step.

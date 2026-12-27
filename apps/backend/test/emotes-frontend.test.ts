@@ -2,31 +2,41 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   EMOTE_DISPLAY_MS,
-  type EmoteEvent,
+  parseChatEmotes,
+  type ChatMessage,
   type EmoteItem,
   type EmoteManifestResponse,
   type EmotePack,
 } from '@impartation/shared';
 import {
-  EMOTE_QUICKBAR_SIZE,
-  EMOTE_QUICKBAR_STORAGE_KEY,
+  BUILTIN_EMOJIS,
+  BUILTIN_EMOJI_BY_CHAR,
+  BUILTIN_EMOJI_CATEGORIES,
+} from '../../frontend/src/emotes/builtinEmojis.js';
+import {
+  EMOTE_RECENT_STORAGE_KEY,
+  MAX_RECENT_EXPRESSIONS,
   EmoteCatalog,
-  assignQuickbarSlot,
-  loadQuickbarSlots,
-  saveQuickbarSlots,
+  insertIntoChatInput,
+  loadRecentExpressions,
+  recordRecentExpression,
+  searchExpressions,
+  type RecentExpression,
 } from '../../frontend/src/emotes/catalog.js';
 import {
+  applyEmoteCompletion,
+  findEmoteTrigger,
+} from '../../frontend/src/emotes/autocomplete.js';
+import { renderChatMessageNode } from '../../frontend/src/emotes/render.js';
+import {
   EmoteBubbleManager,
+  MIXED_BUBBLE_DISPLAY_MS,
   type PlayerOverlayAnchorLike,
 } from '../../frontend/src/emotes/bubbles.js';
 import {
   WorldOverlayHost,
   type CameraProjection,
 } from '../../frontend/src/overlay/worldOverlayHost.js';
-import {
-  InputRouter,
-  type InputRouterDocument,
-} from '../../frontend/src/overlay/inputRouter.js';
 
 class FakeCanvasContext {
   readonly drawCalls: Array<{ image: unknown; dx: number; dy: number; dw: number; dh: number }> = [];
@@ -36,15 +46,28 @@ class FakeCanvasContext {
   }
 }
 
+class FakeTextNode {
+  readonly nodeType = 3;
+  parentElement: FakeElement | null = null;
+  constructor(public textContent: string) {}
+  remove(): void {
+    if (!this.parentElement) return;
+    const index = this.parentElement.childNodes.indexOf(this);
+    if (index >= 0) this.parentElement.childNodes.splice(index, 1);
+    this.parentElement = null;
+  }
+}
+
 class FakeElement {
+  readonly nodeType = 1;
   readonly tagName: string;
   readonly style: Record<string, string> = {};
   readonly attributes = new Map<string, string>();
   readonly listeners = new Map<string, Set<(event: Event) => void>>();
-  readonly children: FakeElement[] = [];
+  readonly childNodes: Array<FakeElement | FakeTextNode> = [];
   parentElement: FakeElement | null = null;
   hidden = false;
-  textContent = '';
+  title = '';
   type = '';
   src = '';
   alt = '';
@@ -61,8 +84,25 @@ class FakeElement {
   offsetHeight = 66;
   readonly canvasContext = new FakeCanvasContext();
 
+  private _textContent = '';
+
   constructor(tag: string, readonly ownerDocument: FakeDocument) {
     this.tagName = tag.toUpperCase();
+  }
+
+  get children(): FakeElement[] {
+    return this.childNodes.filter((node): node is FakeElement => node instanceof FakeElement);
+  }
+
+  get textContent(): string {
+    if (this.childNodes.length === 0) return this._textContent;
+    return this.childNodes.map(node => node.textContent).join('');
+  }
+
+  set textContent(value: string) {
+    for (const child of [...this.childNodes]) child.parentElement = null;
+    this.childNodes.length = 0;
+    this._textContent = value;
   }
 
   get className(): string {
@@ -81,29 +121,30 @@ class FakeElement {
     return this.attributes.get(name) ?? null;
   }
 
-  append(...nodes: FakeElement[]): void {
-    for (const node of nodes) {
+  append(...nodes: Array<FakeElement | FakeTextNode | string>): void {
+    for (const raw of nodes) {
+      const node = typeof raw === 'string' ? new FakeTextNode(raw) : raw;
       node.remove();
       node.parentElement = this;
-      this.children.push(node);
+      this.childNodes.push(node);
     }
   }
 
   replaceWith(replacement: FakeElement): void {
     const parent = this.parentElement;
     if (!parent) return;
-    const index = parent.children.indexOf(this);
+    const index = parent.childNodes.indexOf(this);
     if (index === -1) return;
     replacement.remove();
     replacement.parentElement = parent;
-    parent.children[index] = replacement;
+    parent.childNodes[index] = replacement;
     this.parentElement = null;
   }
 
   remove(): void {
     if (!this.parentElement) return;
-    const index = this.parentElement.children.indexOf(this);
-    if (index >= 0) this.parentElement.children.splice(index, 1);
+    const index = this.parentElement.childNodes.indexOf(this);
+    if (index >= 0) this.parentElement.childNodes.splice(index, 1);
     this.parentElement = null;
   }
 
@@ -136,6 +177,25 @@ class FakeElement {
     }
     return undefined;
   }
+
+  findAllByTag(tagName: string): FakeElement[] {
+    const upper = tagName.toUpperCase();
+    const out: FakeElement[] = [];
+    if (this.tagName === upper) out.push(this);
+    for (const child of this.children) {
+      out.push(...child.findAllByTag(upper));
+    }
+    return out;
+  }
+
+  findAllByClass(classToken: string): FakeElement[] {
+    const out: FakeElement[] = [];
+    if (this.className.split(/\s+/).includes(classToken)) out.push(this);
+    for (const child of this.children) {
+      out.push(...child.findAllByClass(classToken));
+    }
+    return out;
+  }
 }
 
 class FakeDocument {
@@ -147,6 +207,10 @@ class FakeDocument {
 
   createElement(tag: string): FakeElement {
     return new FakeElement(tag, this);
+  }
+
+  createTextNode(text: string): FakeTextNode {
+    return new FakeTextNode(text);
   }
 }
 
@@ -193,6 +257,7 @@ function makeEmoteItem(
     packId,
     emoteId,
     label: emoteId,
+    shortcode: emoteId,
     url: `/api/emotes/${packId}/${emoteId}`,
     mimeType: overrides.animated ? 'image/gif' : 'image/png',
     width: 32,
@@ -210,10 +275,10 @@ function makeSampleManifest(): EmoteManifestResponse {
     pixelArt: true,
     source: 'world',
     emotes: [
-      makeEmoteItem('pixel', 'wave', { label: '挥手' }),
-      makeEmoteItem('pixel', 'heart', { label: '比心' }),
-      makeEmoteItem('pixel', 'dance', { label: '跳舞', animated: true }),
-      makeEmoteItem('pixel', 'party', { label: '派对', animated: true }),
+      makeEmoteItem('pixel', 'wave', { label: '挥手', shortcode: 'wave' }),
+      makeEmoteItem('pixel', 'heart', { label: '比心', shortcode: '比心' }),
+      makeEmoteItem('pixel', 'dance', { label: '跳舞', shortcode: 'dance', animated: true }),
+      makeEmoteItem('pixel', 'party', { label: '派对', shortcode: 'party', animated: true }),
     ],
   };
   const smoothPack: EmotePack = {
@@ -222,273 +287,259 @@ function makeSampleManifest(): EmoteManifestResponse {
     pixelArt: false,
     source: 'world',
     emotes: [
-      makeEmoteItem('stickers', 'ok', { label: '好的', width: 64, height: 64 }),
-      makeEmoteItem('stickers', 'clap', { label: '鼓掌', animated: true, width: 64, height: 48 }),
-      makeEmoteItem('stickers', 'coffee', { label: '咖啡', width: 64, height: 64 }),
-      makeEmoteItem('stickers', 'sleep', { label: '困了', width: 64, height: 64 }),
+      makeEmoteItem('stickers', 'ok', { label: '好的', shortcode: 'ok', width: 64, height: 64 }),
+      makeEmoteItem('stickers', 'clap', { label: '鼓掌', shortcode: 'clap', animated: true, width: 64, height: 48 }),
+      makeEmoteItem('stickers', 'coffee', { label: '咖啡', shortcode: 'coffee', width: 64, height: 64 }),
+      makeEmoteItem('stickers', 'sleep', { label: '困了', shortcode: 'sleep', width: 64, height: 64 }),
     ],
   };
   return { packs: [pixelPack, smoothPack] };
 }
 
-function makeEmoteEvent(overrides: Partial<EmoteEvent> = {}): EmoteEvent {
+function makeChatMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
-    eventId: 'evt-1',
+    id: 'msg-1',
     sessionId: 'player-a',
-    userId: 'user-a',
     name: '小明',
-    emoteId: 'pixel:wave',
-    mapId: 'hall',
+    text: '你好',
     sentAt: 10_000,
+    privateAreaId: '',
     ...overrides,
   };
 }
 
-function createKeydownEvent(
-  key: string,
-  options: {
-    repeat?: boolean;
-    ctrlKey?: boolean;
-    metaKey?: boolean;
-    altKey?: boolean;
-    isComposing?: boolean;
-    defaultPrevented?: boolean;
-  } = {},
-): Event & {
-  key: string;
-  repeat: boolean;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  altKey: boolean;
-  isComposing: boolean;
-} {
-  const event = new Event('keydown', { cancelable: true }) as Event & {
-    key: string;
-    repeat: boolean;
-    ctrlKey: boolean;
-    metaKey: boolean;
-    altKey: boolean;
-    isComposing: boolean;
-  };
-  event.key = key;
-  event.repeat = options.repeat ?? false;
-  event.ctrlKey = options.ctrlKey ?? false;
-  event.metaKey = options.metaKey ?? false;
-  event.altKey = options.altKey ?? false;
-  event.isComposing = options.isComposing ?? false;
-  if (options.defaultPrevented) event.preventDefault();
-  return event;
-}
+test('BUILTIN_EMOJIS provides a curated, duplicate-free set across all 4 categories with Chinese, English, and pinyin keywords', () => {
+  assert.ok(BUILTIN_EMOJIS.length >= 120 && BUILTIN_EMOJIS.length <= 145, `expected ~120-140 emojis, got ${BUILTIN_EMOJIS.length}`);
+  assert.equal(BUILTIN_EMOJI_BY_CHAR.size, BUILTIN_EMOJIS.length, 'every built-in emoji must be unique');
 
-test('EmoteCatalog parses manifest, handles empty state, and manages quickbar persistence cleanly', () => {
+  const categoryIds = new Set(BUILTIN_EMOJI_CATEGORIES.map(c => c.id));
+  const counts = new Map<string, number>();
+  for (const entry of BUILTIN_EMOJIS) {
+    assert.ok(categoryIds.has(entry.category));
+    assert.ok(entry.label.trim().length > 0);
+    assert.ok(entry.keywords.length >= 2);
+    counts.set(entry.category, (counts.get(entry.category) ?? 0) + 1);
+  }
+  for (const category of BUILTIN_EMOJI_CATEGORIES) {
+    assert.ok((counts.get(category.id) ?? 0) >= 20, `category ${category.id} should be well-stocked`);
+  }
+
+  const joy = BUILTIN_EMOJI_BY_CHAR.get('😂');
+  assert.ok(joy);
+  assert.ok(joy.keywords.includes('笑哭'));
+  assert.ok(joy.keywords.includes('lol'));
+  assert.ok(joy.keywords.includes('xiaoku'));
+});
+
+test('EmoteCatalog resolves shortcodes case-insensitively, manages recent history, and ranks unified search results', () => {
   const empty = new EmoteCatalog({ packs: [] });
   assert.equal(empty.isEmpty(), true);
-  assert.equal(empty.allEmotes.length, 0);
-  assert.equal(empty.get('pixel:wave'), undefined);
-  assert.deepEqual(loadQuickbarSlots(empty, { read: () => null }), [null, null, null, null, null, null]);
+  assert.equal(empty.getByShortcode('wave'), undefined);
 
   const catalog = new EmoteCatalog(makeSampleManifest());
-  assert.equal(catalog.isEmpty(), false);
-  assert.equal(catalog.packs.length, 2);
-  assert.equal(catalog.allEmotes.length, 8);
-  assert.equal(catalog.get('pixel:wave')?.pack.pixelArt, true);
-  assert.equal(catalog.get('stickers:ok')?.pack.pixelArt, false);
+  assert.equal(catalog.getByShortcode('wave')?.item.id, 'pixel:wave');
+  assert.equal(catalog.getByShortcode('WAVE')?.item.id, 'pixel:wave');
+  assert.equal(catalog.getByShortcode('比心')?.item.id, 'pixel:heart');
+  assert.equal(catalog.getByShortcode('missing'), undefined);
 
-  // Default fill uses catalog order up to EMOTE_QUICKBAR_SIZE (6)
-  const defaultSlots = loadQuickbarSlots(catalog, { read: () => null });
-  assert.equal(defaultSlots.length, EMOTE_QUICKBAR_SIZE);
-  assert.deepEqual(defaultSlots, [
-    'pixel:wave',
-    'pixel:heart',
-    'pixel:dance',
-    'pixel:party',
-    'stickers:ok',
-    'stickers:clap',
-  ]);
-
-  // Catalog with fewer than 6 emotes leaves remaining slots null
-  const smallCatalog = new EmoteCatalog({
-    packs: [{
-      id: 'mini',
-      name: '迷你',
-      pixelArt: true,
-      source: 'world',
-      emotes: [makeEmoteItem('mini', 'a'), makeEmoteItem('mini', 'b')],
-    }],
-  });
-  assert.deepEqual(loadQuickbarSlots(smallCatalog, { read: () => null }), [
-    'mini:a',
-    'mini:b',
-    null,
-    null,
-    null,
-    null,
-  ]);
-
-  // Preserves valid saved slots, prunes removed IDs, and refills remaining empty slots without duplicates
-  const savedStore = new Map<string, string>();
+  // Recent expressions persistence, deduplication, capping, and stale filtering
+  const store = new Map<string, string>();
   const storage = {
-    read: (key: string) => savedStore.get(key) ?? null,
-    write: (key: string, value: string) => { savedStore.set(key, value); },
+    read: (key: string) => store.get(key) ?? null,
+    write: (key: string, value: string) => { store.set(key, value); },
   };
-  saveQuickbarSlots(['stickers:coffee', 'deleted:gone', 'pixel:heart', 'stickers:coffee', null, 'stickers:sleep'], storage);
-  assert.equal(savedStore.has(EMOTE_QUICKBAR_STORAGE_KEY), true);
-  const loaded = loadQuickbarSlots(catalog, storage);
-  assert.deepEqual(loaded, [
-    'stickers:coffee',
-    'pixel:wave',
-    'pixel:heart',
-    'pixel:dance',
-    'pixel:party',
-    'stickers:sleep',
-  ]);
-  assert.equal(new Set(loaded).size, EMOTE_QUICKBAR_SIZE);
 
-  // Malformed storage falls back to catalog defaults
-  assert.deepEqual(loadQuickbarSlots(catalog, { read: () => '{bad json' }), defaultSlots);
-
-  // assignQuickbarSlot swaps existing emote to prevent duplicates
-  const swapped = assignQuickbarSlot(defaultSlots, 0, 'stickers:ok');
-  assert.deepEqual(swapped, [
-    'stickers:ok',
-    'pixel:heart',
-    'pixel:dance',
-    'pixel:party',
-    'pixel:wave',
-    'stickers:clap',
+  let recent: RecentExpression[] = [];
+  recent = recordRecentExpression(recent, { kind: 'emoji', emoji: '😂' }, storage);
+  recent = recordRecentExpression(recent, { kind: 'emote', id: 'pixel:wave' }, storage);
+  recent = recordRecentExpression(recent, { kind: 'emoji', emoji: '😂' }, storage); // moves to front
+  assert.deepEqual(recent, [
+    { kind: 'emoji', emoji: '😂' },
+    { kind: 'emote', id: 'pixel:wave' },
   ]);
-  const replaced = assignQuickbarSlot(swapped, 1, 'stickers:coffee');
-  assert.equal(replaced[1], 'stickers:coffee');
-  assert.equal(new Set(replaced).size, EMOTE_QUICKBAR_SIZE);
-  assert.deepEqual(assignQuickbarSlot(replaced, 99, 'pixel:wave'), replaced);
+  assert.equal(store.has(EMOTE_RECENT_STORAGE_KEY), true);
+
+  // Cap at MAX_RECENT_EXPRESSIONS (12)
+  for (const entry of BUILTIN_EMOJIS.slice(0, 15)) {
+    recent = recordRecentExpression(recent, { kind: 'emoji', emoji: entry.emoji }, storage);
+  }
+  assert.equal(recent.length, MAX_RECENT_EXPRESSIONS);
+
+  // Filters unknown emojis and removed custom emotes, handles malformed JSON
+  store.set(EMOTE_RECENT_STORAGE_KEY, JSON.stringify([
+    { kind: 'emoji', emoji: '☕' },
+    { kind: 'emoji', emoji: 'NOT_A_BUILTIN' },
+    { kind: 'emote', id: 'pixel:deleted' },
+    { kind: 'emote', id: 'pixel:wave' },
+    { kind: 'emoji', emoji: '☕' },
+  ]));
+  assert.deepEqual(loadRecentExpressions(catalog, storage), [
+    { kind: 'emoji', emoji: '☕' },
+    { kind: 'emote', id: 'pixel:wave' },
+  ]);
+  assert.deepEqual(loadRecentExpressions(catalog, { read: () => '{bad json' }), []);
+
+  // Unified search: exact > prefix > substring, custom slight tie-break over built-in emoji
+  const coffeeMatches = searchExpressions('coffee', catalog);
+  assert.ok(coffeeMatches.length >= 2);
+  assert.equal(coffeeMatches[0]?.kind, 'emote');
+  assert.equal(coffeeMatches[0]?.kind === 'emote' && coffeeMatches[0].resolved.item.id, 'stickers:coffee');
+  assert.ok(coffeeMatches.some(m => m.kind === 'emoji' && m.entry.emoji === '☕'));
+
+  // Pinyin & Chinese keyword search
+  const pinyinMatches = searchExpressions('kafei', catalog);
+  assert.ok(pinyinMatches.some(m => m.kind === 'emoji' && m.entry.emoji === '☕'));
+
+  const cnMatches = searchExpressions('笑哭', catalog);
+  assert.equal(cnMatches[0]?.kind, 'emoji');
+  assert.equal(cnMatches[0]?.kind === 'emoji' && cnMatches[0].entry.emoji, '😂');
+
+  // Empty query returns []
+  assert.deepEqual(searchExpressions('   ', catalog), []);
 });
 
-test('InputRouter dispatches 1-6 quick emotes only when map input is allowed', () => {
-  const doc = new FakeDocument();
-  const win = new EventTarget();
-  let mapOpen = true;
-  let modalOpen = false;
-  let hidden = false;
-  let focused = true;
-  let activeElement: EventTarget | null = doc.createElement('canvas') as unknown as EventTarget;
-
-  const triggered: number[] = [];
-  let acceptQuickEmote = true;
-
-  const targetDocument: InputRouterDocument = {
-    get hidden() { return hidden; },
-    get activeElement() { return activeElement; },
-    hasFocus: () => focused,
-  };
-
-  const router = new InputRouter({
-    isMapOpen: () => mapOpen,
-    isModalOpen: () => modalOpen,
-    closeModal: () => false,
-    activatePrimaryEntry: () => false,
-    activateFallbackAction: () => {},
-    onQuickEmote: slotIndex => {
-      triggered.push(slotIndex);
-      return acceptQuickEmote;
+test('insertIntoChatInput inserts at caret, replaces selection, enforces maxLength, and dispatches input', () => {
+  let dispatched = 0;
+  let inputValue = '你好世界';
+  let selectionStart = 2;
+  let selectionEnd = 2;
+  const fakeInput = {
+    get value() { return inputValue; },
+    set value(next: string) { inputValue = next; },
+    maxLength: 10,
+    get selectionStart() { return selectionStart; },
+    get selectionEnd() { return selectionEnd; },
+    setSelectionRange(start: number, end: number) {
+      selectionStart = start;
+      selectionEnd = end;
     },
-    targetWindow: win,
-    targetDocument,
-  });
+    dispatchEvent(event: Event) {
+      if (event.type === 'input') dispatched++;
+      return true;
+    },
+  } as unknown as HTMLInputElement;
 
-  // Keys 1..6 fire slot indices 0..5 and call preventDefault when handled
-  for (let i = 1; i <= 6; i++) {
-    const ev = createKeydownEvent(String(i));
-    win.dispatchEvent(ev);
-    assert.equal(ev.defaultPrevented, true);
-  }
-  assert.deepEqual(triggered, [0, 1, 2, 3, 4, 5]);
+  const currentValue = (): string => inputValue;
+  insertIntoChatInput(fakeInput, '☕');
+  assert.equal(currentValue(), '你好☕世界');
+  assert.equal(selectionStart, 3);
+  assert.equal(selectionEnd, 3);
+  assert.equal(dispatched, 1);
 
-  // Does not preventDefault when handler returns false
-  triggered.length = 0;
-  acceptQuickEmote = false;
-  const unhandled = createKeydownEvent('1');
-  win.dispatchEvent(unhandled);
-  assert.equal(unhandled.defaultPrevented, false);
-  assert.deepEqual(triggered, [0]);
-  acceptQuickEmote = true;
+  // Replace selected text
+  selectionStart = 0;
+  selectionEnd = 2;
+  insertIntoChatInput(fakeInput, ':ok:');
+  assert.equal(currentValue(), ':ok:☕世界');
+  assert.equal(selectionStart, 4);
 
-  // Out-of-range digits ignored
-  triggered.length = 0;
-  for (const key of ['0', '7', '9', 'F1', 'a']) {
-    const ev = createKeydownEvent(key);
-    win.dispatchEvent(ev);
-    assert.equal(ev.defaultPrevented, false);
-  }
-  assert.deepEqual(triggered, []);
-
-  // Blocked for modifier keys and repeat
-  for (const opts of [{ repeat: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
-    const ev = createKeydownEvent('2', opts);
-    win.dispatchEvent(ev);
-    assert.equal(ev.defaultPrevented, false);
-  }
-  assert.deepEqual(triggered, []);
-
-  // Blocked inside text input, textarea, select, contentEditable
-  const textInput = doc.createElement('input');
-  textInput.type = 'text';
-  activeElement = textInput as unknown as EventTarget;
-  win.dispatchEvent(createKeydownEvent('1'));
-
-  activeElement = doc.createElement('textarea') as unknown as EventTarget;
-  win.dispatchEvent(createKeydownEvent('2'));
-
-  activeElement = doc.createElement('select') as unknown as EventTarget;
-  win.dispatchEvent(createKeydownEvent('3'));
-
-  const editableDiv = doc.createElement('div');
-  editableDiv.isContentEditable = true;
-  activeElement = editableDiv as unknown as EventTarget;
-  win.dispatchEvent(createKeydownEvent('4'));
-  assert.deepEqual(triggered, []);
-
-  // Allowed on non-text checkbox input
-  const checkbox = doc.createElement('input');
-  checkbox.type = 'checkbox';
-  activeElement = checkbox as unknown as EventTarget;
-  win.dispatchEvent(createKeydownEvent('3'));
-  assert.deepEqual(triggered, [2]);
-
-  activeElement = doc.createElement('canvas') as unknown as EventTarget;
-  triggered.length = 0;
-
-  // Blocked during IME composition
-  win.dispatchEvent(new Event('compositionstart'));
-  win.dispatchEvent(createKeydownEvent('1'));
-  win.dispatchEvent(new Event('compositionend'));
-  win.dispatchEvent(createKeydownEvent('1', { isComposing: true }));
-  assert.deepEqual(triggered, []);
-
-  // Blocked when modal is open, map closed, document hidden, or unfocused
-  modalOpen = true;
-  win.dispatchEvent(createKeydownEvent('1'));
-  modalOpen = false;
-
-  mapOpen = false;
-  win.dispatchEvent(createKeydownEvent('1'));
-  mapOpen = true;
-
-  hidden = true;
-  win.dispatchEvent(createKeydownEvent('1'));
-  hidden = false;
-
-  focused = false;
-  win.dispatchEvent(createKeydownEvent('1'));
-  focused = true;
-
-  assert.deepEqual(triggered, []);
-
-  router.dispose();
-  win.dispatchEvent(createKeydownEvent('1'));
-  assert.deepEqual(triggered, []);
+  // Refuses to corrupt atomic snippet when exceeding maxLength
+  selectionStart = currentValue().length;
+  selectionEnd = currentValue().length;
+  insertIntoChatInput(fakeInput, ':very_long_shortcode:');
+  assert.equal(currentValue(), ':ok:☕世界');
 });
 
-test('EmoteBubbleManager handles rendering, pixelArt, replacement, animated cap, reduced motion, visibility, and anchor sync', () => {
+test('findEmoteTrigger and applyEmoteCompletion handle half-width/full-width colons, boundaries, and spacing', () => {
+  // Start of input and after whitespace
+  assert.deepEqual(findEmoteTrigger(':wav', 4), { start: 0, end: 4, query: 'wav' });
+  assert.deepEqual(findEmoteTrigger('你好 ：咖啡', 6), { start: 3, end: 6, query: '咖啡' });
+  assert.deepEqual(findEmoteTrigger('hi :ok world', 6), { start: 3, end: 6, query: 'ok' });
+
+  // Non-triggers: timestamps, prose colons, empty query, double colons
+  assert.equal(findEmoteTrigger('12:30', 5), null);
+  assert.equal(findEmoteTrigger('注意：开心', 5), null);
+  assert.equal(findEmoteTrigger(':', 1), null);
+  assert.equal(findEmoteTrigger('：', 1), null);
+  assert.equal(findEmoteTrigger(':wave:', 6), null);
+
+  const catalog = new EmoteCatalog(makeSampleManifest());
+  const wave = catalog.get('pixel:wave')!;
+  const coffeeEmoji = BUILTIN_EMOJI_BY_CHAR.get('☕')!;
+
+  // Custom emote adds trailing space when not followed by whitespace
+  const t1 = findEmoteTrigger('hi :wav', 7)!;
+  assert.deepEqual(
+    applyEmoteCompletion('hi :wav', t1, { kind: 'emote', resolved: wave }),
+    { value: 'hi :wave: ', cursor: 10 },
+  );
+
+  // Custom emote does NOT double-add trailing space if already followed by space
+  const t2 = findEmoteTrigger('hi :wav there', 7)!;
+  assert.deepEqual(
+    applyEmoteCompletion('hi :wav there', t2, { kind: 'emote', resolved: wave }),
+    { value: 'hi :wave: there', cursor: 9 },
+  );
+
+  // Custom emote omits trailing space if exact maxLength fits only shortcode
+  assert.deepEqual(
+    applyEmoteCompletion('hi :wav', t1, { kind: 'emote', resolved: wave }, 9),
+    { value: 'hi :wave:', cursor: 9 },
+  );
+
+  // Unicode emoji replaces trigger directly without extra space
+  const t3 = findEmoteTrigger('喝杯 ：咖啡', 6)!;
+  assert.deepEqual(
+    applyEmoteCompletion('喝杯 ：咖啡', t3, { kind: 'emoji', entry: coffeeEmoji }),
+    { value: '喝杯 ☕', cursor: 4 },
+  );
+});
+
+test('renderChatMessageNode renders text-only, single-emote, and mixed messages safely with zero HTML injection', () => {
+  const doc = new FakeDocument();
+  const catalog = new EmoteCatalog(makeSampleManifest());
+  const resolve = (code: string) => catalog.getByShortcode(code);
+
+  // 1. text-only + XSS payload rendered as literal text only
+  const xssText = 'hello <img src=x onerror=alert(1)> <script>bad()</script>';
+  const textParsed = parseChatEmotes(xssText, resolve);
+  assert.equal(textParsed.kind, 'text-only');
+  const textLi = renderChatMessageNode(
+    doc as unknown as Document,
+    makeChatMessage({ text: xssText }),
+    textParsed,
+  ) as unknown as FakeElement;
+  assert.equal(textLi.textContent, `小明：${xssText}`);
+  assert.equal(textLi.findAllByTag('img').length, 0);
+  assert.equal(textLi.findAllByTag('script').length, 0);
+
+  // 2. single-emote (pixelArt=true) renders .chat-emote-sticker + .emote-pixel + title
+  const singleParsed = parseChatEmotes('  :wave:  ', resolve);
+  assert.equal(singleParsed.kind, 'single-emote');
+  const singleLi = renderChatMessageNode(
+    doc as unknown as Document,
+    makeChatMessage({ text: '  :wave:  ', privateAreaId: 'room-1' }),
+    singleParsed,
+  ) as unknown as FakeElement;
+  assert.ok(singleLi.className.includes('chat-private'));
+  assert.ok(singleLi.className.includes('chat-single-emote'));
+  assert.equal(singleLi.findAllByClass('chat-emote-sticker').length, 1);
+  const singleImg = singleLi.findByTag('img')!;
+  assert.equal(singleImg.src, '/api/emotes/pixel/wave');
+  assert.equal(singleImg.title, '挥手 (:wave:)');
+  assert.ok(singleImg.className.includes('emote-pixel'));
+  assert.equal(singleLi.findAllByClass('chat-sender')[0]?.textContent, '［房间］小明：');
+
+  // 3. mixed message renders text nodes + .chat-emote-inline with accurate pixelArt propagation & XSS safety
+  const mixedText = '<b>hi</b> :wave: 和 :ok:';
+  const mixedParsed = parseChatEmotes(mixedText, resolve);
+  assert.equal(mixedParsed.kind, 'mixed');
+  const mixedLi = renderChatMessageNode(
+    doc as unknown as Document,
+    makeChatMessage({ text: mixedText }),
+    mixedParsed,
+  ) as unknown as FakeElement;
+  assert.equal(mixedLi.findAllByClass('chat-emote-inline').length, 2);
+  assert.equal(mixedLi.findAllByTag('b').length, 0);
+  assert.ok(mixedLi.textContent.includes('<b>hi</b> '));
+  const imgs = mixedLi.findAllByTag('img');
+  assert.equal(imgs.length, 2);
+  assert.ok(imgs[0]!.className.includes('emote-pixel'));
+  assert.equal(imgs[1]!.className.includes('emote-pixel'), false);
+  assert.equal(imgs[1]!.title, '好的 (:ok:)');
+});
+
+test('EmoteBubbleManager handles single & mixed overhead bubbles, cross-map guard, replacement, animated cap, reduced motion, visibility, and anchor sync', () => {
   const doc = new FakeDocument();
   const container = doc.createElement('div');
   const overlayHost = new WorldOverlayHost(container as unknown as HTMLElement);
@@ -509,14 +560,13 @@ test('EmoteBubbleManager handles rendering, pixelArt, replacement, animated cap,
 
   const catalog = new EmoteCatalog(makeSampleManifest());
   const timers = new FakeTimers();
-  let currentMapId = 'hall';
+  const onCurrentMap = new Set(['player-a', 'player-b', 'player-c', 'player-d']);
   let docHidden = false;
   let reducedMotion = false;
 
   const manager = new EmoteBubbleManager({
     overlayHost,
-    getCatalog: () => catalog,
-    getCurrentMapId: () => currentMapId,
+    isPlayerOnCurrentMap: sessionId => onCurrentMap.has(sessionId),
     maxConcurrentAnimated: 2,
     isDocumentHidden: () => docHidden,
     now: timers.now,
@@ -526,15 +576,21 @@ test('EmoteBubbleManager handles rendering, pixelArt, replacement, animated cap,
     document: doc as unknown as Document,
   });
 
-  // Cross-map event ignored
-  assert.equal(manager.show(makeEmoteEvent({ mapId: 'garden', sentAt: timers.now() })), false);
+  const wave = catalog.get('pixel:wave')!;
+  const heart = catalog.get('pixel:heart')!;
+  const dance = catalog.get('pixel:dance')!;
+  const party = catalog.get('pixel:party')!;
+  const ok = catalog.get('stickers:ok')!;
+  const clap = catalog.get('stickers:clap')!;
+
+  // Cross-map player ignored for both single and mixed bubbles
+  assert.equal(manager.showSingleEmote('remote-player', wave, timers.now()), false);
+  assert.equal(
+    manager.showMixedBubble('remote-player', [{ type: 'text', text: 'hi ' }, { type: 'emote', emote: wave, raw: ':wave:' }], timers.now()),
+    false,
+  );
   assert.equal(container.children.length, 0);
 
-  // Unknown emote ignored
-  assert.equal(manager.show(makeEmoteEvent({ emoteId: 'pixel:unknown', sentAt: timers.now() })), false);
-  assert.equal(container.children.length, 0);
-
-  // Pixel art emote gets .emote-pixel class; non-pixel emote does not
   const anchors = new Map<string, PlayerOverlayAnchorLike>([
     ['player-a', { x: 400, y: 300, hasStatusRow: false }],
     ['player-b', { x: 420, y: 300, hasStatusRow: true }],
@@ -543,46 +599,49 @@ test('EmoteBubbleManager handles rendering, pixelArt, replacement, animated cap,
   ]);
   manager.syncAnchors(anchors);
 
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-a', emoteId: 'pixel:wave', sentAt: timers.now() })), true);
+  // Single emote: pixelArt gets .emote-pixel, non-pixel does not
+  assert.equal(manager.showSingleEmote('player-a', wave, timers.now()), true);
   assert.equal(manager.hasActive('player-a'), true);
-  assert.equal(container.children.length, 1);
   const bubbleA1 = container.children[0]!;
   const imgA1 = bubbleA1.findByTag('img')!;
   assert.equal(imgA1.src, '/api/emotes/pixel/wave');
   assert.equal(imgA1.className.includes('emote-pixel'), true);
-  // Anchor (400, 300) at center of 800x600 camera -> viewport (400, 300), offsetY -8 -> y=292, width/height 66 -> (367, 226)
-  assert.equal(bubbleA1.hidden, false);
   assert.equal(bubbleA1.style.transform, 'translate3d(367px, 226px, 0)');
 
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-b', emoteId: 'stickers:ok', sentAt: timers.now() })), true);
+  assert.equal(manager.showSingleEmote('player-b', ok, timers.now()), true);
   const bubbleB = container.children[1]!;
-  const imgB = bubbleB.findByTag('img')!;
-  assert.equal(imgB.className.includes('emote-pixel'), false);
-  // hasStatusRow=true -> offsetY=-30 -> projected (440, 300) + offsetY(-30) = (440, 270) -> (407, 204)
+  assert.equal(bubbleB.findByTag('img')!.className.includes('emote-pixel'), false);
   assert.equal(bubbleB.style.transform, 'translate3d(407px, 204px, 0)');
 
-  // Same-player replacement cancels previous timer and creates a fresh DOM bubble element
+  // Mixed bubble replaces player-a's single bubble and lasts MIXED_BUBBLE_DISPLAY_MS (5000ms)
+  const longText = '一'.repeat(70);
+  const mixedParsed = parseChatEmotes(`你好 :wave: ${longText} :ok:`, code => catalog.getByShortcode(code));
   timers.advance(2000);
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-a', emoteId: 'pixel:heart', sentAt: timers.now() })), true);
-  assert.equal(container.children.length, 2);
+  assert.equal(manager.showMixedBubble('player-a', mixedParsed.segments, timers.now()), true);
   assert.equal(bubbleA1.parentElement, null);
-  assert.equal(timers.active.size, 2);
-  // Old timer would have expired at +1500ms; player-b expires at +1500ms, player-a stays alive!
+  const mixedBubble = container.children.find(el => el.getAttribute('data-session-id') === 'player-a')!;
+  assert.equal(mixedBubble.className, 'emote-mixed-bubble');
+  assert.equal(mixedBubble.findAllByClass('emote-mixed-inline').length, 1);
+  assert.ok(mixedBubble.textContent.endsWith('…'));
+  assert.ok([...mixedBubble.textContent].length <= 61);
+
+  // player-b expires at +1500ms (total 3500ms), while player-a's mixed bubble stays alive until +5000ms
   timers.advance(1600);
   assert.equal(manager.hasActive('player-b'), false);
   assert.equal(manager.hasActive('player-a'), true);
-  assert.equal(container.children.length, 1);
-  // Remaining ~1900ms expires player-a
-  timers.advance(2000);
+  timers.advance(3500);
   assert.equal(manager.hasActive('player-a'), false);
   assert.equal(container.children.length, 0);
   assert.equal(timers.active.size, 0);
 
-  // Concurrent animated cap evicts oldest animated bubble while keeping static bubbles untouched
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-a', emoteId: 'pixel:wave', sentAt: timers.now() })), true); // static
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-b', emoteId: 'pixel:dance', sentAt: timers.now() })), true); // anim #1
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-c', emoteId: 'pixel:party', sentAt: timers.now() })), true); // anim #2
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-d', emoteId: 'stickers:clap', sentAt: timers.now() })), true); // anim #3 -> evicts player-b
+  // Concurrent animated cap evicts oldest animated bubble across single and mixed while keeping static untouched
+  assert.equal(manager.showSingleEmote('player-a', heart, timers.now()), true); // static
+  assert.equal(manager.showSingleEmote('player-b', dance, timers.now()), true); // anim #1
+  assert.equal(
+    manager.showMixedBubble('player-c', [{ type: 'text', text: 'go ' }, { type: 'emote', emote: party, raw: ':party:' }], timers.now()),
+    true,
+  ); // anim #2
+  assert.equal(manager.showSingleEmote('player-d', clap, timers.now()), true); // anim #3 -> evicts player-b
   assert.equal(manager.hasActive('player-a'), true);
   assert.equal(manager.hasActive('player-b'), false);
   assert.equal(manager.hasActive('player-c'), true);
@@ -598,14 +657,13 @@ test('EmoteBubbleManager handles rendering, pixelArt, replacement, animated cap,
   assert.equal(manager.hasActive('player-d'), false);
   assert.equal(manager.hasActive('player-a'), true);
   const bubbleAUpdated = container.children.find(el => el.getAttribute('data-session-id') === 'player-a')!;
-  // player-a now hasStatusRow=true -> offsetY=-30 -> y=270, height=66 -> ty=204
   assert.equal(bubbleAUpdated.style.transform, 'translate3d(367px, 204px, 0)');
 
-  // Reduced motion freezes animated emote onto <canvas> on load and preserves .emote-pixel
+  // Reduced motion freezes animated emote onto <canvas> on load (single & mixed) and preserves .emote-pixel
   manager.clearAll();
   reducedMotion = true;
   manager.syncAnchors(anchors);
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-a', emoteId: 'pixel:dance', sentAt: timers.now() })), true);
+  assert.equal(manager.showSingleEmote('player-a', dance, timers.now()), true);
   const reducedBubble = container.children[0]!;
   const animImg = reducedBubble.findByTag('img')!;
   animImg.naturalWidth = 32;
@@ -618,33 +676,46 @@ test('EmoteBubbleManager handles rendering, pixelArt, replacement, animated cap,
   assert.equal(frozenCanvas.height, 32);
   assert.equal(frozenCanvas.className.includes('emote-pixel'), true);
   assert.equal(frozenCanvas.canvasContext.drawCalls.length, 1);
+
+  assert.equal(
+    manager.showMixedBubble('player-b', [{ type: 'text', text: '嗨 ' }, { type: 'emote', emote: dance, raw: ':dance:' }], timers.now()),
+    true,
+  );
+  const reducedMixed = container.children.find(el => el.getAttribute('data-session-id') === 'player-b')!;
+  const mixedAnimImg = reducedMixed.findByTag('img')!;
+  mixedAnimImg.naturalWidth = 32;
+  mixedAnimImg.naturalHeight = 32;
+  mixedAnimImg.dispatch('load');
+  assert.ok(reducedMixed.findByTag('canvas'), 'mixed animated emote should also freeze to <canvas> under reduced motion');
   reducedMotion = false;
 
-  // Tab hidden clears active bubbles and ignores events while hidden; post-resume stale events are dropped
+  // Visibility hidden clears active bubbles and ignores events while hidden; post-resume stale events are dropped
   docHidden = true;
   manager.onVisibilityChange(true);
   assert.equal(manager.hasActive('player-a'), false);
   assert.equal(container.children.length, 0);
   assert.equal(timers.active.size, 0);
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-a', sentAt: timers.now() })), false);
+  assert.equal(manager.showSingleEmote('player-a', wave, timers.now()), false);
 
-  // Stay hidden longer than EMOTE_DISPLAY_MS, then resume
-  timers.advance(EMOTE_DISPLAY_MS + 1000);
+  timers.advance(MIXED_BUBBLE_DISPLAY_MS + 1000);
   docHidden = false;
   manager.onVisibilityChange(false);
   manager.syncAnchors(anchors);
-  // Event arriving immediately during 250ms resume drain is dropped (no burst)
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-a', sentAt: timers.now() - 100 })), false);
-  // After 250ms drain window passes, fresh events show normally
+  assert.equal(manager.showSingleEmote('player-a', wave, timers.now() - 100), false);
   timers.advance(300);
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-a', sentAt: timers.now() })), true);
+  assert.equal(manager.showSingleEmote('player-a', wave, timers.now()), true);
   assert.equal(manager.hasActive('player-a'), true);
 
-  // dispose cleans up all timers and DOM anchors, and ignores subsequent calls
+  // Verify EMOTE_DISPLAY_MS single bubble expiry
+  timers.advance(EMOTE_DISPLAY_MS);
+  assert.equal(manager.hasActive('player-a'), false);
+
+  // dispose cleans up everything and ignores subsequent calls
+  assert.equal(manager.showSingleEmote('player-a', wave, timers.now()), true);
   manager.dispose();
   manager.dispose();
   assert.equal(timers.active.size, 0);
   assert.equal(container.children.length, 0);
-  assert.equal(manager.show(makeEmoteEvent({ sessionId: 'player-a', sentAt: timers.now() })), false);
+  assert.equal(manager.showSingleEmote('player-a', wave, timers.now()), false);
   overlayHost.dispose();
 });

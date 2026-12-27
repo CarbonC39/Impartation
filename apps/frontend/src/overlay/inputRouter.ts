@@ -29,7 +29,6 @@ export interface InputRouterOptions {
   closeAuxiliaryLayers?: () => boolean;
   activatePrimaryEntry: () => boolean;
   activateFallbackAction: () => void;
-  onQuickEmote?: (slotIndex: number) => boolean;
   focusMapCanvas?: () => void;
   /** Optional overrides for headless/unit testing; defaults to global `window` and `document`. */
   targetWindow?: InputRouterWindow;
@@ -143,23 +142,6 @@ export class InputRouter {
       if (this.options.closeAuxiliaryLayers?.()) {
         keyEvent.preventDefault();
         this.options.focusMapCanvas?.();
-      }
-      return;
-    }
-
-    if (
-      keyEvent.key.length === 1 &&
-      keyEvent.key >= '1' &&
-      keyEvent.key <= '6' &&
-      !keyEvent.repeat &&
-      !keyEvent.ctrlKey &&
-      !keyEvent.metaKey &&
-      !keyEvent.altKey
-    ) {
-      if (!this.canReceiveMapInput()) return;
-      if (isEditableTarget(keyEvent.target)) return;
-      if (this.options.onQuickEmote?.(Number(keyEvent.key) - 1)) {
-        keyEvent.preventDefault();
       }
     }
   };

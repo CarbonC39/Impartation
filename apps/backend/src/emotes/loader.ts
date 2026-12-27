@@ -36,13 +36,13 @@ function slug(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+/, '').slice(0, 48).replace(/[-_]+$/, '');
 }
 
-function clampLabel(value: string): string {
-  return value.trim().slice(0, 64).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+function clampLabel(value: string, maxLength = 64): string {
+  return value.trim().slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
 }
 
-function uniqueId(base: string, isUsed: (id: string) => boolean): string {
+function uniqueId(base: string, isUsed: (id: string) => boolean, separator = '-'): string {
   let id = base;
-  for (let suffix = 2; isUsed(id); suffix++) id = `${base}-${suffix}`;
+  for (let suffix = 2; isUsed(id); suffix++) id = `${base}${separator}${suffix}`;
   return id;
 }
 
@@ -57,6 +57,7 @@ export function loadEmoteCatalog(options: LoadEmoteCatalogOptions): LoadedEmoteC
   const byQualifiedId = new Map<string, CatalogEntry>();
   const warnings: string[] = [];
   const usedPackIds = new Set<string>();
+  const usedShortcodes = new Set<string>();
   let scannedBytes = 0;
   let stopped = false;
 
@@ -172,14 +173,19 @@ export function loadEmoteCatalog(options: LoadEmoteCatalogOptions): LoadedEmoteC
         const basename = filename.slice(0, -extension.length);
         const emoteId = uniqueId(`${slug(basename) || 'e'}-${hash(filename, 8)}`, id => byQualifiedId.has(`${packId}:${id}`));
         const id = `${packId}:${emoteId}`;
+        const label = clampLabel(basename);
+        // Leave room within 64 characters for numeric suffixes up to the catalog limit.
+        const shortcodeBase = clampLabel(label.replace(/[\s:：]+/g, '_').replace(/^_+|_+$/g, ''), 48) || emoteId;
+        const shortcode = uniqueId(shortcodeBase, code => usedShortcodes.has(code.toLowerCase()), '_');
         const contentHash = hash(buffer, 12);
         const { mimeType, width, height, animated, frameCount } = result;
         const item: EmoteItem = {
-          id, packId, emoteId, label: clampLabel(basename) || emoteId, mimeType, width, height, animated, frameCount,
+          id, packId, emoteId, label: label || emoteId, shortcode, mimeType, width, height, animated, frameCount,
           url: `/api/emotes/${encodeURIComponent(packId)}/${encodeURIComponent(emoteId)}?v=${contentHash}`,
         };
         emotes.push(item);
         byQualifiedId.set(id, { ...item, filePath, contentHash });
+        usedShortcodes.add(shortcode.toLowerCase());
       } catch (error) {
         warn(candidate, error);
       }
