@@ -1,11 +1,13 @@
 import { realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEnabledPlugins } from './config-schema.js';
+import { buildInteractionDefinitions, scanPluginsStatic } from './plugins/loader.js';
 import { loadWorldRegistry } from './world-loader.js';
 
 export type ParsedWorldCliArgs =
   | { kind: 'help' }
-  | { kind: 'validate'; worldRoot: string; registryPath: string };
+  | { kind: 'validate'; worldRoot: string; registryPath: string; enabledPlugins?: string[] };
 
 export interface WorldCliResult {
   exitCode: number;
@@ -36,12 +38,14 @@ export function formatWorldCliUsage(): string {
     'Options:',
     '  --world <dir>      Validate <dir>/registry.json with world root set to <dir>',
     '  --registry <file>  Validate <file> with world root set to dirname(<file>)',
+    '  --plugins <ids>    Validate a comma-separated list of plugins (defaults to discovery)',
     '  <path>             Existing directory -> --world <path>; otherwise -> --registry <path>',
     '  -h, --help         Show this help message',
     '',
-    'Environment (used when no path argument is supplied):',
-    '  WORLD_DIR          World directory containing registry.json',
-    '  MAP_REGISTRY_PATH  Path to a registry JSON file',
+    'Environment:',
+    '  WORLD_DIR          World directory when no path argument is supplied',
+    '  MAP_REGISTRY_PATH  Registry path when no path argument is supplied',
+    '  ENABLED_PLUGINS    Comma-separated plugin IDs when --plugins is absent',
   ].join('\n');
 }
 
@@ -60,6 +64,7 @@ export function parseWorldCliArgs(
 ): ParsedWorldCliArgs {
   let worldDirArg: string | undefined;
   let registryArg: string | undefined;
+  let pluginsArg: string | undefined;
   let positionalArg: string | undefined;
   let positionalOnly = false;
 
@@ -100,6 +105,14 @@ export function parseWorldCliArgs(
         continue;
       }
 
+      if (arg === '--plugins' || arg.startsWith('--plugins=')) {
+        if (pluginsArg !== undefined) throw new CliUsageError('--plugins cannot be specified more than once');
+        const value = arg === '--plugins' ? args[++index] : arg.slice('--plugins='.length);
+        if (value === undefined || value.startsWith('--')) throw new CliUsageError('Missing value for --plugins');
+        pluginsArg = value;
+        continue;
+      }
+
       if (arg.startsWith('-')) {
         throw new CliUsageError(`Unknown option: ${arg}`);
       }
@@ -122,10 +135,13 @@ export function parseWorldCliArgs(
     throw new CliUsageError('Cannot combine a positional path with --world or --registry');
   }
 
+  const pluginList = pluginsArg ?? env.ENABLED_PLUGINS;
+  const options = pluginList === undefined ? {} : { enabledPlugins: parseEnabledPlugins(pluginList) };
   if (worldDirArg !== undefined) {
     const worldRoot = resolve(cwd, worldDirArg);
     return {
       kind: 'validate',
+      ...options,
       worldRoot,
       registryPath: join(worldRoot, 'registry.json'),
     };
@@ -135,6 +151,7 @@ export function parseWorldCliArgs(
     const registryPath = resolve(cwd, registryArg);
     return {
       kind: 'validate',
+      ...options,
       worldRoot: dirname(registryPath),
       registryPath,
     };
@@ -145,12 +162,14 @@ export function parseWorldCliArgs(
     if (isExistingDirectory(resolved)) {
       return {
         kind: 'validate',
+        ...options,
         worldRoot: resolved,
         registryPath: join(resolved, 'registry.json'),
       };
     }
     return {
       kind: 'validate',
+      ...options,
       worldRoot: dirname(resolved),
       registryPath: resolved,
     };
@@ -167,6 +186,7 @@ export function parseWorldCliArgs(
     const worldRoot = resolve(cwd, envWorldDir);
     return {
       kind: 'validate',
+      ...options,
       worldRoot,
       registryPath: join(worldRoot, 'registry.json'),
     };
@@ -176,6 +196,7 @@ export function parseWorldCliArgs(
     const registryPath = resolve(cwd, envRegistryPath);
     return {
       kind: 'validate',
+      ...options,
       worldRoot: dirname(registryPath),
       registryPath,
     };
@@ -183,6 +204,7 @@ export function parseWorldCliArgs(
 
   return {
     kind: 'validate',
+    ...options,
     worldRoot: dirname(DEFAULT_WORLD_REGISTRY_PATH),
     registryPath: DEFAULT_WORLD_REGISTRY_PATH,
   };
@@ -214,7 +236,9 @@ export function runWorldCli(
   }
 
   try {
-    const loaded = loadWorldRegistry(parsed.registryPath, undefined, {
+    const plugins = scanPluginsStatic(parsed.worldRoot, parsed.enabledPlugins);
+    const definitions = buildInteractionDefinitions(plugins);
+    const loaded = loadWorldRegistry(parsed.registryPath, definitions, {
       worldRoot: parsed.worldRoot,
     });
     const spaceIds = loaded.registry.spaces.map(space => space.id);
@@ -229,8 +253,12 @@ export function runWorldCli(
       `  Registry:   ${parsed.registryPath}`,
       `  Spaces (${spaceIds.length}): ${spaceIds.join(', ')}`,
       `  Maps (${mapSummaries.length}): ${mapSummaries.join(', ')}`,
+      `  Plugins (${plugins.length}): ${plugins.map(plugin => plugin.manifest.id).join(', ')}`,
       `  Assets: ${loaded.assets.size} map asset(s), ${loaded.covers.size} cover(s) (${totalHostedAssets} total)`,
     ];
+    if (plugins.length && parsed.enabledPlugins === undefined) {
+      lines.push('  Plugins were discovered for validation. Set ENABLED_PLUGINS to enable them at runtime.');
+    }
 
     return {
       exitCode: 0,

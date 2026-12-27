@@ -1,0 +1,5 @@
+<!-- Geometric puzzle/sparkle icon styled to match interaction-icons (48x48, #72579B stroke) -->
+<svg width="32" height="32" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M18 10C18 7.79086 19.7909 6 22 6C24.2091 6 26 7.79086 26 10V12H34C35.1046 12 36 12.8954 36 14V22H38C40.2091 22 42 23.7909 42 26C42 28.2091 40.2091 30 38 30H36V38C36 39.1046 35.1046 40 34 40H10C8.89543 40 8 39.1046 8 38V30H10C12.2091 30 14 28.2091 14 26C14 23.7909 12.2091 22 10 22H8V14C8 12.8954 8.89543 12 10 12H18V10Z" fill="#D8C7F5" stroke="#72579B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M22 21V31M17 26H27" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

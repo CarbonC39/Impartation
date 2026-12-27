@@ -1,4 +1,5 @@
 import { config } from './config.js';
+import { pluginInteractionDefinitions } from './plugins/index.js';
 import { loadWorldRegistry } from './world-loader.js';
 
 export { loadWorldRegistry } from './world-loader.js';
@@ -8,5 +9,5 @@ export const {
   assets: worldAssets,
   covers: worldCovers,
   worldRoot,
-} = loadWorldRegistry(config.MAP_REGISTRY_PATH, undefined, { worldRoot: config.WORLD_ROOT });
+} = loadWorldRegistry(config.MAP_REGISTRY_PATH, pluginInteractionDefinitions, { worldRoot: config.WORLD_ROOT });
 export const worlds = new Map(worldRegistry.maps.map(map => [map.id, map]));

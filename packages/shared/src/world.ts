@@ -93,15 +93,19 @@ const actionPropertiesSchema = z.object({
   linkedObjectId: z.union([identifier, z.number().int().nonnegative().transform(value => value === 0 ? undefined : String(value))]).optional(),
 });
 export type InteractionDefinition = { validate(zone: Zone): void };
-export const interactionDefinitions = new InteractionRegistry<InteractionDefinition>();
-for (const kind of ['board', 'pomodoro', 'web']) {
-  interactionDefinitions.register(kind, { validate: zone => { identifier.parse(zone.resourceId); } });
-}
 export const portalPropertiesSchema = z.object({ targetMap: identifier, targetSpawn: identifier });
-interactionDefinitions.register('wardrobe', { validate: zone => { z.object({}).parse(zone.properties); } });
-interactionDefinitions.register('privateArea', { validate: zone => { z.object({}).parse(zone.properties); } });
-interactionDefinitions.register('Portal', { validate: zone => { portalPropertiesSchema.parse(zone.properties); } });
-interactionDefinitions.register('attachment', { validate: zone => { attachmentSourcePropertiesSchema.parse(zone.properties); } });
+export function createBaseInteractionDefinitions(): InteractionRegistry<InteractionDefinition> {
+  const definitions = new InteractionRegistry<InteractionDefinition>();
+  for (const kind of ['board', 'pomodoro', 'web']) {
+    definitions.register(kind, { validate: zone => { identifier.parse(zone.resourceId); } });
+  }
+  definitions.register('wardrobe', { validate: zone => { z.object({}).parse(zone.properties); } });
+  definitions.register('privateArea', { validate: zone => { z.object({}).parse(zone.properties); } });
+  definitions.register('Portal', { validate: zone => { portalPropertiesSchema.parse(zone.properties); } });
+  definitions.register('attachment', { validate: zone => { attachmentSourcePropertiesSchema.parse(zone.properties); } });
+  return definitions;
+}
+export const interactionDefinitions = createBaseInteractionDefinitions();
 
 /** Extract authoritative semantics without imposing renderer-specific Tiled restrictions. */
 export function parseWorldMap(raw: unknown, definitions = interactionDefinitions): WorldMap {

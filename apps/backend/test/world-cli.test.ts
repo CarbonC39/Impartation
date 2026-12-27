@@ -333,3 +333,63 @@ test('world-cli subprocess fails with exit code 1 on invalid worlds and invalid 
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('world CLI discovers plugin zones and checks source without executing it', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'world-cli-plugins-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const pluginZone = {
+    id: 99, name: 'poll-kiosk', class: 'poll', x: 320, y: 360, width: 32, height: 32,
+    properties: [{ name: 'resourceId', type: 'string', value: 'daily-poll' }],
+  };
+  const { worldDir } = createTempWorld(scratch, { extraInteractionObjects: [pluginZone] });
+  const pluginDir = join(worldDir, 'plugins', 'poll');
+  mkdirSync(pluginDir, { recursive: true });
+  const manifest = { id: 'poll', name: 'Poll', apiVersion: 1, version: '1', zoneKinds: ['poll'], server: true, client: true };
+  const manifestPath = join(pluginDir, 'manifest.json');
+  const serverPath = join(pluginDir, 'server.ts');
+  const clientPath = join(pluginDir, 'client.ts');
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const unevaluatedSource = "throw new Error('CLI executed plugin code');\nexport default {};";
+  writeFileSync(serverPath, unevaluatedSource);
+  writeFileSync(clientPath, unevaluatedSource);
+
+  const uncreatedDbDir = join(scratch, 'no-db');
+  const env = createHostileEnv(uncreatedDbDir);
+  const discovery = runCliSubprocess(['--world', worldDir], env);
+  assert.equal(discovery.status, 0, discovery.stderr);
+  assert.match(discovery.stdout, /Plugins \(1\): poll/);
+  assert.match(discovery.stdout, /Set ENABLED_PLUGINS/);
+
+  for (const args of [['--plugins', 'poll, poll'], ['--plugins=poll']]) {
+    const explicit = runWorldCli(['--world', worldDir, ...args], { ...env, ENABLED_PLUGINS: 'missing' });
+    assert.equal(explicit.exitCode, 0, explicit.stderr);
+    assert.match(explicit.stdout, /Plugins \(1\): poll/);
+    assert.doesNotMatch(explicit.stdout, /Set ENABLED_PLUGINS/);
+  }
+  assert.match(runWorldCli([worldDir], { ...env, ENABLED_PLUGINS: 'poll' }).stdout, /Plugins \(1\): poll/);
+  assert.match(runWorldCli([worldDir, '--plugins='], env).stdout, /Plugins \(0\)/);
+  assert.match(runWorldCli([worldDir, '--plugins=../poll'], env).stderr, /Invalid plugin ID/);
+
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, apiVersion: 2 }));
+  assert.match(runWorldCli([worldDir], env).stderr, /Invalid plugin manifest.*apiVersion/s);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+
+  writeFileSync(serverPath, "import './dependency.js';\nexport default {};");
+  assert.match(runWorldCli([worldDir], env).stderr, /Forbidden runtime import.*server\.ts/);
+  writeFileSync(serverPath, unevaluatedSource);
+  writeFileSync(clientPath, 'export default { broken: ( };');
+  assert.match(runWorldCli([worldDir], env).stderr, /Failed to strip TypeScript syntax.*client\.ts/);
+  writeFileSync(clientPath, 'enum NotErasable { One }');
+  assert.match(runWorldCli([worldDir], env).stderr, /Unsupported non-erasable TypeScript syntax.*client\.ts/);
+
+  writeFileSync(clientPath, unevaluatedSource);
+  const invalidWorld = createTempWorld(join(scratch, 'bad-resource'), {
+    extraInteractionObjects: [{ ...pluginZone, properties: [{ name: 'resourceId', type: 'string', value: '   ' }] }],
+  });
+  mkdirSync(join(invalidWorld.worldDir, 'plugins', 'poll'), { recursive: true });
+  writeFileSync(join(invalidWorld.worldDir, 'plugins', 'poll', 'manifest.json'), JSON.stringify({ ...manifest, client: false, server: false }));
+  const invalidResource = runWorldCli([invalidWorld.worldDir], env);
+  assert.equal(invalidResource.exitCode, 1);
+  assert.match(invalidResource.stderr, /Too small/);
+  assert.equal(existsSync(uncreatedDbDir), false);
+});

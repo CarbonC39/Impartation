@@ -1,0 +1,625 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { get } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, afterEach, before, describe, test, type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { matchMaker } from '@colyseus/core';
+import { Client, type Room } from '@colyseus/sdk';
+import '@colyseus/testing';
+import { WebSocketClient } from '@colyseus/ws-transport';
+import {
+  pluginManifestResponseSchema, SPACE_REPLACED_CLOSE_CODE,
+  SpaceState,
+  type PluginEventMessage, type PluginManifest, type PluginRequest, type PluginResponse,
+} from '@impartation/shared';
+import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
+import { loadConfig } from '../src/config-schema.js';
+import { openDatabase } from '../src/database.js';
+import {
+  loadEnabledPlugins, scanPluginsStatic, MAX_PLUGIN_ASSETS_PER_PLUGIN, MAX_PLUGIN_SOURCE_BYTES,
+  type LoadedPlugin,
+} from '../src/plugins/loader.js';
+import { PluginRoomHost } from '../src/plugins/room-host.js';
+import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
+
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
+const origin = 'http://localhost:5173';
+const pollRequest = { pluginId: 'poll', zoneId: 'poll-desk' };
+const manifestBase = { name: 'Poll', apiVersion: 1, version: '1', zoneKinds: ['pollZone'] };
+
+function scratch(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'impartation-plugin-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+function writePlugin(world: string, id: string, overrides: Partial<PluginManifest> = {}) {
+  const path = join(world, 'plugins', id);
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, 'manifest.json'), JSON.stringify({ ...manifestBase, id, ...overrides }));
+  return path;
+}
+
+test('enabled plugin configuration preserves order and validates IDs', () => {
+  assert.deepEqual(loadConfig({}).config.enabledPlugins, []);
+  assert.deepEqual(loadConfig({ ENABLED_PLUGINS: ' second, ,first, second ' }).config.enabledPlugins, ['second', 'first']);
+  assert.throws(() => loadConfig({ ENABLED_PLUGINS: 'poll,../other' }), /Invalid plugin ID/);
+});
+
+test('plugin scanning confines files, caps input, and ignores disabled plugins', async t => {
+  const root = scratch(t);
+  const world = join(root, 'world');
+  mkdirSync(world);
+  assert.deepEqual(scanPluginsStatic(world), []);
+  assert.throws(() => scanPluginsStatic(world, ['poll']), /Missing plugins directory/);
+
+  let plugin = writePlugin(world, 'poll', { id: 'mismatch' });
+  assert.throws(() => scanPluginsStatic(world, ['poll']), /does not match directory/);
+  writePlugin(world, 'poll', { zoneKinds: ['board'] });
+  assert.throws(() => scanPluginsStatic(world), /reserved core zone kind/);
+  plugin = writePlugin(world, 'poll', { server: true });
+  writeFileSync(join(plugin, 'server.ts'), 'export default { create() { return {}; } };');
+  const disabled = writePlugin(world, 'duplicate', { server: true });
+  writeFileSync(join(disabled, 'server.ts'), 'throw new Error("Disabled plugin loaded"); export default {};');
+  assert.throws(() => scanPluginsStatic(world), /Duplicate plugin zone kind/);
+  const enabled = await loadEnabledPlugins(world, ['poll']);
+  assert.deepEqual([...enabled.plugins.keys()], ['poll']);
+  assert.throws(() => scanPluginsStatic(world, ['missing']), /Missing Plugin "missing" directory/);
+  mkdirSync(join(world, 'plugins', 'empty'));
+  assert.throws(() => scanPluginsStatic(world, ['empty']), /manifest/);
+
+  const outside = join(root, 'outside');
+  mkdirSync(outside);
+  symlinkSync(outside, join(world, 'plugins', 'escape'));
+  assert.throws(() => scanPluginsStatic(world, ['escape']), /resolves outside/);
+  const assets = join(plugin, 'assets');
+  mkdirSync(assets);
+  const outsideFile = join(root, 'outside.txt');
+  writeFileSync(outsideFile, 'outside');
+  const link = join(assets, 'entry.txt');
+  symlinkSync(outsideFile, link);
+  assert.throws(() => scanPluginsStatic(world, ['poll']), /Plugin asset.*outside/);
+  rmSync(link);
+  const privateFile = join(plugin, 'private.txt');
+  writeFileSync(privateFile, 'outside the asset root');
+  symlinkSync(privateFile, link);
+  assert.throws(() => scanPluginsStatic(world, ['poll']), /Plugin asset.*outside/);
+  rmSync(link);
+  const disallowed = join(assets, 'index.html');
+  writeFileSync(disallowed, '<html>');
+  assert.throws(() => scanPluginsStatic(world, ['poll']), /disallowed file extension/);
+  rmSync(disallowed);
+  writeFileSync(join(assets, '.secret.txt'), 'hidden');
+  for (let index = 0; index < MAX_PLUGIN_ASSETS_PER_PLUGIN; index++) {
+    writeFileSync(join(assets, `asset-${index}.txt`), '');
+  }
+  assert.equal(scanPluginsStatic(world, ['poll'])[0]?.assets.size, MAX_PLUGIN_ASSETS_PER_PLUGIN);
+  writeFileSync(join(assets, 'extra.txt'), '');
+  assert.throws(() => scanPluginsStatic(world, ['poll']), /exceed limit/);
+  rmSync(assets, { recursive: true });
+  writeFileSync(join(plugin, 'server.ts'), ' '.repeat(MAX_PLUGIN_SOURCE_BYTES + 1));
+  assert.throws(() => scanPluginsStatic(world, ['poll']), /exceeds maximum allowed size/);
+
+  writeFileSync(join(plugin, 'server.ts'), 'export default { create: true };');
+  await assert.rejects(loadEnabledPlugins(world, ['poll']), /requires create/);
+  writeFileSync(join(plugin, 'server.ts'), 'export default { create() { return {}; }, validateZone: true };');
+  await assert.rejects(loadEnabledPlugins(world, ['poll']), /validateZone/);
+});
+
+test('room disposal clears tracked timers and continues after a plugin disposal failure', t => {
+  const database = openDatabase(':memory:');
+  t.after(() => database.close());
+  const scheduled = new Set<() => void>();
+  const schedule = (fn: () => void) => {
+    scheduled.add(fn);
+    return { clear() { scheduled.delete(fn); } };
+  };
+  const disposed: string[] = [];
+  const plugins = new Map<string, LoadedPlugin>();
+  for (const id of ['first', 'second']) {
+    const descriptor = { id, name: id, apiVersion: 1 as const, version: '1', zoneKinds: [id] };
+    plugins.set(id, {
+      descriptor, manifest: { ...descriptor, server: true, client: false }, assets: new Map(),
+      server: {
+        create(ctx) {
+          ctx.setTimeout(() => {}, 5000);
+          ctx.setInterval(() => {}, 100);
+          return { dispose() {
+            disposed.push(id);
+            if (id === 'first') throw new Error('Plugin cleanup failed');
+          } };
+        },
+      },
+    });
+  }
+  const host = new PluginRoomHost({
+    spaceId: 'main', maps: new Map(), state: new SpaceState(), database,
+    clock: { setTimeout: schedule, setInterval: schedule },
+    plugins: { plugins, zoneKindToPlugin: new Map(), manifestResponse: { plugins: [] } },
+    authorize: async () => undefined, getClient: () => undefined, getConnectionGeneration: () => 0,
+  });
+  host.initialize();
+  assert.equal(scheduled.size, 4);
+  host.dispose();
+  host.dispose();
+  assert.equal(scheduled.size, 0);
+  assert.deepEqual(disposed, ['first', 'second']);
+});
+
+test('server boot evaluates enabled plugins and validates the world before opening the database', t => {
+  const world = scratch(t);
+  const path = writePlugin(world, 'poll', { server: true });
+  const marker = 'Plugin zone rejected before database open';
+  writeFileSync(join(path, 'server.ts'), `export default {
+    create() { return {}; },
+    validateZone() { throw new Error(${JSON.stringify(marker)}); }
+  };`);
+  writeWorld(world);
+  const database = join(world, 'db-must-not-exist', 'world.sqlite');
+  const result = spawnSync(process.execPath, [
+    '--import', 'tsx', '--input-type=module', '-e', "await import('./apps/backend/src/app.config.ts')",
+  ], {
+    cwd: repoRoot, encoding: 'utf8', timeout: 10_000,
+    env: { PATH: process.env.PATH, WORLD_DIR: world, DATABASE_PATH: database, ENABLED_PLUGINS: 'poll' },
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, new RegExp(marker));
+  assert.equal(existsSync(database), false);
+});
+
+function writeWorld(world: string) {
+  copyFileSync(join(repoRoot, 'assets/maps/tiles.png'), join(world, 'tiles.png'));
+  const source = createTestMap();
+  writeFileSync(join(world, 'annex.tmj'), JSON.stringify(source));
+  source.layers[3].objects.push(
+    { id: 100, name: 'overlap-board', class: 'board', x: 310, y: 360, width: 100, height: 60,
+      properties: [{ name: 'resourceId', type: 'string', value: 'overlap-board' }] },
+    { id: 101, name: 'poll-desk', class: 'pollZone', x: 344, y: 360, width: 48, height: 60,
+      properties: [{ name: 'resourceId', type: 'string', value: 'counter' }] },
+    { id: 102, name: 'quiet-area', class: 'privateArea', x: 362, y: 360, width: 30, height: 60 },
+    { id: 103, name: 'align-outside-poll', class: 'action', x: 352, y: 383, width: 0, height: 0, point: true,
+      properties: [{ name: 'action', type: 'string', value: 'sit' }, { name: 'offsetX', type: 'float', value: -12 }] },
+  );
+  writeFileSync(join(world, 'lobby.tmj'), JSON.stringify(source));
+  writeFileSync(join(world, 'registry.json'), JSON.stringify({
+    maps: [
+      { id: 'lobby', file: 'lobby.tmj', defaultSpawn: 'default' },
+      { id: 'annex', file: 'annex.tmj', defaultSpawn: 'default' },
+    ],
+    spaces: [
+      { id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'lobby', maps: ['lobby', 'annex'] },
+      { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'lobby', maps: ['lobby'] },
+    ],
+  }));
+}
+
+const serverSource = `
+import type { PluginRequestContext, ServerPluginInitContext, ServerPluginModule } from '@impartation/shared';
+export default {
+  validateZone(zone) {
+    if (zone.resourceId !== 'counter') throw new Error('Expected counter resource');
+  },
+  create(init: ServerPluginInitContext) {
+    const waiting = new Map<string, () => void>();
+    const count = (ctx: PluginRequestContext) => ctx.kv.get<number>(ctx.resourceId, 'count')?.value ?? 0;
+    let revision = 0;
+    const snapshot = (ctx: PluginRequestContext) => ({
+      revision: ctx.kv.get<number>(ctx.resourceId, 'snapshot-revision')?.value ?? 0,
+      data: count(ctx),
+    });
+    return {
+      onOpen: snapshot,
+      onResync(ctx, since) {
+        return { ...snapshot(ctx), data: { count: count(ctx), since } };
+      },
+      async onCommand(ctx, command, payload) {
+        if (command === 'release' && typeof payload === 'string') {
+          waiting.get(payload)?.();
+          return { ok: true };
+        }
+        if (command === 'hold' || command === 'hold-without-assert') {
+          await new Promise<void>(resume => {
+            waiting.set(ctx.actor.sessionId, resume);
+            init.kv.set('audit', 'waiting-' + ctx.actor.sessionId, true);
+          });
+          waiting.delete(ctx.actor.sessionId);
+          if (command === 'hold') init.kv.set('audit', 'valid-' + ctx.actor.sessionId, await ctx.assertStillValid());
+          ctx.kv.set(ctx.resourceId, 'stale-mutation', true);
+          return { ok: true };
+        }
+        if (command === 'oversized-event') {
+          ctx.broadcast('oversized', 'x'.repeat(16_384), revision);
+          return { ok: true };
+        }
+        if (command === 'fail') throw new Error('Internal plugin failure');
+        if (command === 'reserve-revision') return { ok: true, revision: ctx.nextRevision(ctx.resourceId) };
+        const data = count(ctx) + 1;
+        revision = ctx.nextRevision(ctx.resourceId);
+        ctx.kv.set(ctx.resourceId, 'count', data);
+        ctx.kv.set(ctx.resourceId, 'snapshot-revision', revision);
+        ctx.broadcast('count', data, revision);
+        return { ok: true, revision, data };
+      },
+      onClose(ctx) {
+        const key = 'closed-' + ctx.actor.sessionId;
+        init.kv.set('audit', key, (init.kv.get<number>('audit', key)?.value ?? 0) + 1);
+      },
+    };
+  },
+} satisfies ServerPluginModule;
+`;
+
+async function until(predicate: () => boolean, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (!predicate()) {
+    assert.ok(Date.now() < deadline, 'Timed out waiting for plugin test state');
+    await delay(10);
+  }
+}
+
+function rawStatus(endpoint: string, path: string): Promise<number | undefined> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(endpoint);
+    get({ hostname: target.hostname, port: target.port, path }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on('error', reject);
+  });
+}
+
+type BackendServer = typeof import('../src/app.config.js').server;
+type TestRoom = Room<SpaceRoom>;
+
+async function identity(endpoint: string) {
+  const response = await fetch(endpoint + '/api/register', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: `user_${randomUUID().replaceAll('-', '').slice(0, 16)}`, password: 'password1234', displayName: 'Plugin Tester' }),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.headers.getSetCookie().map(cookie => cookie.split(';')[0]).join('; ');
+}
+
+async function joinSpace(endpoint: string, cookie: string, spaceId = 'main') {
+  const room = await new Client<BackendServer>(endpoint, { headers: { Cookie: cookie } })
+    .joinOrCreate('space', { spaceId, name: 'Plugin Tester' });
+  room.onMessage('plugin:event', () => {});
+  room.reconnection.minUptime = 0;
+  await room.waitForInitialState();
+  return room;
+}
+
+function request(room: TestRoom, op: PluginRequest['op'], options: Partial<PluginRequest> = {}) {
+  return room.request('plugin:request', { ...pollRequest, op, ...options });
+}
+
+function playerFor(room: TestRoom) {
+  const player = (matchMaker.getLocalRoomById(room.roomId) as SpaceRoom | undefined)?.state.players.get(room.sessionId);
+  assert.ok(player);
+  return player;
+}
+
+describe('external plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 }, () => {
+  let world: string;
+  let endpoint: string;
+  let server: BackendServer;
+  let db: typeof import('../src/db.js').db;
+  let setRole: typeof import('../src/identity.js').setRole;
+  let serverStopped = false;
+  const rooms: TestRoom[] = [];
+
+  before(async () => {
+    world = mkdtempSync(join(tmpdir(), 'impartation-live-plugins-'));
+    writeWorld(world);
+    const dir = writePlugin(world, 'poll', { server: true, client: true });
+    writeFileSync(join(dir, 'server.ts'), serverSource);
+    writeFileSync(join(dir, 'client.ts'), 'const title: string = "Poll"; export default { title };');
+    mkdirSync(join(dir, 'assets', 'icons'), { recursive: true });
+    writeFileSync(join(dir, 'assets', 'icons', 'poll.txt'), 'poll asset');
+    writeFileSync(join(dir, 'assets', '.hidden.txt'), 'hidden');
+    writePlugin(world, 'disabled', { server: true, client: true });
+    process.env.WORLD_DIR = world;
+    process.env.DATABASE_PATH = join(world, 'world.sqlite');
+    process.env.ENABLED_PLUGINS = 'poll';
+    ({ server } = await import('../src/app.config.js'));
+    ({ db } = await import('../src/db.js'));
+    ({ setRole } = await import('../src/identity.js'));
+    await server.listen(0, '127.0.0.1');
+    const address = server.transport.server?.address();
+    assert.ok(address && typeof address === 'object');
+    endpoint = `http://127.0.0.1:${address.port}`;
+  });
+
+  async function stopServer() {
+    if (serverStopped) return;
+    serverStopped = true;
+    await server?.gracefullyShutdown(false);
+    db?.close();
+  }
+
+  afterEach(async () => {
+    await Promise.all(rooms.splice(0).filter(room => room.connection.isOpen).map(room => room.leave()));
+    if (serverStopped) return;
+    await Promise.all(matchMaker.disconnectAll());
+    db.prepare('DELETE FROM plugin_kv').run();
+    db.prepare('DELETE FROM plugin_resource_revisions').run();
+  });
+
+  after(async () => {
+    try { await stopServer(); }
+    finally { rmSync(world, { recursive: true, force: true }); }
+  });
+
+  async function joinRoom(cookie?: string, spaceId?: string) {
+    const room = await joinSpace(endpoint, cookie ?? await identity(endpoint), spaceId);
+    rooms.push(room);
+    return room;
+  }
+
+  function readStored(spaceId: string, resourceId: string, key: string): unknown {
+    const value = db.prepare<[string, string, string], { value: string }>(`
+      SELECT value_json AS value FROM plugin_kv WHERE space_id = ? AND plugin_id = 'poll' AND resource_id = ? AND key = ?
+    `).get(spaceId, resourceId, key)?.value;
+    return value === undefined ? undefined : JSON.parse(value);
+  }
+
+  const closed = (sessionId: string) => readStored('main', 'audit', 'closed-' + sessionId);
+  const waiting = (sessionId: string) => readStored('main', 'audit', 'waiting-' + sessionId);
+
+  test('serves enabled descriptors, hashed JavaScript and only allowlisted assets', async () => {
+    const response = await fetch(endpoint + '/api/plugins/manifest');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const { plugins } = pluginManifestResponseSchema.parse(await response.json());
+    assert.equal(plugins.length, 1);
+    const [plugin] = plugins;
+    assert.equal(plugin.id, 'poll');
+    assert.match(plugin.clientHash ?? '', /^[0-9a-f]{16}$/);
+    assert.equal(plugin.clientUrl, `/api/plugins/poll/client.js?v=${plugin.clientHash}`);
+    assert.equal(plugin.assetsBaseUrl, '/api/plugins/poll/assets/');
+
+    const client = await fetch(endpoint + plugin.clientUrl);
+    assert.equal(client.status, 200);
+    assert.equal(client.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.equal(client.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(client.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    const code = await client.text();
+    assert.doesNotMatch(code, /:\s*string/);
+    assert.match(code, /export default/);
+    for (const suffix of ['', '?v=stale']) {
+      const uncached = await fetch(endpoint + '/api/plugins/poll/client.js' + suffix);
+      assert.equal(uncached.headers.get('cache-control'), 'no-store');
+      assert.equal(await uncached.text(), code);
+    }
+    const asset = await fetch(endpoint + plugin.assetsBaseUrl + 'icons/poll.txt');
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(await asset.text(), 'poll asset');
+    for (const path of [
+      '/api/plugins/poll/server.ts', '/api/plugins/poll/client.ts', '/api/plugins/poll/manifest.json',
+      '/api/plugins/disabled/client.js', '/api/plugins/disabled/assets/icons/poll.txt',
+      '/api/plugins/poll/assets/missing.txt', '/api/plugins/poll/assets/.hidden.txt',
+      '/api/plugins/poll/assets/../server.ts', '/api/plugins/poll/assets/%2e%2e%2fserver.ts',
+      '/api/plugins/poll/assets/icons/%2e%2e/icons/poll.txt',
+      '/api/plugins/poll/assets/%2e%2e%5cserver.ts',
+    ]) {
+      assert.equal(await rawStatus(endpoint, path), 404, path);
+    }
+  });
+
+  test('malformed requests return errors and keep the socket connected', async () => {
+    const room = await joinRoom();
+    assert.equal((await room.request('plugin:request', { ...pollRequest, op: 'invalid' } as unknown as PluginRequest)).code, 'BAD_REQUEST');
+    assert.equal((await request(room, 'command')).code, 'BAD_REQUEST');
+    assert.equal((await request(room, 'open', { payload: '票'.repeat(700) })).code, 'PAYLOAD_TOO_LARGE');
+    assert.equal((await request(room, 'open', { pluginId: 'disabled' })).code, 'UNKNOWN_PLUGIN');
+    assert.equal(room.connection.isOpen, true);
+    assert.deepEqual(await request(room, 'open'), {
+      ok: true, mapId: 'lobby', zoneId: 'poll-desk', resourceId: 'counter', revision: 0, data: 0,
+    });
+  });
+
+  test('commands advance revision, broadcast snapshots, throttle, and deduplicate retries', async () => {
+    const alice = await joinRoom();
+    const bob = await joinRoom();
+    const events: PluginEventMessage[] = [];
+    bob.onMessage('plugin:event', event => events.push(event));
+    assert.equal((await request(alice, 'open')).revision, 0);
+    assert.equal((await request(bob, 'open')).revision, 0);
+    const input = { command: 'increment', operationId: 'click-one' };
+    const [first, retry] = await Promise.all([request(alice, 'command', input), request(alice, 'command', input)]);
+    assert.deepEqual(first, retry);
+    assert.deepEqual(first, { ok: true, mapId: 'lobby', zoneId: 'poll-desk', resourceId: 'counter', revision: 1, data: 1 });
+    await until(() => events.length === 1);
+    assert.deepEqual(events, [{ ...pollRequest, mapId: 'lobby', resourceId: 'counter', revision: 1, event: 'count', payload: 1 }]);
+    assert.equal(readStored('main', 'counter', 'count'), 1);
+    assert.deepEqual((await request(bob, 'resync', { sinceRevision: 0 })).data, { count: 1, since: 0 });
+    assert.equal((await request(alice, 'command', { command: 'oversized-event' })).ok, true);
+    assert.equal((await request(alice, 'command', { command: 'fail' })).code, 'PLUGIN_ERROR');
+    assert.equal((await request(alice, 'command', { command: 'increment' })).revision, 2);
+    assert.equal((await request(alice, 'command', { command: 'increment' })).revision, 3);
+    assert.deepEqual(await request(alice, 'command', input), first);
+    assert.equal((await request(alice, 'command', { command: 'increment' })).code, 'RATE_LIMITED');
+    await until(() => events.length >= 3);
+    assert.deepEqual(events.map(event => event.revision), [1, 2, 3]);
+  });
+
+  test('movement, action alignment, transfer, and leave invalidate subscriptions immediately', async () => {
+    const walker = await joinRoom();
+    const actor = await joinRoom();
+    const traveler = await joinRoom();
+    const leaver = await joinRoom();
+    for (const room of [walker, actor, traveler, leaver]) assert.equal((await request(room, 'open')).ok, true);
+
+    walker.send('input', { x: -1, y: 0 });
+    await until(() => closed(walker.sessionId) === 1);
+    assert.equal(playerFor(walker).zoneId, 'overlap-board');
+    assert.equal((await request(walker, 'command', { command: 'increment' })).code, 'OUT_OF_ZONE');
+
+    assert.equal((await actor.request('activateAction', { action: 'sit' })).ok, true);
+    assert.equal(closed(actor.sessionId), 1);
+    assert.equal((await request(actor, 'command', { command: 'increment' })).code, 'OUT_OF_ZONE');
+    assert.equal((await actor.request('cancelAction', {})).ok, true);
+
+    assert.equal((await traveler.request('quickTravel', { mapId: 'annex' })).ok, true);
+    assert.equal(closed(traveler.sessionId), 1);
+    assert.equal((await request(traveler, 'command', { command: 'increment' })).code, 'OUT_OF_ZONE');
+    assert.equal((await request(traveler, 'close')).ok, true);
+    assert.equal(closed(traveler.sessionId), 1);
+
+    await leaver.leave();
+    await until(() => closed(leaver.sessionId) === 1);
+  });
+
+  test('drop and takeover release subscriptions before the next connection can receive events', async () => {
+    const cookie = await identity(endpoint);
+    const first = await joinRoom(cookie);
+    const peer = await joinRoom();
+    assert.equal((await request(first, 'open')).ok, true);
+    const serverClient = matchMaker.getLocalRoomById(first.roomId)?.clients.find(client => client.sessionId === first.sessionId);
+    assert.ok(serverClient instanceof WebSocketClient);
+    const reconnected = new Promise<void>(resolve => first.onReconnect.once(() => resolve()));
+    serverClient.ref.terminate();
+    await until(() => closed(first.sessionId) === 1);
+    await reconnected;
+
+    const events: PluginEventMessage[] = [];
+    first.onMessage('plugin:event', event => events.push(event));
+    assert.equal((await request(peer, 'command', { command: 'increment' })).ok, true);
+    assert.equal((await request(first, 'open')).ok, true);
+    assert.deepEqual(events, []);
+    const disconnected = new Promise<number>(resolve => first.onLeave.once(code => resolve(code)));
+    const replacement = await joinRoom(cookie);
+    assert.equal(await disconnected, SPACE_REPLACED_CLOSE_CODE);
+    assert.equal(closed(first.sessionId), 2);
+    assert.equal(first.connection.isOpen, false);
+
+    const replacementEvents: PluginEventMessage[] = [];
+    replacement.onMessage('plugin:event', event => replacementEvents.push(event));
+    assert.equal((await request(peer, 'command', { command: 'increment' })).ok, true);
+    assert.equal((await request(replacement, 'open')).ok, true);
+    assert.deepEqual(replacementEvents, []);
+    assert.equal((await request(replacement, 'close')).ok, true);
+    assert.equal(closed(replacement.sessionId), 1);
+  });
+
+  test('awaited commands fail stale authorization and cannot write after zone exit or demotion', async () => {
+    const walker = await joinRoom();
+    const admin = await joinRoom();
+    const otherAdmin = await joinRoom();
+    const peer = await joinRoom();
+    assert.equal(setRole(playerFor(admin).userId, 'admin'), true);
+    assert.equal(setRole(playerFor(otherAdmin).userId, 'admin'), true);
+
+    for (const [room, command, invalidate] of [
+      [walker, 'hold', async () => {
+        walker.send('input', { x: -1, y: 0 });
+        await until(() => closed(walker.sessionId) === 1);
+      }],
+      [admin, 'hold', () => { assert.equal(setRole(playerFor(admin).userId, 'member'), true); }],
+      [otherAdmin, 'hold-without-assert', () => { assert.equal(setRole(playerFor(otherAdmin).userId, 'member'), true); }],
+    ] as const) {
+      const input = { command, operationId: 'waiting' };
+      const pending = request(room, 'command', input);
+      const settled = Promise.all([pending, request(room, 'command', input)]);
+      void settled.catch(() => {});
+      await until(() => waiting(room.sessionId) === true);
+      await invalidate();
+      assert.equal((await request(peer, 'command', { command: 'release', payload: room.sessionId })).ok, true);
+      const [response, retry] = await settled;
+      assert.equal(response.code, 'STALE_WRITE');
+      assert.deepEqual(retry, response);
+      assert.equal(readStored('main', 'audit', 'valid-' + room.sessionId), command === 'hold' ? false : undefined);
+      assert.equal(readStored('main', 'counter', 'stale-mutation'), undefined);
+    }
+  });
+
+  test('private and public subscribers receive events only within their audience on the same map', async () => {
+    const publicRoom = await joinRoom();
+    const privateRoom = await joinRoom();
+    privateRoom.send('input', { x: 1, y: 0 });
+    await until(() => playerFor(privateRoom).privateAreaId === '102');
+    privateRoom.send('input', { x: 0, y: 0 });
+    await until(() => playerFor(privateRoom).motion === 'idle');
+
+    const publicEvents: PluginEventMessage[] = [];
+    const privateEvents: PluginEventMessage[] = [];
+    publicRoom.onMessage('plugin:event', event => publicEvents.push(event));
+    privateRoom.onMessage('plugin:event', event => privateEvents.push(event));
+    assert.equal((await request(publicRoom, 'open')).ok, true);
+    assert.equal((await request(privateRoom, 'open')).ok, true);
+    assert.equal((await request(publicRoom, 'command', { command: 'increment' })).revision, 1);
+    assert.equal((await request(privateRoom, 'command', { command: 'increment' })).revision, 2);
+    await Promise.all([request(publicRoom, 'resync'), request(privateRoom, 'resync')]);
+    assert.deepEqual(publicEvents.map(event => event.revision), [1]);
+    assert.deepEqual(privateEvents.map(event => event.revision), [2]);
+  });
+
+  test('Space KV and resource revisions survive room disposal and a fresh server process', async () => {
+    db.prepare(`INSERT INTO plugin_kv (space_id, plugin_id, resource_id, key, value_json, revision, updated_at)
+      VALUES ('main', 'poll', 'counter', 'legacy', 'true', 40, 0)`).run();
+    const main = await joinRoom();
+    const other = await joinRoom(undefined, 'other');
+    const command = { command: 'increment' };
+    const reserve = { command: 'reserve-revision' };
+    assert.equal((await request(main, 'command', command)).revision, 41);
+    assert.equal((await request(main, 'command', reserve)).revision, 42);
+    assert.equal((await request(other, 'open')).data, 0);
+    assert.equal((await request(other, 'command', command)).revision, 1);
+    assert.equal(readStored('main', 'counter', 'count'), 1);
+    assert.equal(readStored('other', 'counter', 'count'), 1);
+
+    const oldRoomId = main.roomId;
+    await main.leave();
+    await until(() => !matchMaker.getLocalRoomById(oldRoomId));
+    const recreated = await joinRoom();
+    assert.notEqual(recreated.roomId, oldRoomId);
+    assert.equal((await request(recreated, 'open')).data, 1);
+    assert.equal((await request(recreated, 'command', command)).revision, 43);
+    assert.equal((await request(recreated, 'command', reserve)).revision, 44);
+    assert.equal(readStored('other', 'counter', 'count'), 1);
+    await Promise.all([recreated.leave(), other.leave()]);
+    await stopServer();
+
+    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+      const { server } = await import('./apps/backend/src/app.config.ts');
+      const { db } = await import('./apps/backend/src/db.ts');
+      await server.listen(0, '127.0.0.1');
+      process.send(server.transport.server.address().port);
+      process.on('message', async () => {
+        await server.gracefullyShutdown(false);
+        db.close();
+        process.exit(0);
+      });
+    `], { cwd: repoRoot, env: process.env, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+    let port: number | undefined;
+    let errors = '';
+    child.on('message', value => { if (typeof value === 'number') port = value; });
+    child.stderr?.setEncoding('utf8').on('data', (value: string) => { errors += value; });
+    const exit = once(child, 'exit');
+    try {
+      await until(() => port !== undefined || child.exitCode !== null, 10_000);
+      assert.ok(port, errors);
+      const fresh = `http://127.0.0.1:${port}`;
+      const room = await joinSpace(fresh, await identity(fresh));
+      try {
+        assert.equal((await request(room, 'open')).data, 2);
+        const next: PluginResponse = await request(room, 'command', command);
+        assert.equal(next.revision, 45);
+        assert.equal(next.data, 3);
+      } finally {
+        await room.leave();
+      }
+    } finally {
+      if (child.connected) child.send('stop');
+      const forceStop = setTimeout(() => child.kill('SIGKILL'), 5000);
+      try { assert.deepEqual(await exit, [0, null], errors); }
+      finally { clearTimeout(forceStop); }
+    }
+  });
+});

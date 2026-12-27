@@ -6,6 +6,7 @@ const iconUrls: Readonly<Record<string, string>> = {
   web: new URL('../assets/interaction-icons/web.svg', import.meta.url).href,
   attachment: new URL('../assets/interaction-icons/attachment.svg', import.meta.url).href,
   'variant-selector': new URL('../assets/interaction-icons/variant-selector.svg', import.meta.url).href,
+  plugin: new URL('../assets/interaction-icons/plugin.svg', import.meta.url).href,
 };
 
 export function createInteractionIcon(id: string): HTMLImageElement | undefined {

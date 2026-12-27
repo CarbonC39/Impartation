@@ -30,6 +30,7 @@ import { SceneHost } from './game/sceneHost';
 import { WorldOverlayHost } from './overlay/worldOverlayHost';
 import { ModalHost } from './overlay/modalHost';
 import { InputRouter } from './overlay/inputRouter';
+import { loadClientPlugins, type LoadedClientPlugin } from './plugins/loader';
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -121,6 +122,19 @@ let pageLeaving = false;
 let selectedWorld = '阳光大厅';
 let leavingIntentionally = false;
 let currentProfile: Profile | undefined;
+let clientPluginsPromise: Promise<LoadedClientPlugin[]> | undefined;
+
+function getClientPlugins(): Promise<LoadedClientPlugin[]> {
+  if (!clientPluginsPromise) {
+    const pending = loadClientPlugins(import.meta.env.VITE_SERVER_URL || '').catch(error => {
+      console.warn('[plugins] Unexpected error loading client plugins:', error);
+      if (clientPluginsPromise === pending) clientPluginsPromise = undefined;
+      return [];
+    });
+    clientPluginsPromise = pending;
+  }
+  return clientPluginsPromise;
+}
 
 function setLoginRoute(enabled: boolean, push = false) {
   if (push) history.pushState(null, '', enabled ? '/login' : '/');
@@ -747,6 +761,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     joinFeedback.textContent = '';
     showScreen('map-screen');
     status.textContent = '轮到你了，正在连接…';
+    const pluginsReady = getClientPlugins();
     const pendingRoom = client.joinOrCreate<SpaceProtocol>(ROOM_NAME, { ...roomOptions, ...(queueTicket ? { queueTicket } : {}) });
     let joinedRoom: Room<SpaceProtocol>;
     try { joinedRoom = await withTimeout(pendingRoom, 15_000, '连接空间超时，请检查服务是否启动后重试'); }
@@ -757,18 +772,57 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     queueAttempt = undefined;
     joinedRoom.reconnection.minUptime = 0;
     joinedRoom.reconnection.maxEnqueuedMessages = 0;
+    let reconnectSyncToken = 0;
+    let reconnectSyncTimer: number | undefined;
+    let pendingReconnectStateListener: (() => void) | undefined;
+    const clearPendingReconnectSync = () => {
+      reconnectSyncToken++;
+      if (reconnectSyncTimer !== undefined) {
+        window.clearTimeout(reconnectSyncTimer);
+        reconnectSyncTimer = undefined;
+      }
+      if (pendingReconnectStateListener) {
+        joinedRoom.onStateChange.remove(pendingReconnectStateListener);
+        pendingReconnectStateListener = undefined;
+      }
+    };
+    const syncAuthoritativeZones = () => {
+      const player = joinedRoom.state?.players?.get(joinedRoom.sessionId);
+      const mapEntry = player?.mapId
+        ? worldRegistry?.maps.find(map => map.id === player.mapId)
+        : undefined;
+      interactions?.setZones(
+        player && mapEntry && sceneHost.currentMapId === mapEntry.id
+          ? currentZones(mapEntry.world, player)
+          : [],
+      );
+    };
     // These callbacks must exist before waiting for state or loading map assets.
-    stopConnectionWatch = watchConnection(joinedRoom, {
+    const stopWatch = watchConnection(joinedRoom, {
       dropped: () => {
         if (room !== joinedRoom) return;
+        clearPendingReconnectSync();
         stopPlannedStream(); plan.enabled = false;
         setConnectionState('reconnecting', '连接中断，正在自动重连…', true);
       },
       recovered: () => {
         if (room !== joinedRoom) return;
-        setConnectionState('connected', '连接已恢复');
+        clearPendingReconnectSync();
+        const token = ++reconnectSyncToken;
+        const finishRecover = () => {
+          if (token !== reconnectSyncToken) return;
+          clearPendingReconnectSync();
+          if (room !== joinedRoom || joinedRoom.reconnection.isReconnecting || !joinedRoom.connection.isOpen) return;
+          syncAuthoritativeZones();
+          setConnectionState('connected', '连接已恢复');
+        };
+        pendingReconnectStateListener = finishRecover;
+        joinedRoom.onStateChange.once(finishRecover);
+        // Fallback in case the authoritative state patch already arrived before `recovered` fired.
+        reconnectSyncTimer = window.setTimeout(finishRecover, 300);
       },
       left: code => {
+        clearPendingReconnectSync();
         if (room !== joinedRoom) return;
         joinedRoom.reconnection.enabled = false;
         joinGeneration++;
@@ -806,8 +860,14 @@ async function enterWorld(plan: VoicePlan, retry = false) {
         setConnectionState('disconnected', message, true);
       },
     });
+    stopConnectionWatch = () => {
+      clearPendingReconnectSync();
+      stopWatch();
+    };
     if (!joinedRoom.state?.players) await withTimeout(new Promise<void>(resolve => joinedRoom.onStateChange.once(() => resolve())),
       10_000, '空间已连接，但没有收到地图角色数据');
+    if (!isCurrentJoin() || room !== joinedRoom) { stopPlannedStream(); leaveConnection(joinedRoom); return; }
+    const clientPlugins = await pluginsReady;
     if (!isCurrentJoin() || room !== joinedRoom) { stopPlannedStream(); leaveConnection(joinedRoom); return; }
     const nativeRoom = room;
     interactions = createInteractions(room, undefined, {
@@ -826,6 +886,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
         showScreen('avatar-screen');
       },
       speaking: id => voice?.isSpeaking(id) ?? false,
+      plugins: clientPlugins,
     });
     stopInteractionEntries = interactions.onEntriesChanged(() => {
       syncWorldPromptVisibility();

@@ -1,5 +1,5 @@
 import type { Client } from '@colyseus/core';
-import type { ChatMessage, SpaceState, WorldMap, Zone, VoiceAnswer, VoiceEnd, VoiceIceCandidate, VoiceOffer, VoiceSignal } from '@impartation/shared';
+import type { ChatMessage, PluginEventMessage, SpaceState, WorldMap, Zone, VoiceAnswer, VoiceEnd, VoiceIceCandidate, VoiceOffer, VoiceSignal } from '@impartation/shared';
 import type { activeProfile } from '../identity.js';
 
 export type SpaceClient = Client<{ messages: {
@@ -8,6 +8,7 @@ export type SpaceClient = Client<{ messages: {
   voiceAnswer: VoiceSignal<VoiceAnswer>;
   voiceIceCandidate: VoiceSignal<VoiceIceCandidate>;
   voiceEnd: VoiceSignal<VoiceEnd>;
+  'plugin:event': PluginEventMessage;
 } }>;
 export type InteractionContext = {
   state: SpaceState;
