@@ -37,7 +37,7 @@ npm run validate:world -- --world ./world --plugins club-poll,jukebox
 
 | 插件 | 源码位置 | 地图类型 | 说明 |
 | --- | --- | --- | --- |
-| `club-poll` | [examples/plugins/club-poll](../examples/plugins/club-poll) | `clubPoll` | 活动室共享投票；演示中心弹窗、`plugin_kv` 持久化、多人同步与管理员发新投票 |
+| `club-poll` | [examples/plugins/club-poll](../examples/plugins/club-poll) | `clubPoll` | 活动室共享投票；演示物件锚定气泡、`plugin_kv` 持久化、多人同步与管理员发新投票 |
 | `jukebox` | [examples/plugins/jukebox](../examples/plugins/jukebox) | `jukebox` | 空间范围共享点唱机；演示 `assets/` 音频、`config.json`、`mountMap` / `onMapState`、私密区声学隔离与地图 BGM 交叉淡让 |
 
 `jukebox` 配置示例（`<WORLD_DIR>/plugins/jukebox/config.json`，音频文件放入同目录 `assets/`）：

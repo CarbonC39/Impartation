@@ -130,13 +130,8 @@
           <div class="map-topbar">
             <div class="hud-chip map-info"><strong id="map-world-name">阳光大厅</strong><span id="status" role="status" aria-live="polite">连接中…</span><span id="voice-status" role="status" aria-live="polite">语音已关闭</span></div>
             <div id="map-indicators" class="map-indicators" aria-label="当前状态"><span class="zone-entry-slot"><button id="attachment-clear" class="map-state-icon" type="button" aria-label="清除当前附着" title="清除当前附着" hidden disabled></button></span></div>
-            <div class="private-room-hud">
-              <button id="private-room-pill" class="secondary" type="button" aria-expanded="false" aria-controls="private-room-popover" hidden></button>
-              <section id="private-room-popover" class="panel" aria-label="私密房" hidden></section>
-            </div>
             <output id="pomodoro-pinned-hud" class="hud-chip" aria-label="固定番茄钟" aria-live="off" hidden></output>
             <div class="hud-buttons">
-              <button id="feel-lab-toggle" class="secondary" type="button" aria-expanded="false" aria-controls="feel-lab-panel">手感实验</button>
               <button id="focus-toggle" class="secondary" type="button" aria-pressed="false" title="专注免打扰">专注</button>
               <button id="zen-toggle" class="secondary" type="button" aria-pressed="false" title="极简挂机视角">挂机</button>
               <button id="map-navigation-toggle" class="secondary" type="button" aria-expanded="false" aria-controls="map-navigation-panel">地图</button>
@@ -144,57 +139,6 @@
               <button id="leave" class="secondary" type="button">离开</button>
             </div>
           </div>
-          <section id="feel-lab-panel" class="panel" aria-label="手感实验" hidden>
-            <div class="feel-lab-head">
-              <h2>交互手感实验</h2>
-              <p class="hint">实时切换对比，不满意随时还原</p>
-            </div>
-            <div class="feel-lab-group">
-              <h3 class="feel-lab-group-title">靠近提示</h3>
-              <label class="settings-field">靠近物件反馈
-                <select id="feel-approach-cue">
-                  <option value="hop">纯像素竖跳</option>
-                  <option value="dot">跳动像素点</option>
-                  <option value="hop-dot">竖跳和像素点</option>
-                  <option value="glow">像素描边</option>
-                  <option value="none">关闭</option>
-                </select>
-              </label>
-              <label class="feel-lab-check"><span>额外像素描边</span><input id="feel-extra-glow" type="checkbox"></label>
-              <label class="settings-field">世界提示形式
-                <select id="feel-prompt-style">
-                  <option value="caption">底边轻字幕</option>
-                  <option value="hover-only">仅悬停轻标签</option>
-                  <option value="hotspot">物体小触发点</option>
-                  <option value="none">关闭</option>
-                </select>
-              </label>
-              <label class="settings-field">防路过延迟
-                <select id="feel-dwell-ms">
-                  <option value="0">0 ms（立即）</option>
-                  <option value="80">80 ms</option>
-                  <option value="160">160 ms</option>
-                </select>
-              </label>
-              <label class="settings-field">离开缓冲距离
-                <select id="feel-leave-padding">
-                  <option value="0">0 格（无缓冲）</option>
-                  <option value="1.5">1.5 格</option>
-                  <option value="2.5">2.5 格</option>
-                </select>
-              </label>
-            </div>
-            <div class="feel-lab-group">
-              <h3 class="feel-lab-group-title">界面承载</h3>
-              <label class="settings-field">打开后界面
-                <select id="feel-surface-style">
-                  <option value="modern">可拖动窗口与工具栏</option>
-                  <option value="legacy-modal">旧版黑幕居中弹窗</option>
-                </select>
-              </label>
-            </div>
-            <button id="feel-reset" class="secondary" type="button">恢复默认</button>
-          </section>
           <button id="zen-exit" class="secondary zen-exit" type="button" aria-label="退出挂机视角">退出挂机</button>
           <section id="map-navigation-panel" class="panel map-navigation-panel" aria-label="地图导航" hidden>
             <h2>地图</h2>
@@ -293,7 +237,6 @@
             <p id="feature-status" role="status" aria-live="polite"></p>
             <p id="tool-status" class="map-action-status" role="status" aria-live="polite"></p>
           </div>
-          <div id="game-modal-host" class="game-modal-host" hidden></div>
           <div id="tool-backdrop" class="tv-backdrop" aria-hidden="true" hidden></div>
           <section id="tool-window" class="tv-window" role="dialog" aria-labelledby="tool-heading" hidden>
             <div class="tv-bar" id="tool-drag"><h2 id="tool-heading">网页工具</h2><span id="tool-links" class="tv-links"></span><button id="tool-stage-toggle" class="tv-toggle" type="button" aria-pressed="true">隐藏小人</button><button id="tool-close" class="tv-close" type="button" aria-label="关闭">✕</button></div>

@@ -1,9 +1,9 @@
 import type { Room } from '@colyseus/sdk';
 import type { InteractionResult, SpaceProtocol, Zone } from '@impartation/shared';
-import type { ModalControls, ModalHost, ModalSize } from '../overlay/modalHost';
-import type { SurfacePlacement } from '../overlay/surfaceHost';
-import type { InteractionSurfaces } from './surfaces';
-import type { InteractionHandler, ZoneEntry } from './dispatcher';
+import type { ModalControls, ModalSize } from '../overlay/modalHost';
+import type { SurfaceHost } from '../overlay/surfaceHost';
+import type { InteractionHandler } from './dispatcher';
+import { zoneAnchorBox } from './targeting';
 
 export function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -11,168 +11,98 @@ export function element<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
-export interface ModalInteractionConfig {
+interface PanelConfig {
   id: string;
-  label: string;
-  icon: string;
   title: string;
   panelId: string;
   size?: ModalSize;
-  modernPlacement?: SurfacePlacement;
 }
 
-export abstract class ModalInteraction implements InteractionHandler {
+export abstract class PanelInteraction implements InteractionHandler {
   protected current?: Zone;
   protected connected = true;
   protected pending = false;
-  protected disposed = false;
-  private open = false;
-  private mounted = false;
-  private modalControls?: ModalControls;
-  private entriesChangedListener = () => {};
+  private disposed = false;
+  private controls?: ModalControls;
   private readonly renderState = () => {
-    if (!this.disposed && this.mounted) {
-      this.render();
-    }
+    if (this.controls) this.render();
   };
 
   constructor(
     protected room: Room<SpaceProtocol>,
-    protected modalHost: ModalHost | InteractionSurfaces,
-    private config: ModalInteractionConfig,
+    protected surfaceHost: SurfaceHost,
+    private config: PanelConfig,
   ) {
     room.onStateChange(this.renderState);
   }
 
-  setZone(zone: Zone | undefined) {
-    const changed = this.current !== zone;
+  setZone(zone: Zone | undefined): void {
+    if (this.current === zone) return;
     this.current = zone;
-    if (!zone) {
-      this.open = false;
-      this.modalHost.close(this.config.id);
-    } else if (changed && this.mounted) {
-      this.setStatus('');
-      this.render();
-    }
-    this.entriesChanged();
+    this.surfaceHost.close(this.config.id);
   }
 
-  zoneEntries(): ZoneEntry[] {
-    return !this.disposed && this.current
-      ? [{
-          id: this.config.id,
-          label: this.config.label,
-          icon: this.config.icon,
-          panelId: this.config.panelId,
-          pressed: this.open,
-          disabled: !this.connected,
-        }]
-      : [];
+  activate(): boolean {
+    if (!this.current || !this.connected || this.disposed) return false;
+    if (!this.surfaceHost.close(this.config.id)) this.openPanel(this.current);
+    return true;
   }
 
-  activateZoneEntry(id: string) {
-    if (id !== this.config.id || !this.current || !this.connected || this.disposed) return;
-    if (this.open || this.modalHost.isOpen(this.config.id)) {
-      this.modalHost.close(this.config.id);
-    } else {
-      this.openModal();
-    }
-  }
-
-  onZoneEntriesChanged(listener: () => void) {
-    if (!this.disposed) this.entriesChangedListener = listener;
-  }
-
-  setConnected(value: boolean) {
+  setConnected(value: boolean): void {
     this.connected = value;
-    if (!value) {
-      this.open = false;
-      this.modalHost.close(this.config.id);
-    } else if (this.mounted) {
-      this.render();
-    }
-    this.entriesChanged();
+    if (!value) this.surfaceHost.close(this.config.id);
+    else this.renderState();
   }
 
-  dispose() {
+  dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.entriesChangedListener = () => {};
     this.room.onStateChange.remove(this.renderState);
     this.current = undefined;
-    this.open = false;
-    this.modalHost.close(this.config.id);
+    this.surfaceHost.close(this.config.id);
   }
 
   protected abstract mount(body: HTMLElement, controls: ModalControls): (() => void) | void;
   protected abstract render(): void;
 
-  protected entriesChanged() {
-    if (!this.disposed) this.entriesChangedListener();
-  }
-
-  protected setStatus(message: string) {
-    this.modalControls?.setStatus(message);
-  }
-
-  protected async run(request: () => Promise<InteractionResult>, onSuccess?: () => void) {
+  protected async run(request: () => Promise<InteractionResult>, onSuccess?: () => void): Promise<void> {
     if (!this.connected || this.pending || this.disposed || !this.current) return;
-    const zone = this.current;
+    const controls = this.controls;
     this.pending = true;
-    this.setStatus('');
-    if (this.mounted) this.render();
+    controls?.setStatus('');
+    this.renderState();
     try {
       const result = await request();
-      if (this.disposed || this.current !== zone) return;
-      this.setStatus(result.message);
-      if (result.ok) onSuccess?.();
-    } catch {
-      if (!this.disposed && this.current === zone) {
-        this.setStatus('操作失败，请检查连接后重试');
+      if (!this.disposed && this.controls === controls) {
+        controls?.setStatus(result.message);
+        if (result.ok) onSuccess?.();
       }
+    } catch {
+      controls?.setStatus('操作失败，请检查连接后重试');
     } finally {
       this.pending = false;
-      if (!this.disposed && this.mounted) this.render();
+      this.renderState();
     }
   }
 
-  private openModal() {
-    if (this.disposed || !this.connected || !this.current) return;
-    const zone = this.current;
-    this.modalHost.open({
-      id: this.config.id,
-      panelId: this.config.panelId,
-      title: this.config.title,
-      size: this.config.size ?? 'md',
+  private openPanel(zone: Zone): void {
+    this.surfaceHost.open({
+      ...this.config,
+      variant: 'window',
+      worldAnchor: zoneAnchorBox(zone),
+      zone,
       mount: (body, controls) => {
-        this.open = true;
-        this.mounted = true;
-        this.modalControls = controls;
-        let cleanup: (() => void) | void;
+        this.controls = controls;
+        const cleanup = this.mount(body, controls);
         try {
-          cleanup = this.mount(body, controls);
           this.render();
         } catch (error) {
-          this.open = false;
-          this.mounted = false;
-          this.modalControls = undefined;
+          cleanup?.();
           throw error;
         }
-        return () => {
-          this.mounted = false;
-          this.modalControls = undefined;
-          cleanup?.();
-        };
+        return cleanup;
       },
-      onClose: () => {
-        this.open = false;
-        this.mounted = false;
-        this.modalControls = undefined;
-        this.entriesChanged();
-      },
-    }, this.config.modernPlacement, zone);
-    this.entriesChanged();
+      onClose: () => { this.controls = undefined; },
+    });
   }
 }
-
-export { ModalInteraction as PanelInteraction };

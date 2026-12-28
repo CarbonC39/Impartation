@@ -1,8 +1,9 @@
 import type { Room } from '@colyseus/sdk';
 import type { SpaceProtocol, WorldMap, Zone } from '@impartation/shared';
-import type { ModalControls, ModalHost } from '../../overlay/modalHost';
-import type { InteractionSurfaces } from '../surfaces';
-import type { InteractionHandler, ZoneEntry } from '../dispatcher';
+import type { ModalControls } from '../../overlay/modalHost';
+import type { ToolWindow } from '../../overlay/toolWindow';
+import type { SurfaceHost } from '../../overlay/surfaceHost';
+import type { InteractionHandler } from '../dispatcher';
 
 // Display names for Tiled variant IDs; unknown IDs fall back to the raw name.
 const variantLabels: Record<string, string> = { computer: '电脑', book: '书本', 'drawing-board': '画板', empty: '空白' };
@@ -21,17 +22,14 @@ export class VariantSelectorInteraction implements InteractionHandler {
   private pending = false;
   private disposed = false;
   private contextKey?: string;
-  private open = false;
-  private lastEntrySignature = '';
-  private entriesChanged = () => {};
   private readonly renderState = () => this.render();
 
   constructor(
     private room: Room<SpaceProtocol>,
     private world: () => WorldMap | undefined,
-    private modalHost: ModalHost,
-    private surfaces?: InteractionSurfaces,
+    private surfaceHost: SurfaceHost,
     private pulsePlaced?: (targetId: string, variant: string) => void,
+    private toolWindow?: ToolWindow,
   ) {
     room.onStateChange(this.renderState);
     this.render();
@@ -43,24 +41,18 @@ export class VariantSelectorInteraction implements InteractionHandler {
       this.room.state.worldObjects.get(player.mapId)?.objects.get(item.id)?.occupiedBy === this.room.sessionId);
   }
 
-  private notifyEntriesIfChanged(hasSelector: boolean) {
-    const signature = `${hasSelector}:${this.open}:${this.connected}`;
-    if (signature !== this.lastEntrySignature) {
-      this.lastEntrySignature = signature;
-      this.entriesChanged();
-    }
-  }
-
-  private openModal() {
-    if (this.disposed || !this.connected || !this.selector()) return;
-    const modern = this.surfaces?.isModern() ?? false;
-    (this.surfaces ?? this.modalHost).open({
+  private openPanel(): void {
+    const selector = this.selector();
+    const desk = this.world()?.variantTargets.find(target => target.id === selector?.targetObjectId);
+    if (!desk || this.disposed || !this.connected) return;
+    this.surfaceHost.open({
+      variant: 'compact',
+      worldAnchor: desk,
       id: 'variant-selector',
       panelId: 'variant-selector-panel',
       title: '图块选择',
       size: 'sm',
       mount: (body, controls) => {
-        this.open = true;
         const doc = body.ownerDocument ?? document;
         const container = doc.createElement('div');
         container.id = 'variant-body';
@@ -75,7 +67,7 @@ export class VariantSelectorInteraction implements InteractionHandler {
         clear.id = 'variant-clear';
         clear.className = 'secondary';
         clear.type = 'button';
-        clear.textContent = modern ? '清空' : '清除';
+        clear.textContent = '清空';
 
         container.append(choices, clear);
         body.append(container);
@@ -101,29 +93,20 @@ export class VariantSelectorInteraction implements InteractionHandler {
           this.mountedView = undefined;
         };
       },
-      onClose: () => {
-        this.open = false;
-        this.mountedView = undefined;
-        this.notifyEntriesIfChanged(Boolean(!this.disposed && this.selector()));
-      },
-    }, { mode: 'toolbar' });
-    this.notifyEntriesIfChanged(true);
+    });
   }
 
   private render() {
     if (this.disposed) return;
     const selector = this.selector();
     const player = this.room.state?.players.get(this.room.sessionId);
-    const modern = this.surfaces?.isModern() ?? false;
-    const contextKey = selector && player?.connected && this.connected
-      ? JSON.stringify([player.mapId, selector.id, modern]) : undefined;
+    const contextKey = selector && player?.connected && this.connected && !this.toolWindow?.isOpen()
+      ? JSON.stringify([player.mapId, selector.id]) : undefined;
     if (this.contextKey !== contextKey) {
       this.contextKey = contextKey;
-      (this.surfaces ?? this.modalHost).close('variant-selector');
-      if (contextKey && modern) this.openModal();
+      this.surfaceHost.close('variant-selector');
+      if (contextKey) this.openPanel();
     }
-
-    this.notifyEntriesIfChanged(Boolean(selector));
 
     const view = this.mountedView;
     if (!selector || !player || !view) return;
@@ -166,8 +149,8 @@ export class VariantSelectorInteraction implements InteractionHandler {
     try {
       const result = await this.room.request('selectVariant', { selectorId: selector.id, variant });
       if (!this.disposed && this.contextKey === contextKey) {
-        this.mountedView?.controls.setStatus(variant && result.ok && this.surfaces?.isModern() ? '' : result.message);
-        if (variant && result.ok && this.surfaces?.isModern()) this.pulsePlaced?.(selector.targetObjectId, variant);
+        this.mountedView?.controls.setStatus(variant && result.ok ? '' : result.message);
+        if (variant && result.ok) this.pulsePlaced?.(selector.targetObjectId, variant);
       }
     } catch {
       if (!this.disposed && this.contextKey === contextKey) {
@@ -183,47 +166,21 @@ export class VariantSelectorInteraction implements InteractionHandler {
 
   refreshContext(): void { this.render(); }
 
-  zoneEntries(): ZoneEntry[] {
-    return !this.disposed && !this.surfaces?.isModern() && this.selector()
-      ? [{
-          id: 'variant-selector',
-          label: '图块选择',
-          icon: 'variant-selector',
-          panelId: 'variant-selector-panel',
-          pressed: this.open,
-          disabled: !this.connected,
-        }]
-      : [];
+  activate(): boolean {
+    if (!this.contextKey || !this.connected || this.disposed) return false;
+    if (!this.surfaceHost.close('variant-selector')) this.openPanel();
+    return true;
   }
 
-  activateZoneEntry(id: string) {
-    if (id !== 'variant-selector' || !this.selector() || !this.connected || this.disposed) return;
-    if (this.open || (this.surfaces ?? this.modalHost).isOpen('variant-selector')) {
-      (this.surfaces ?? this.modalHost).close('variant-selector');
-    } else {
-      this.openModal();
-    }
-  }
-
-  onZoneEntriesChanged(listener: () => void) {
-    if (!this.disposed) this.entriesChanged = listener;
-  }
-
-  setConnected(value: boolean) {
+  setConnected(value: boolean): void {
     this.connected = value;
-    if (!value) {
-      this.open = false;
-      (this.surfaces ?? this.modalHost).close('variant-selector');
-    }
     this.render();
   }
 
-  dispose() {
+  dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.entriesChanged = () => {};
     this.room.onStateChange.remove(this.renderState);
-    this.open = false;
-    (this.surfaces ?? this.modalHost).close('variant-selector');
+    this.surfaceHost.close('variant-selector');
   }
 }

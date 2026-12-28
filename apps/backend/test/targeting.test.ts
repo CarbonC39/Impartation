@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { polygonArea, type WorldMap, type Zone } from '@impartation/shared';
-import { FeelLabStore, approachCueModes, promptStyleModes } from '../../frontend/src/interactions/feelLab.js';
 import {
-  createTargets, distanceToArea, FocusTracker, primaryCandidate, zoneAnchorPoint, type TargetPlayer,
+  createTargets, distanceToArea, FocusTracker, primaryCandidate, zoneAnchorBox, type TargetPlayer,
 } from '../../frontend/src/interactions/targeting.js';
 
 const rect = { x: 16, y: 16, width: 16, height: 16 };
@@ -14,34 +13,6 @@ const lobby: WorldMap = {
 const compact: Zone = { ...rect, id: 'clipboard', kind: 'board', resourceId: 'notes', properties: {} };
 const large: Zone = { ...compact, id: 'focus-corner', kind: 'pomodoro', x: 0, y: 0, width: 120, height: 120 };
 const player: TargetPlayer = { x: 20, y: 25, facing: 'right', action: 'none' };
-const config = new FeelLabStore().get();
-
-test('feel settings default to instant hops and captions and recover retired preferences', () => {
-  const store = new FeelLabStore({
-    getItem: () => JSON.stringify({ approachCue: 'squash', dwellMs: 120, extraGlow: true, leavePaddingTiles: 2.5 }),
-    setItem: () => {},
-  });
-  assert.deepEqual(config, {
-    approachCue: 'hop', promptStyle: 'caption', dwellMs: 0, extraGlow: false,
-    leavePaddingTiles: 1.5, surfaceStyle: 'modern',
-  });
-  assert.deepEqual(store.get(), { ...config, extraGlow: true, leavePaddingTiles: 2.5 });
-  for (const approachCue of approachCueModes) {
-    store.update({ approachCue });
-    assert.equal(store.get().approachCue, approachCue);
-  }
-  for (const promptStyle of promptStyleModes) {
-    store.update({ promptStyle });
-    assert.equal(store.get().promptStyle, promptStyle);
-  }
-  for (const dwellMs of [0, 80, 160]) {
-    store.update({ dwellMs });
-    assert.equal(store.get().dwellMs, dwellMs);
-  }
-  store.reset();
-  assert.deepEqual(store.get(), config);
-});
-
 test('distanceToArea measures rectangle corners and polygon edges, including concave cutouts', () => {
   assert.equal(distanceToArea(rect, player), 0);
   assert.equal(distanceToArea(rect, { x: 13, y: 36 }), 5);
@@ -58,11 +29,14 @@ test('distanceToArea measures rectangle corners and polygon edges, including con
 test('compact props and reachable seats outrank large zones, with visual anchors and facing bias', () => {
   const prop = { ...compact, visual: { ...rect, x: 72, y: 50, gid: 156 } };
   const dock = { ...large, kind: 'privateArea', id: 'private-room' };
-  const candidates = createTargets({ ...lobby, zones: [large, dock, prop] });
+  const portal = { ...compact, kind: 'Portal', id: 'exit' };
+  const candidates = createTargets({ ...lobby, zones: [large, dock, prop, portal] });
   assert.equal(candidates.length, 2);
   assert.equal(primaryCandidate(candidates, player, 16)?.key, 'zone:clipboard');
-  assert.deepEqual(zoneAnchorPoint(prop), { x: 80, y: 50 });
-  assert.deepEqual(zoneAnchorPoint(large), { x: 60, y: 0 });
+  assert.deepEqual(zoneAnchorBox(prop), { x: 72, y: 50, width: 16, height: 16 });
+  assert.deepEqual(zoneAnchorBox(large), { x: 0, y: 0, width: 120, height: 120 });
+  assert.deepEqual(candidates[1]?.center, { x: 80, y: 58 });
+  assert.deepEqual(candidates[0]?.center, { x: 60, y: 60 });
 
   const overlap = createTargets({
     ...lobby, zones: [large, dock],
@@ -77,26 +51,45 @@ test('compact props and reachable seats outrank large zones, with visual anchors
   assert.equal(primaryCandidate(overlap, { ...player, x: 32, action: 'sit' }, 16)?.key, 'zone:focus-corner');
 });
 
-test('focus waits out dwell, ignores pass-throughs, and supports instant focus', () => {
+test('room controls are tier zero and seats anchor to the chair tile or desktop', () => {
+  const targets = createTargets({
+    ...lobby,
+    zones: [large, { ...large, id: 'control', kind: 'privateAreaControl' }],
+    actions: [{ kind: 'action', id: 'chair', action: 'sit', x: 20, y: 22, offsetX: 0, offsetY: 0 }],
+    selectors: [{
+      kind: 'variantSelector', id: '1', name: 'desk-chair', x: 40, y: 40, action: 'sit',
+      offsetX: 0, offsetY: 0, targetObjectId: '2', variants: ['empty'],
+    }],
+    variantTargets: [{ ...rect, id: '2', x: 64, y: 32, gid: 0, variants: { empty: 0 } }],
+  });
+  const control = targets.find(target => target.key === 'zone:control');
+  const chair = targets.find(target => target.key === 'seat:chair');
+  const desk = targets.find(target => target.key === 'seat:1');
+  assert.equal(control?.tier, 0);
+  assert.deepEqual(chair?.anchorBox, rect);
+  assert.deepEqual(chair?.center, { x: 24, y: 24 });
+  assert.equal(chair?.visualKey, undefined);
+  assert.deepEqual(desk?.anchorBox, { ...rect, x: 64, y: 32 });
+  assert.deepEqual(desk?.center, { x: 72, y: 40 });
+  assert.equal(desk?.visualKey, 'variant:2');
+});
+
+test('focus is immediate and clears as soon as a target is unreachable', () => {
   const targets = createTargets({ ...lobby, zones: [compact] });
   const tracker = new FocusTracker();
-  const update = (now: number, x = player.x, dwellMs = 80) =>
-    tracker.update(targets, { ...player, x }, 16, now, { ...config, dwellMs });
-  assert.equal(update(0).primaryTarget, undefined);
-  assert.equal(update(79).shouldBounceTarget, undefined);
-  assert.equal(update(80, 10).primaryTarget, undefined);
-  assert.equal(update(150).primaryTarget, undefined);
-  assert.equal(update(230).shouldBounceTarget, targets[0]);
-  assert.equal(update(231).shouldBounceTarget, undefined);
+  assert.deepEqual(tracker.update(targets, player, 16, 0),
+    { primaryTarget: targets[0], shouldBounceTarget: targets[0] });
+  assert.equal(tracker.update(targets, player, 16, 1).shouldBounceTarget, undefined);
+  assert.equal(tracker.update(targets, { ...player, x: 33 }, 16, 2).primaryTarget, undefined);
   tracker.reset();
-  assert.equal(update(300, player.x, config.dwellMs).shouldBounceTarget, targets[0]);
+  assert.equal(tracker.update(targets, player, 16, 3).shouldBounceTarget, targets[0]);
 });
 
 test('bounce hysteresis is per target and re-arms on distance or a sustained true exit', () => {
   const targets = createTargets({ ...lobby, zones: [compact, { ...compact, id: 'cup', x: 35 }] });
   const tracker = new FocusTracker();
   const update = (now: number, x: number) =>
-    tracker.update(targets, { ...player, x }, 16, now, { ...config, dwellMs: 0 });
+    tracker.update(targets, { ...player, x }, 16, now);
   assert.equal(update(0, 23).shouldBounceTarget?.key, 'zone:clipboard');
   assert.equal(update(20, 36).shouldBounceTarget?.key, 'zone:cup');
   assert.equal(update(40, 23).shouldBounceTarget, undefined);
@@ -107,6 +100,8 @@ test('bounce hysteresis is per target and re-arms on distance or a sustained tru
   update(1470, 34);
   update(2120, 34);
   assert.equal(update(2121, 23).shouldBounceTarget?.key, 'zone:clipboard');
-  update(2130, 57);
-  assert.equal(update(2140, 23).shouldBounceTarget?.key, 'zone:clipboard');
+  update(2130, 56); // Exactly 1.5 tiles past the right edge still counts as a short exit.
+  assert.equal(update(2140, 23).shouldBounceTarget, undefined);
+  update(2150, 57);
+  assert.equal(update(2160, 23).shouldBounceTarget?.key, 'zone:clipboard');
 });

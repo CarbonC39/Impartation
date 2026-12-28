@@ -1,8 +1,8 @@
 import type { Room } from '@colyseus/sdk';
 import { pomodoroDurationsFor, pomodoroModeSchema, type SpaceProtocol, type Zone } from '@impartation/shared';
-import type { ModalControls, ModalHost } from '../../overlay/modalHost';
-import { ModalInteraction } from '../panel';
-import type { InteractionSurfaces } from '../surfaces';
+import type { ModalControls } from '../../overlay/modalHost';
+import { PanelInteraction } from '../panel';
+import type { SurfaceHost } from '../../overlay/surfaceHost';
 
 interface MountedPomodoroView {
   status: HTMLParagraphElement;
@@ -17,7 +17,7 @@ interface MountedPomodoroView {
   pin?: HTMLButtonElement;
 }
 
-export class PomodoroInteraction extends ModalInteraction {
+export class PomodoroInteraction extends PanelInteraction {
   private mountedView?: MountedPomodoroView;
   private serverTime = 0;
   private lastServerTime?: number;
@@ -25,17 +25,13 @@ export class PomodoroInteraction extends ModalInteraction {
   private pinned?: Zone;
   private pinInterval?: ReturnType<typeof setInterval>;
 
-  constructor(room: Room<SpaceProtocol>, modalHost: ModalHost,
+  constructor(room: Room<SpaceProtocol>, surfaceHost: SurfaceHost,
     private readonly durationsByResource?: ReadonlyMap<string, ReturnType<typeof pomodoroDurationsFor>>,
-    private readonly surfaces?: InteractionSurfaces,
     private readonly hud?: HTMLElement) {
-    super(room, surfaces ?? modalHost, {
+    super(room, surfaceHost, {
       id: 'pomodoro',
-      label: '共享计时',
-      icon: 'pomodoro',
       title: '共享计时',
       panelId: 'pomodoro-panel',
-      modernPlacement: { mode: 'window' },
       size: 'sm',
     });
   }
@@ -116,7 +112,7 @@ export class PomodoroInteraction extends ModalInteraction {
       }, options);
     }
 
-    const pin = this.surfaces?.isModern() && this.hud
+    const pin = this.hud
       ? makeButton('pomodoro-pin-btn', 'secondary', '钉在角落') : undefined;
     if (pin) {
       controlsRow.append(pin);
@@ -140,10 +136,6 @@ export class PomodoroInteraction extends ModalInteraction {
   override dispose(): void {
     this.setPinned(undefined);
     super.dispose();
-  }
-
-  refreshContext(): void {
-    if (!this.surfaces?.isModern()) this.setPinned(undefined);
   }
 
   private setPinned(zone: Zone | undefined): void {

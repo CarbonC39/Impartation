@@ -732,3 +732,38 @@ test('board and pomodoro visuals resolve decorative tile objects and survive the
   setProperty(timer, 'visualObjectId', 92);
   assert.throws(() => parseWorldMap({ ...definition, layers }), /own decorative tile object/);
 });
+
+function mapWithPrivateControl(x: number, width: number, areaObjectId?: number) {
+  return mutate((_map, layers) => {
+    const zones = objects(layers[3]);
+    zones.push(
+      { id: 91, name: 'quiet-room', class: 'privateArea', x: 32, y: 32, width: 48, height: 48 },
+      { id: 92, name: 'study-room', class: 'privateArea', x: 80, y: 32, width: 48, height: 48 },
+      {
+        id: 93, name: 'room-control', class: 'privateAreaControl', x, y: 48, width, height: 16,
+        properties: [
+          ...(areaObjectId === undefined ? [] : [{ name: 'areaObjectId', type: 'object', value: areaObjectId }]),
+          { name: 'visualObjectId', type: 'object', value: 94 },
+        ],
+      },
+    );
+    layers[3].objects = zones;
+    layers.push({ name: 'props', type: 'objectgroup', objects: [{ id: 94, gid: 12, x, y: 48, width: 16, height: 16 }] });
+  });
+}
+
+test('private area controls resolve an explicit object ID or one overlapping room', () => {
+  const explicit = parseWorldMap(mapWithPrivateControl(64, 32, 92)).zones.find(zone => zone.id === 'room-control');
+  assert.equal(explicit?.resourceId, '92');
+  assert.deepEqual(explicit?.visual, { gid: 12, x: 64, y: 32, width: 16, height: 16 });
+  const automatic = parseWorldMap(mapWithPrivateControl(48, 16)).zones.find(zone => zone.id === 'room-control');
+  assert.equal(automatic?.resourceId, '91');
+});
+
+test('private area controls reject missing room references and invalid overlaps', () => {
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(48, 16, 999)), /areaObjectId/);
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(48, 16, 5)), /areaObjectId/);
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(80, 16, 91)), /must overlap its privateArea/);
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(144, 16)), /overlap exactly one privateArea/);
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(64, 32)), /overlap exactly one privateArea/);
+});

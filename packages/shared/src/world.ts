@@ -136,6 +136,9 @@ export function createBaseInteractionDefinitions(): InteractionRegistry<Interact
   } });
   definitions.register('wardrobe', { validate: zone => { z.object({}).parse(zone.properties); } });
   definitions.register('privateArea', { validate: zone => { z.object({}).parse(zone.properties); } });
+  definitions.register('privateAreaControl', { validate: zone => {
+    tiledIdSchema.optional().parse(zone.properties.areaObjectId);
+  } });
   definitions.register('Portal', { validate: zone => { portalPropertiesSchema.parse(zone.properties); } });
   definitions.register('attachment', { validate: zone => { attachmentSourcePropertiesSchema.parse(zone.properties); } });
   return definitions;
@@ -300,6 +303,21 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
   for (const [index, area] of privateAreas.entries()) for (const other of privateAreas.slice(index + 1)) {
     if (areasOverlap(area, other))
       throw new Error('Private areas must not overlap');
+  }
+  for (const zone of zones) {
+    if (zone.kind !== 'privateAreaControl') continue;
+    const areaObjectId = zone.properties.areaObjectId;
+    const matches = areaObjectId === undefined
+      ? privateAreas.filter(area => areasOverlap(area, zone))
+      : privateAreas.filter(area => area.id === String(areaObjectId));
+    const [area] = matches;
+    if (!area || matches.length !== 1) {
+      throw new Error(`Private area control "${zone.id}" must reference a privateArea by areaObjectId or overlap exactly one privateArea`);
+    }
+    if (!areasOverlap(area, zone)) {
+      throw new Error(`Private area control "${zone.id}" must overlap its privateArea "${area.id}"`);
+    }
+    zone.resourceId = area.id;
   }
   const world: WorldMap = {
     width: map.width * tileSize, height: map.height * tileSize, tileSize,

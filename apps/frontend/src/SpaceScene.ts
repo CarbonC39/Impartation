@@ -19,7 +19,7 @@ type ZoneSprite = {
 type PulseStyle = 'hop' | 'tap';
 type VisualPulse = {
   image: Phaser.GameObjects.Image; start: number; y: number;
-  style: PulseStyle; flash: boolean;
+  style: PulseStyle;
 };
 type PingDot = { x: number; y: number; start: number; still: boolean };
 type ChatBubble = { text: string; expiresAt: number };
@@ -28,7 +28,6 @@ export type SceneHooks = {
   connected(): boolean;
   zoneChanged(id: string): void;
   activate(): void;
-  onTargetHover?(target: TargetCandidate | undefined): void;
   onTargetClick?(target: TargetCandidate): void;
   canUsePointer?(): boolean;
   canTarget?(target: TargetCandidate): boolean;
@@ -61,8 +60,6 @@ export class SpaceScene extends Phaser.Scene {
   private pointer?: Point;
   private pulses = new Map<string, VisualPulse>();
   private placedPulse?: { id: string; variant: string; expires: number };
-  private highlightKey?: string;
-  private halo?: Phaser.GameObjects.Graphics;
   private pingGraphics?: Phaser.GameObjects.Graphics;
   private pingDots: PingDot[] = [];
   private motionPreference?: MediaQueryList;
@@ -181,7 +178,6 @@ export class SpaceScene extends Phaser.Scene {
       this.zoneVisuals.set(zone.id, { image, tileset, baseGid: gid, displayedGid: gid, animated, hidesWhenHeld });
     }
     this.motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    this.halo = this.add.graphics().setVisible(false);
     this.pingGraphics = this.add.graphics().setDepth(this.mapEntry.world.height + 2).setVisible(false);
     this.privateAreaMaskTexture = `private-area-mask:${this.mapEntry.id}:${++privateAreaMaskSequence}`;
     this.objectVisuals = new WorldObjectVisuals(this, this.mapEntry.world, tiles);
@@ -258,8 +254,6 @@ export class SpaceScene extends Phaser.Scene {
       this.sortedTiles = undefined;
       this.pulses.clear();
       this.placedPulse = undefined;
-      this.halo?.destroy();
-      this.halo = undefined;
       this.pingGraphics?.destroy();
       this.pingGraphics = undefined;
       this.pingDots = [];
@@ -487,30 +481,22 @@ export class SpaceScene extends Phaser.Scene {
     this.placedPulse = { id, variant, expires: this.animationElapsed + 1500 };
   }
 
-  pulseTarget(key: string, style: PulseStyle): void {
+  pulseTarget(key: string, style: PulseStyle): boolean {
     const image = this.targetImage(key);
-    if (!image?.visible) return;
+    if (!image?.visible) return false;
+    if (this.motionPreference?.matches) return true;
     const previous = this.pulses.get(key);
     if (previous) this.restorePulse(previous);
-    this.pulses.set(key, {
-      image, style, start: this.animationElapsed, y: image.y,
-      flash: this.motionPreference?.matches ?? false,
-    });
+    this.pulses.set(key, { image, style, start: this.animationElapsed, y: image.y });
+    return true;
   }
 
-  triggerPingDot(anchor: Point): void {
+  triggerPingDot(center: Point): void {
     this.pingDots.push({
-      x: Math.round(anchor.x), y: Math.round(anchor.y) - 3,
+      x: Math.round(center.x) - 2, y: Math.round(center.y) - 2,
       start: this.animationElapsed, still: this.motionPreference?.matches ?? false,
     });
     this.updatePingDots();
-  }
-
-  setHighlightedTarget(key: string | undefined, showGlow: boolean): void {
-    const next = showGlow ? key : undefined;
-    if (next === this.highlightKey) return;
-    this.highlightKey = next;
-    this.drawHighlight();
   }
 
   private targetImage(key: string): Phaser.GameObjects.Image | undefined {
@@ -524,17 +510,16 @@ export class SpaceScene extends Phaser.Scene {
 
   private updatePulses(): void {
     for (const [key, pulse] of this.pulses) {
-      const { image, flash, style, y } = pulse;
-      const duration = flash || style === 'tap' ? 120 : 170;
+      const { image, style, y } = pulse;
+      const duration = style === 'tap' ? 120 : 170;
       const t = (this.animationElapsed - pulse.start) / duration;
       if (t >= 1 || !image.visible) {
         this.restorePulse(pulse);
         this.pulses.delete(key);
-      } else if (!flash) {
+      } else {
         image.setY(Math.round(y - Math.sin(t * Math.PI) * (style === 'hop' ? 3 : 2)));
       }
     }
-    this.drawHighlight();
   }
 
   private updatePingDots(): void {
@@ -545,32 +530,18 @@ export class SpaceScene extends Phaser.Scene {
       const t = (this.animationElapsed - dot.start) / (dot.still ? 140 : 320);
       if (t >= 1) return false;
       const lift = dot.still ? 0 : Math.round(4 * Math.sin(t * Math.PI / 2));
-      const alpha = dot.still ? 1 : Math.min(1, (1 - t) * 2);
+      const alpha = dot.still ? 1 - t : Math.min(1, (1 - t) * 2);
       const { x } = dot;
       const y = dot.y - lift;
-      graphics.fillStyle(0x504457, alpha).fillRect(x - 1, y, 3, 1).fillRect(x, y - 1, 1, 3);
-      graphics.fillStyle(0xfff8d2, alpha).fillRect(x, y, 1, 1);
+      graphics.fillStyle(0x1c162b, 0.35 * alpha)
+        .fillRect(x - 1, y, 6, 1).fillRect(x - 1, y + 4, 6, 1)
+        .fillRect(x - 1, y + 1, 1, 3).fillRect(x + 4, y + 1, 1, 3);
+      graphics.fillStyle(0xffffff, alpha)
+        .fillRect(x, y, 4, 1).fillRect(x, y + 3, 4, 1)
+        .fillRect(x, y + 1, 1, 2).fillRect(x + 3, y + 1, 1, 2);
       return true;
     });
     graphics.setVisible(this.pingDots.length > 0);
-  }
-
-  private drawHighlight(): void {
-    const halo = this.halo;
-    if (!halo) return;
-    const flash = [...this.pulses.values()].find(pulse => pulse.flash && pulse.image.visible);
-    const image = flash?.image ?? (this.highlightKey && this.targetImage(this.highlightKey));
-    if (!image || !image.visible) {
-      halo.setVisible(false);
-      return;
-    }
-    const x = Math.round(image.x - image.displayWidth / 2) - 1;
-    const y = Math.round(image.y - image.displayHeight) - 1;
-    const w = Math.round(image.displayWidth) + 2;
-    const h = Math.round(image.displayHeight) + 2;
-    const strength = flash ? 1 - (this.animationElapsed - flash.start) / 120 : 1;
-    halo.clear().setDepth(image.depth - 0.01).setVisible(true);
-    halo.lineStyle(1, 0xfff8d2, 0.85 * strength).strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
   }
 
   private canUsePointer(): boolean {
@@ -592,7 +563,6 @@ export class SpaceScene extends Phaser.Scene {
     if (hit === this.hover) return;
     this.hover = hit;
     canvas.style.cursor = hit ? 'pointer' : '';
-    this.hooks.onTargetHover?.(hit);
   }
 
   private hitTarget(point: Point): TargetCandidate | undefined {
@@ -604,7 +574,8 @@ export class SpaceScene extends Phaser.Scene {
     let variantDepth = -Infinity;
     for (const target of this.targets) {
       if (this.hooks.canTarget && !this.hooks.canTarget(target)) continue;
-      if (target.kind === 'seat' && !seatHit && contains(target.tile, point.x, point.y)) seatHit = target;
+      if (target.kind === 'seat' && !seatHit &&
+          (contains(target.tile, point.x, point.y) || contains(target.anchorBox, point.x, point.y))) seatHit = target;
       if (target.kind === 'zone' && contains(target.zone, point.x, point.y) &&
           (!areaHit || target.tier < areaHit.tier || (target.tier === areaHit.tier && target.key < areaHit.key))) areaHit = target;
       const image = target.visualKey && this.targetImage(target.visualKey);
