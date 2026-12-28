@@ -5,19 +5,22 @@ import { registerServerInteractions } from './registry.js';
 import { createPrivateAreaInteraction } from './privateArea/handler.js';
 import { createVariantSelectorInteraction } from './variantSelector/handler.js';
 import { createActionInteraction, type ActionContext } from './action/handler.js';
-import type { SpaceClient } from './context.js';
+import type { PlayfulInteraction, SpaceClient } from './context.js';
 import { createAttachmentInteraction } from './attachment/handler.js';
 
-export function createInteractions(context: ActionContext & { privateAreaIdleMs?: number; throttleVariant(client: SpaceClient): string | undefined }) {
+export function createInteractions(context: ActionContext & {
+  privateAreaIdleMs?: number;
+  throttlePlayful(client: SpaceClient, interaction: PlayfulInteraction): string | undefined;
+}) {
   const access = createPrivateAreaInteraction(context, context.privateAreaIdleMs);
   const composed = { ...context, access };
   return { ...registerServerInteractions({
     board: createBoardInteraction(context),
     pomodoro: createPomodoroInteraction(context),
     Portal: createPortalInteraction(composed),
-    action: createActionInteraction(composed),
-    variantSelector: createVariantSelectorInteraction({ ...context, throttle: context.throttleVariant }),
+    action: createActionInteraction({ ...composed, throttle: client => context.throttlePlayful(client, 'activateAction') }),
+    variantSelector: createVariantSelectorInteraction({ ...context, throttle: client => context.throttlePlayful(client, 'selectVariant') }),
     privateArea: access,
-    attachment: createAttachmentInteraction(context),
+    attachment: createAttachmentInteraction({ ...context, throttle: client => context.throttlePlayful(client, 'takeAttachment') }),
   }), access };
 }

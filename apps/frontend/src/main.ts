@@ -39,6 +39,7 @@ import { SceneHost } from './game/sceneHost';
 import { WorldOverlayHost } from './overlay/worldOverlayHost';
 import { ModalHost } from './overlay/modalHost';
 import { SurfaceHost } from './overlay/surfaceHost';
+import { bindFloatingDrag } from './overlay/floatingDrag';
 import { InputRouter } from './overlay/inputRouter';
 import { ToolStage } from './overlay/toolStage';
 import { ToolWindow } from './overlay/toolWindow';
@@ -866,7 +867,7 @@ function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined
     const inZone = zones.includes(activeZone);
     const padding = feelLab.get().leavePaddingTiles * entry.world.tileSize;
     if (!canRetain || (!inZone && (toolWindow.isOpen() || padding === 0 || distanceToArea(activeZone, player) > padding))) {
-      surfaceHost.close(undefined, canRetain && !toolWindow.isOpen());
+      surfaceHost.close();
     } else if (!inZone) {
       // Keep the shell mounted during the exit buffer. Exact reach still gates activation and server requests.
       surfaceZones = [...zones, activeZone];
@@ -879,10 +880,11 @@ function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined
   const targets = scene.targets.filter(target => target.kind === 'seat' || interactions?.supportsZone(target.zone));
   const focus = focusTracker.update(targets, player, entry.world.tileSize, performance.now(), config);
   primaryTarget = focus.primaryTarget;
-  const motion = config.approachCue;
-  const bounceKey = focus.shouldBounceTarget?.visualKey;
-  if (bounceKey && (motion === 'hop' || motion === 'squash')) scene.pulseTarget(bounceKey, motion);
-  scene.setHighlightedTarget(primaryTarget?.visualKey, config.extraGlow || motion === 'glow');
+  const cue = config.approachCue;
+  const approached = focus.shouldBounceTarget;
+  if (approached?.visualKey && (cue === 'hop' || cue === 'hop-dot')) scene.pulseTarget(approached.visualKey, 'hop');
+  if (approached && (cue === 'dot' || cue === 'hop-dot')) scene.triggerPingDot(approached.anchor);
+  scene.setHighlightedTarget(primaryTarget?.visualKey, config.extraGlow || cue === 'glow');
 }
 
 function activateTarget(target: TargetCandidate, whisperIfDistant = true): boolean {
@@ -931,7 +933,10 @@ const modalHost = new ModalHost(element('game-modal-host'), {
     syncWorldPromptVisibility();
   },
 });
-const surfaceHost = new SurfaceHost(worldOverlayHost, element('interaction-drawer-host'));
+const surfaceHost = new SurfaceHost(element('interaction-window-host'), {
+  toolbarDock: element('voice-dock'),
+  beforeWindowOpen: closeInteractionPanels,
+});
 const interactionSurfaces = new InteractionSurfaces(feelLab, modalHost, surfaceHost);
 surfaceHost.onStateChange(() => {
   const zone = interactionSurfaces.activeZone();
@@ -993,17 +998,7 @@ const inputRouter = new InputRouter({
   closeAuxiliaryLayers: () => {
     if (emoteAutocomplete.close()) return true;
     if (emotePicker.close()) return true;
-    let closed = closeFeelLabPanel();
-    if (!settingsPanel.hidden) {
-      settingsPanel.hidden = true;
-      settingsToggle.setAttribute('aria-expanded', 'false');
-      closed = true;
-    }
-    if (!mapNavigationPanel.hidden) {
-      mapNavigationPanel.hidden = true;
-      mapNavigationToggle.setAttribute('aria-expanded', 'false');
-      closed = true;
-    }
+    let closed = closeInteractionPanels();
     if (!closed && zenMode) {
       setZenMode(false);
       closed = true;
@@ -1020,6 +1015,8 @@ const inputRouter = new InputRouter({
 });
 const feelLabToggle = element<HTMLButtonElement>('feel-lab-toggle');
 const feelLabPanel = element('feel-lab-panel');
+const feelLabDrag = bindFloatingDrag(feelLabPanel, feelLabPanel.querySelector<HTMLElement>('.feel-lab-head')!,
+  (size, viewport) => ({ x: viewport.width - size.width - 16, y: 76 }));
 const feelApproach = element<HTMLSelectElement>('feel-approach-cue');
 const feelExtraGlow = element<HTMLInputElement>('feel-extra-glow');
 const feelPrompt = element<HTMLSelectElement>('feel-prompt-style');
@@ -1030,9 +1027,19 @@ let displayedSurfaceStyle = feelLab.get().surfaceStyle;
 
 function closeFeelLabPanel(): boolean {
   if (feelLabPanel.hidden) return false;
+  feelLabDrag.cancel();
   feelLabPanel.hidden = true;
   feelLabToggle.setAttribute('aria-expanded', 'false');
   return true;
+}
+
+function closeInteractionPanels(): boolean {
+  const closed = closeFeelLabPanel() || !settingsPanel.hidden || !mapNavigationPanel.hidden;
+  settingsPanel.hidden = true;
+  settingsToggle.setAttribute('aria-expanded', 'false');
+  mapNavigationPanel.hidden = true;
+  mapNavigationToggle.setAttribute('aria-expanded', 'false');
+  return closed;
 }
 
 function renderFeelLab(config: Readonly<FeelLabConfig>): void {
@@ -1055,6 +1062,7 @@ function renderFeelLab(config: Readonly<FeelLabConfig>): void {
 feelLabToggle.addEventListener('click', () => {
   if (!closeFeelLabPanel()) {
     feelLabPanel.hidden = false;
+    feelLabDrag.reclamp();
     feelLabToggle.setAttribute('aria-expanded', 'true');
   }
   feelLabToggle.blur();

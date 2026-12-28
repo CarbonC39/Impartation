@@ -22,9 +22,9 @@ export function distanceToArea(area: Area, point: Point): number {
   return distance;
 }
 
-export function zoneAnchorPoint(zone: Zone): { x: number; y: number; topY: number } {
+export function zoneAnchorPoint(zone: Zone): Point {
   const bounds = zone.visual ?? zone;
-  return { x: bounds.x + bounds.width / 2, y: bounds.y, topY: bounds.y };
+  return { x: bounds.x + bounds.width / 2, y: bounds.y };
 }
 
 export const zoneVisualKey = (id: string) => `zone:${id}`;

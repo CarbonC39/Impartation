@@ -303,7 +303,7 @@ body.zen-mode #world-hotspot,
 body.zen-mode #world-hover-tag,
 body.zen-mode #world-whisper,
 body.zen-mode #private-room-popover,
-body.zen-mode #interaction-drawer-host { display: none !important; }
+body.zen-mode #interaction-window-host { display: none !important; }
 #status:empty, #feature-status:empty, #tool-status:empty, #variant-status:empty { display: none; }
 #status { color: var(--ink2); overflow-wrap: anywhere; }
 #voice-status { color: var(--ink2); overflow-wrap: anywhere; }
@@ -814,12 +814,12 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
 .connection-card { display: grid; gap: 16px; width: min(100%, 480px); padding: 24px; }
 .connection-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 
-/* Interaction Feel Sandbox — modern cozy translucent surfaces */
+/* Interaction feel settings */
 #feel-lab-toggle[aria-expanded="true"] { background: var(--sel); color: var(--sel-ink); }
 #feel-lab-panel {
   position: fixed;
   top: 76px;
-  right: 16px;
+  left: max(8px, calc(100vw - 308px));
   z-index: 12;
   display: flex;
   flex-direction: column;
@@ -829,12 +829,9 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   overflow-y: auto;
   padding: 16px;
   border-radius: 14px;
-  background: color-mix(in srgb, var(--panel) 90%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid color-mix(in srgb, var(--line) 38%, transparent);
-  box-shadow: 0 14px 36px color-mix(in srgb, var(--drop) 48%, #17162228), 0 2px 6px #17162212;
-  animation: feel-drawer-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--px-sm);
 }
 .feel-lab-head { display: flex; flex-direction: column; gap: 3px; }
 .feel-lab-head h2 { font-size: 15px; line-height: 1.3; letter-spacing: .01em; }
@@ -1088,6 +1085,7 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   transform: translateX(-50%) translateY(-1px);
   background: rgb(22 19 32 / 0.58);
 }
+body:has(#interaction-window-host:not([hidden]) .interaction-surface-toolbar) #world-caption { bottom: 154px; }
 #world-caption:active:not(:disabled) { transform: translateX(-50%) translateY(0); }
 #world-caption:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 #world-caption kbd {
@@ -1178,51 +1176,27 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   animation: feel-whisper-in 160ms ease-out;
 }
 
-/* Modern non-modal Drawer & Popover surfaces */
-#interaction-drawer-host {
-  position: fixed;
-  top: 76px;
-  right: 16px;
-  z-index: 10;
-  width: min(356px, calc(100vw - 24px));
-}
+/* Non-modal interaction surfaces */
 .interaction-surface {
+  position: fixed;
+  z-index: 10;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: min(68dvh, 620px);
+  max-height: min(68dvh, 620px, calc(100dvh - 16px));
   padding: 14px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid color-mix(in srgb, var(--line) 36%, transparent);
-  box-shadow: 0 14px 36px color-mix(in srgb, var(--drop) 44%, #17162222), 0 2px 6px #17162210;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--px-sm);
   color: var(--ink);
 }
-.interaction-surface-popover {
-  z-index: 2;
-  max-width: min(380px, calc(100vw - 16px));
-  overflow: visible;
-  animation: feel-popover-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.interaction-surface-popover::after {
-  content: '';
-  position: absolute;
-  bottom: -5px;
-  left: 50%;
-  width: 9px;
-  height: 9px;
-  background: color-mix(in srgb, var(--panel) 90%, transparent);
-  border-right: 1px solid color-mix(in srgb, var(--line) 36%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 36%, transparent);
-  transform: translateX(-50%) rotate(45deg);
-  pointer-events: none;
-}
-.interaction-surface-drawer {
+.interaction-surface-window {
+  width: min(356px, calc(100vw - 16px));
   overflow: hidden;
-  animation: feel-drawer-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.floating-drag-handle { cursor: grab; touch-action: none; user-select: none; }
+.floating-drag-handle.is-dragging { cursor: grabbing; }
 .interaction-surface-body {
   flex: 1;
   min-height: 0;
@@ -1311,7 +1285,7 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
 .interaction-surface-body button:active:not(:disabled) { transform: scale(.98); }
 .interaction-surface-body button.primary { border-color: color-mix(in srgb, var(--line) 36%, transparent); }
 
-/* Board drawer rhythm */
+/* Board content */
 .interaction-surface #board-body { display: flex; flex-direction: column; gap: 12px; }
 .interaction-surface #board-notes {
   list-style: none;
@@ -1377,24 +1351,30 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   border-color: color-mix(in srgb, var(--line) 48%, transparent);
 }
 
-/* Seated desk ultra-compact micro-bar tray */
-.interaction-surface-popover:has(#variant-body) {
-  padding: 5px 6px;
-  gap: 4px;
-  border-radius: 999px;
+/* Seated desk toolbar */
+.interaction-surface-toolbar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 6px;
+  width: max-content;
   max-width: min(440px, calc(100vw - 16px));
   align-items: center;
+  padding: 4px 6px;
 }
-.interaction-surface-popover:has(#variant-body):has(> p[role="status"]:not([hidden])) {
-  border-radius: 16px;
-  padding: 6px 8px;
+.interaction-toolbar-grip {
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  min-height: 32px;
+  color: var(--ink2);
 }
-.interaction-surface-popover:has(#variant-body) .interaction-surface-body {
-  overflow: visible;
-  gap: 0;
+.interaction-surface-toolbar > p[role="status"] { grid-column: 2; }
+.interaction-surface-toolbar .interaction-surface-body {
+  overflow-x: auto;
 }
 .interaction-surface #variant-body {
   display: inline-flex;
+  width: max-content;
   flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
@@ -1460,8 +1440,6 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
 .interaction-surface #variant-clear:disabled { opacity: .42; }
 
 /* Calm micro-motion keyframes */
-@keyframes feel-drawer-in { from { opacity: 0; transform: translateX(8px); } }
-@keyframes feel-popover-in { from { opacity: 0; } }
 @keyframes feel-caption-in { from { opacity: 0; transform: translateX(-50%) translateY(4px); } }
 @keyframes feel-tag-in { from { opacity: 0; } }
 @keyframes feel-whisper-in { from { opacity: 0; } }
@@ -1470,9 +1448,6 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   75%, 100% { transform: scale(1.85); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .interaction-surface-drawer,
-  .interaction-surface-popover,
-  #feel-lab-panel,
   #private-room-popover,
   #world-caption,
   #world-hover-tag,

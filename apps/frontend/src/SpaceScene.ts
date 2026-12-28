@@ -8,6 +8,7 @@ import { cameraZoom } from './cameraZoom';
 import { tiledLayerLayout } from './tiledLayerLayout';
 import { YSortedTiles } from './ySortedTiles';
 import { createTargets, variantVisualKey, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
+import { isEditableTarget } from './overlay/inputRouter';
 
 type PlayerVisual = { sprite: Phaser.GameObjects.Sprite; cameraAnchor: Phaser.GameObjects.Zone; layers: Phaser.GameObjects.Sprite[]; attachment: Phaser.GameObjects.Sprite; status: CharacterStatus;
   groundX: number; groundY: number; animation: string; elapsed: number };
@@ -15,11 +16,12 @@ type ZoneSprite = {
   image: Phaser.GameObjects.Image; tileset: Phaser.Tilemaps.Tileset;
   baseGid: number; displayedGid: number; animated: boolean; hidesWhenHeld: boolean;
 };
-type PulseStyle = 'hop' | 'squash' | 'tap';
+type PulseStyle = 'hop' | 'tap';
 type VisualPulse = {
-  image: Phaser.GameObjects.Image; start: number; y: number; scaleX: number; scaleY: number;
+  image: Phaser.GameObjects.Image; start: number; y: number;
   style: PulseStyle; flash: boolean;
 };
+type PingDot = { x: number; y: number; start: number; still: boolean };
 type ChatBubble = { text: string; expiresAt: number };
 export type PlayerOverlayAnchor = { x: number; y: number; hasStatusRow: boolean };
 export type SceneHooks = {
@@ -61,6 +63,8 @@ export class SpaceScene extends Phaser.Scene {
   private placedPulse?: { id: string; variant: string; expires: number };
   private highlightKey?: string;
   private halo?: Phaser.GameObjects.Graphics;
+  private pingGraphics?: Phaser.GameObjects.Graphics;
+  private pingDots: PingDot[] = [];
   private motionPreference?: MediaQueryList;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private inputElapsed = 0;
@@ -178,6 +182,7 @@ export class SpaceScene extends Phaser.Scene {
     }
     this.motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.halo = this.add.graphics().setVisible(false);
+    this.pingGraphics = this.add.graphics().setDepth(this.mapEntry.world.height + 2).setVisible(false);
     this.privateAreaMaskTexture = `private-area-mask:${this.mapEntry.id}:${++privateAreaMaskSequence}`;
     this.objectVisuals = new WorldObjectVisuals(this, this.mapEntry.world, tiles);
     this.cameras.main.setBounds(0, 0, this.mapEntry.world.width, this.mapEntry.world.height);
@@ -189,9 +194,9 @@ export class SpaceScene extends Phaser.Scene {
     this.cameras.main.on(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, syncViewport);
     this.scale.on(Phaser.Scale.Events.RESIZE, syncViewport);
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,E', false) as Record<string, Phaser.Input.Keyboard.Key>;
-    const onActivateKeyDown = (_key: Phaser.Input.Keyboard.Key, event?: KeyboardEvent) => {
-      if (this.tornDown) return;
-      if (event && (event.repeat || event.ctrlKey || event.metaKey || event.altKey)) return;
+    const onActivateKeyDown = (_key: Phaser.Input.Keyboard.Key, event: KeyboardEvent) => {
+      if (this.tornDown || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+          isEditableTarget(event.target)) return;
       if (this.readKeyboardGate()) this.pendingActivate = true;
     };
     this.keys.E!.on(Phaser.Input.Keyboard.Events.DOWN, onActivateKeyDown);
@@ -214,10 +219,9 @@ export class SpaceScene extends Phaser.Scene {
     }, pointerOptions);
     canvas.addEventListener('pointerup', event => {
       updatePointer(event);
-      if (event.button === 0 && press?.id === event.pointerId && this.hover && this.canUsePointer()) {
-        this.hooks.onTargetClick?.(this.hover);
-      }
+      const clicked = event.button === 0 && press?.id === event.pointerId ? this.hover : undefined;
       press = undefined;
+      if (clicked && this.canUsePointer()) this.hooks.onTargetClick?.(clicked);
     }, pointerOptions);
     const clearPointer = () => {
       press = undefined;
@@ -227,6 +231,7 @@ export class SpaceScene extends Phaser.Scene {
     canvas.addEventListener('pointerleave', clearPointer, pointerOptions);
     canvas.addEventListener('pointercancel', clearPointer, pointerOptions);
     const stop = () => {
+      this.pendingActivate = false;
       if (this.hooks.connected() && this.room.connection.isOpen) {
         this.room.send('input', { x: 0, y: 0 });
         this.lastInput = ZERO_INPUT;
@@ -255,6 +260,9 @@ export class SpaceScene extends Phaser.Scene {
       this.placedPulse = undefined;
       this.halo?.destroy();
       this.halo = undefined;
+      this.pingGraphics?.destroy();
+      this.pingGraphics = undefined;
+      this.pingDots = [];
       for (const visual of this.zoneVisuals.values()) visual.image.destroy();
       this.zoneVisuals.clear();
       for (const sprite of this.sprites.values()) {
@@ -305,7 +313,12 @@ export class SpaceScene extends Phaser.Scene {
     this.inputElapsed = 0;
   }
   update(time: number, delta: number) {
+    // The gated keydown event is the only activation source. Drain Phaser's raw edge every frame.
+    Phaser.Input.Keyboard.JustDown(this.keys.E);
+    const activatePressed = this.pendingActivate;
+    this.pendingActivate = false;
     this.animationElapsed += delta;
+    this.updatePingDots();
     this.sortedTiles?.update(this.animationElapsed);
     for (const { tile, gid, tileset } of this.canvasTiles) tile.index = tileset.getAnimatedTileId(gid, this.animationElapsed) ?? gid;
     const players = this.room.state?.players;
@@ -431,8 +444,6 @@ export class SpaceScene extends Phaser.Scene {
     const zoneId = ownPlayer?.mapId === this.mapEntry.id ? ownPlayer.zoneId : '';
     this.hooks.zoneChanged(zoneId);
     this.updatePrivateAreaMask(ownPlayer?.mapId === this.mapEntry.id ? ownPlayer.privateAreaId : '', delta);
-    const activatePressed = this.pendingActivate || Phaser.Input.Keyboard.JustDown(this.keys.E);
-    this.pendingActivate = false;
     // Never queue movement during automatic reconnection.
     if (!this.hooks.connected() || !ownPlayer?.connected || ownPlayer.mapId !== this.mapEntry.id || !this.room.connection.isOpen) {
       this.lastInput = '';
@@ -482,9 +493,17 @@ export class SpaceScene extends Phaser.Scene {
     const previous = this.pulses.get(key);
     if (previous) this.restorePulse(previous);
     this.pulses.set(key, {
-      image, style, start: this.animationElapsed, y: image.y, scaleX: image.scaleX, scaleY: image.scaleY,
+      image, style, start: this.animationElapsed, y: image.y,
       flash: this.motionPreference?.matches ?? false,
     });
+  }
+
+  triggerPingDot(anchor: Point): void {
+    this.pingDots.push({
+      x: Math.round(anchor.x), y: Math.round(anchor.y) - 3,
+      start: this.animationElapsed, still: this.motionPreference?.matches ?? false,
+    });
+    this.updatePingDots();
   }
 
   setHighlightedTarget(key: string | undefined, showGlow: boolean): void {
@@ -500,35 +519,40 @@ export class SpaceScene extends Phaser.Scene {
   }
 
   private restorePulse(pulse: VisualPulse): void {
-    pulse.image.setY(pulse.y).setScale(pulse.scaleX, pulse.scaleY);
+    pulse.image.setY(pulse.y);
   }
 
   private updatePulses(): void {
     for (const [key, pulse] of this.pulses) {
-      const { image, flash, style, y, scaleX, scaleY } = pulse;
-      const duration = flash || style === 'tap' ? 120 : style === 'hop' ? 200 : 220;
+      const { image, flash, style, y } = pulse;
+      const duration = flash || style === 'tap' ? 120 : 170;
       const t = (this.animationElapsed - pulse.start) / duration;
       if (t >= 1 || !image.visible) {
         this.restorePulse(pulse);
         this.pulses.delete(key);
       } else if (!flash) {
-        if (style === 'squash') {
-          const frames = [[0, 1, 1, 0], [0.24, 1.07, 0.93, 0], [0.54, 0.96, 1.05, 1.5], [1, 1, 1, 0]] as const;
-          for (let i = 1; i < frames.length; i++) {
-            const [end, sx, sy, lift] = frames[i]!;
-            if (t > end) continue;
-            const [start, px, py, plift] = frames[i - 1]!;
-            const phase = (1 - Math.cos(Math.PI * (t - start) / (end - start))) / 2;
-            image.setScale(scaleX * Phaser.Math.Linear(px, sx, phase), scaleY * Phaser.Math.Linear(py, sy, phase));
-            image.setY(y - Phaser.Math.Linear(plift, lift, phase) * this.characterScale);
-            break;
-          }
-        } else {
-          image.setY(y - Math.sin(t * Math.PI) * (style === 'hop' ? 2.5 : 1.5) * this.characterScale);
-        }
+        image.setY(Math.round(y - Math.sin(t * Math.PI) * (style === 'hop' ? 3 : 2)));
       }
     }
     this.drawHighlight();
+  }
+
+  private updatePingDots(): void {
+    const graphics = this.pingGraphics;
+    if (!graphics || (!this.pingDots.length && !graphics.visible)) return;
+    graphics.clear();
+    this.pingDots = this.pingDots.filter(dot => {
+      const t = (this.animationElapsed - dot.start) / (dot.still ? 140 : 320);
+      if (t >= 1) return false;
+      const lift = dot.still ? 0 : Math.round(4 * Math.sin(t * Math.PI / 2));
+      const alpha = dot.still ? 1 : Math.min(1, (1 - t) * 2);
+      const { x } = dot;
+      const y = dot.y - lift;
+      graphics.fillStyle(0x504457, alpha).fillRect(x - 1, y, 3, 1).fillRect(x, y - 1, 1, 3);
+      graphics.fillStyle(0xfff8d2, alpha).fillRect(x, y, 1, 1);
+      return true;
+    });
+    graphics.setVisible(this.pingDots.length > 0);
   }
 
   private drawHighlight(): void {
@@ -546,8 +570,7 @@ export class SpaceScene extends Phaser.Scene {
     const h = Math.round(image.displayHeight) + 2;
     const strength = flash ? 1 - (this.animationElapsed - flash.start) / 120 : 1;
     halo.clear().setDepth(image.depth - 0.01).setVisible(true);
-    halo.fillStyle(0xfff8d2, 0.42 * strength).fillRoundedRect(x - 1, y - 1, w + 2, h + 2, 3);
-    halo.lineStyle(1, 0xfff8d2, 0.7 * strength).strokeRoundedRect(x + 0.5, y + 0.5, w - 1, h - 1, 2);
+    halo.lineStyle(1, 0xfff8d2, 0.85 * strength).strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
   }
 
   private canUsePointer(): boolean {

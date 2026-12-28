@@ -54,12 +54,6 @@ export class VariantSelectorInteraction implements InteractionHandler {
   private openModal() {
     if (this.disposed || !this.connected || !this.selector()) return;
     const modern = this.surfaces?.isModern() ?? false;
-    const selector = this.selector();
-    const desk = modern && this.world()?.variantTargets.find(target => target.id === selector?.targetObjectId);
-    const placement = desk ? {
-      mode: 'popover' as const, chromeFree: true,
-      anchor: { worldX: desk.x + desk.width / 2, worldY: desk.y },
-    } : undefined;
     (this.surfaces ?? this.modalHost).open({
       id: 'variant-selector',
       panelId: 'variant-selector-panel',
@@ -112,7 +106,7 @@ export class VariantSelectorInteraction implements InteractionHandler {
         this.mountedView = undefined;
         this.notifyEntriesIfChanged(Boolean(!this.disposed && this.selector()));
       },
-    }, placement);
+    }, { mode: 'toolbar' });
     this.notifyEntriesIfChanged(true);
   }
 

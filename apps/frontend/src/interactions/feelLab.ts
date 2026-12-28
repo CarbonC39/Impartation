@@ -1,6 +1,10 @@
-export type ApproachCueMode = 'hop' | 'squash' | 'glow' | 'none';
-export type PromptStyleMode = 'caption' | 'hotspot' | 'hover-only';
-export type SurfaceStyleMode = 'modern' | 'legacy-modal';
+export const approachCueModes = ['hop', 'dot', 'hop-dot', 'glow', 'none'] as const;
+export const promptStyleModes = ['caption', 'hover-only', 'hotspot', 'none'] as const;
+export const surfaceStyleModes = ['modern', 'legacy-modal'] as const;
+
+export type ApproachCueMode = typeof approachCueModes[number];
+export type PromptStyleMode = typeof promptStyleModes[number];
+export type SurfaceStyleMode = typeof surfaceStyleModes[number];
 
 export interface FeelLabConfig {
   approachCue: ApproachCueMode;
@@ -14,12 +18,8 @@ export interface FeelLabConfig {
 const storageKey = 'virtual-workspace-feel-lab';
 const defaults: Readonly<FeelLabConfig> = Object.freeze({
   approachCue: 'hop', extraGlow: false, promptStyle: 'caption',
-  dwellMs: 120, leavePaddingTiles: 1.5, surfaceStyle: 'modern',
+  dwellMs: 0, leavePaddingTiles: 1.5, surfaceStyle: 'modern',
 });
-
-export const approachCueModes = ['none', 'hop', 'squash', 'glow'] as const;
-export const promptStyleModes = ['caption', 'hotspot', 'hover-only'] as const;
-export const surfaceStyleModes = ['modern', 'legacy-modal'] as const;
 
 function choice<T>(value: unknown, options: readonly T[], fallback: T): T {
   return options.find(option => option === value) ?? fallback;
@@ -31,7 +31,7 @@ function readConfig(value: unknown, fallback: Readonly<FeelLabConfig>): FeelLabC
     approachCue: choice(input.approachCue, approachCueModes, fallback.approachCue),
     extraGlow: typeof input.extraGlow === 'boolean' ? input.extraGlow : fallback.extraGlow,
     promptStyle: choice(input.promptStyle, promptStyleModes, fallback.promptStyle),
-    dwellMs: choice(input.dwellMs, [0, 120, 200], fallback.dwellMs),
+    dwellMs: choice(input.dwellMs, [0, 80, 160], fallback.dwellMs),
     leavePaddingTiles: choice(input.leavePaddingTiles, [0, 1.5, 2.5], fallback.leavePaddingTiles),
     surfaceStyle: choice(input.surfaceStyle, surfaceStyleModes, fallback.surfaceStyle),
   };

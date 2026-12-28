@@ -3,6 +3,7 @@ import type { SpaceProtocol, SpaceState, WorldMap, Zone } from '@impartation/sha
 import type { activeProfile } from '../identity.js';
 
 export type SpaceClient = Client<{ messages: SpaceProtocol['~client']['~messages'] }>;
+export type PlayfulInteraction = 'takeAttachment' | 'activateAction' | 'selectVariant';
 export type InteractionContext = {
   state: SpaceState;
   worlds: WorldMap[];

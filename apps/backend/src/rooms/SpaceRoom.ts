@@ -8,7 +8,7 @@ import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSc
   type PlayerStatusInput, type PluginRequest, type PluginResponse, type InteractionResult } from '@impartation/shared';
 import { worldRegistry, worlds as allMaps } from '../world.js';
 import { createInteractions } from '../interactions/index.js';
-import type { SpaceClient } from '../interactions/context.js';
+import type { PlayfulInteraction, SpaceClient } from '../interactions/context.js';
 import { activeProfile, ensureProfile, identityFromHeaders, identityEvents, type Identity } from '../identity.js';
 import { db } from '../db.js';
 import { config, voiceConfig } from '../config.js';
@@ -22,6 +22,12 @@ import { PluginRoomHost } from '../plugins/room-host.js';
 
 const STATUS_BURST = 10;
 const STATUS_REFILL_MS = 100;
+const PLAYFUL_BURST = 4;
+const PLAYFUL_REFILL_MS = 250;
+const INTERACTION_COOLDOWN_MS = 500;
+const INTERACTION_RATE_MESSAGE = '操作过快，请稍后重试';
+
+type TokenBuckets = Map<string, { tokens: number; updatedAt: number }>;
 
 export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; metadata: { spaceId: string } }> {
   state = new SpaceState();
@@ -46,10 +52,14 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private commandCursor = 0;
   private movementInputs = new Map<string, MovementInput & { receivedAt: number }>();
   private lastChat = new Map<string, number>();
-  private statusRates = new Map<string, { tokens: number; updatedAt: number }>();
+  private statusRates: TokenBuckets = new Map();
   private typingUntil = new Map<string, number>();
   private lastInteraction = new Map<string, number>();
-  private lastVariantChange = new Map<string, number>();
+  private playfulRates: Record<PlayfulInteraction, TokenBuckets> = {
+    takeAttachment: new Map(),
+    activateAction: new Map(),
+    selectVariant: new Map(),
+  };
   private readonly presenceTracker = new PresenceTracker({
     emit: (event, excludeSessionId) => {
       for (const client of this.clients) {
@@ -78,7 +88,9 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     },
     onPositionChanged: sessionId => this.pluginHost?.syncPlayerSubscriptions(sessionId),
     throttle: client => this.throttleInteraction(client),
-    throttleVariant: client => this.throttleInteraction(client, this.lastVariantChange, 180),
+    throttlePlayful: (client, interaction) =>
+      this.takeRateToken(this.playfulRates[interaction], client.sessionId, PLAYFUL_BURST, PLAYFUL_REFILL_MS)
+        ? undefined : INTERACTION_RATE_MESSAGE,
   });
 
   // Matchmaking normally skips full rooms before instance onAuth can run. Free the
@@ -287,11 +299,15 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   }
 
   private allowStatusUpdate(sessionId: string) {
+    return this.takeRateToken(this.statusRates, sessionId, STATUS_BURST, STATUS_REFILL_MS);
+  }
+
+  private takeRateToken(buckets: TokenBuckets, sessionId: string, burst: number, refillMs: number): boolean {
     const now = this.clock.currentTime;
-    const rate = this.statusRates.get(sessionId);
-    const tokens = rate ? Math.min(STATUS_BURST, rate.tokens + (now - rate.updatedAt) / STATUS_REFILL_MS) : STATUS_BURST;
+    const rate = buckets.get(sessionId);
+    const tokens = rate ? Math.min(burst, rate.tokens + (now - rate.updatedAt) / refillMs) : burst;
     if (tokens < 1) return false;
-    this.statusRates.set(sessionId, { tokens: tokens - 1, updatedAt: now });
+    buckets.set(sessionId, { tokens: tokens - 1, updatedAt: now });
     return true;
   }
 
@@ -311,10 +327,10 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     return this.throttleInteraction(client);
   }
 
-  private throttleInteraction(client: SpaceClient, lastRequest = this.lastInteraction, cooldownMs = 500): string | undefined {
+  private throttleInteraction(client: SpaceClient): string | undefined {
     const now = Date.now();
-    if (now - (lastRequest.get(client.sessionId) ?? 0) < cooldownMs) return '操作过快，请稍后重试';
-    lastRequest.set(client.sessionId, now);
+    if (now - (this.lastInteraction.get(client.sessionId) ?? 0) < INTERACTION_COOLDOWN_MS) return INTERACTION_RATE_MESSAGE;
+    this.lastInteraction.set(client.sessionId, now);
   }
 
   onCreate(options: { spaceId: string }) {
@@ -501,7 +517,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.statusRates.delete(sessionId);
     this.typingUntil.delete(sessionId);
     this.lastInteraction.delete(sessionId);
-    this.lastVariantChange.delete(sessionId);
+    for (const buckets of Object.values(this.playfulRates)) buckets.delete(sessionId);
     this.connectionGenerations.delete(sessionId);
     spaceQueue.seatChanged(this.state.spaceId, SpaceRoom.isAvailable(this.state.spaceId));
   }

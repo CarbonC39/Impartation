@@ -153,25 +153,27 @@
               <h3 class="feel-lab-group-title">靠近提示</h3>
               <label class="settings-field">靠近物件反馈
                 <select id="feel-approach-cue">
-                  <option value="none">无动效</option>
                   <option value="hop">纯像素竖跳</option>
-                  <option value="squash">微微 Q 弹</option>
-                  <option value="glow">仅柔和微光</option>
+                  <option value="dot">跳动像素点</option>
+                  <option value="hop-dot">竖跳和像素点</option>
+                  <option value="glow">像素描边</option>
+                  <option value="none">关闭</option>
                 </select>
               </label>
-              <label class="feel-lab-check"><span>额外叠加微光</span><input id="feel-extra-glow" type="checkbox"></label>
+              <label class="feel-lab-check"><span>额外像素描边</span><input id="feel-extra-glow" type="checkbox"></label>
               <label class="settings-field">世界提示形式
                 <select id="feel-prompt-style">
                   <option value="caption">底边轻字幕</option>
-                  <option value="hotspot">物体小触发点</option>
                   <option value="hover-only">仅悬停轻标签</option>
+                  <option value="hotspot">物体小触发点</option>
+                  <option value="none">关闭</option>
                 </select>
               </label>
               <label class="settings-field">防路过延迟
                 <select id="feel-dwell-ms">
                   <option value="0">0 ms（立即）</option>
-                  <option value="120">120 ms</option>
-                  <option value="200">200 ms</option>
+                  <option value="80">80 ms</option>
+                  <option value="160">160 ms</option>
                 </select>
               </label>
               <label class="settings-field">离开缓冲距离
@@ -186,7 +188,7 @@
               <h3 class="feel-lab-group-title">界面承载</h3>
               <label class="settings-field">打开后界面
                 <select id="feel-surface-style">
-                  <option value="modern">无黑幕轻浮层与侧栏</option>
+                  <option value="modern">可拖动窗口与工具栏</option>
                   <option value="legacy-modal">旧版黑幕居中弹窗</option>
                 </select>
               </label>
@@ -203,8 +205,8 @@
           <section id="emote-picker" class="panel emote-picker" aria-label="表情选择" hidden></section>
           <div id="emote-autocomplete" class="panel emote-autocomplete" role="listbox" aria-label="表情补全" hidden></div>
           <button id="world-caption" type="button" hidden><kbd>E</kbd> <span></span></button>
-          <aside id="interaction-drawer-host" hidden></aside>
-          <div class="map-dock" role="toolbar" aria-label="语音">
+          <div id="interaction-window-host" hidden></div>
+          <div id="voice-dock" class="map-dock" role="toolbar" aria-label="语音">
             <!-- Speaker and mic icons: pixelarticons (MIT, © 2019 Gerrit Halfmann), https://github.com/halfmage/pixelarticons -->
             <button id="sound-toggle" class="secondary icon-button state-icon" type="button" aria-pressed="true" aria-label="关闭声音" title="关闭声音"><svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M11 22H9v-2H7v-2h2V6H7V4h2V2h2v20Zm8 0h-6v-2h6v2Zm2-2h-2v-2h2v2ZM7 18H5v-2h2v2Zm10 0h-4v-2h4v2Zm6 0h-2V6h2v12ZM5 10H3v4h2v2H1V8h4v2Zm14 6h-2V8h2v8Zm-4-2h-2v-4h2v4ZM7 8H5V6h2v2Zm10 0h-4V6h4v2Zm4-2h-2V4h2v2Zm-2-2h-6V2h6v2Z"/></svg><svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M13 22h-2v-2H9v-2h2V6H9V4h2V2h2v20Zm-4-4H7v-2h2v2Zm-2-8H5v4h2v2H3V8h4v2Zm10.001 5.224h-2v-2H17v-2h-1.999v-2h2v2H19v2h-1.999v2Zm3.999 0h-2v-2h2v2Zm0-4h-2v-2h2v2ZM9 8H7V6h2v2Z"/></svg></button>
             <button id="voice-mic" class="secondary icon-button state-icon" type="button" aria-pressed="false" aria-label="开启麦克风" title="开启麦克风" disabled><svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M10 2h4v2h-4zM8 4h2v10H8zm2 10h4v2h-4zm4-10h2v10h-2zM4 10h2v6H4zm2 6h2v2H6zm2 2h8v2H8zm8-2h2v2h-2zm2-6h2v6h-2zm-7 10h2v2h-2z"/></svg><svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M10 2h4v2h-4zM8 8h2v6H8zm2 6h4v2h-4zm4-10h2v6h-2zM4 10h2v6H4zm2 6h2v2H6zm2 2h8v2H8zm8-2h2v2h-2zm-2-2h2v2h-2zm-2-2h2v2h-2zm-2-2h2v2h-2zM8 8h2v2H8zM6 6h2v2H6zM4 4h2v2H4zM2 2h2v2H2zm16 16h2v2h-2zm2 2h2v2h-2zm-2-10h2v4h-2zm-7 10h2v2h-2z"/></svg></button>

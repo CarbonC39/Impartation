@@ -26,7 +26,7 @@ Create `<WORLD_DIR>/plugins/web/config.json` inside your world directory (no plu
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `url` | HTTP(S) URL | Required | Target opened in the browser; must not contain a username or password |
-| `mode` | `external` / `embed` | `external` | Open via centered link card (new tab) or embed in the host `ToolWindow` |
+| `mode` | `external` / `embed` | `external` | Open via a link card (new tab) or embed in the host `ToolWindow` |
 | `manualExternalOpen` | boolean | `false` | In embed mode, also show a manual link to open a new tab |
 | `allowSameOrigin` | boolean | `false` | Add `allow-same-origin` permission only for **cross-origin** self-hosted services |
 
@@ -34,7 +34,7 @@ Restart the backend after changing the configuration, or validate statically wit
 
 ## Opening behavior
 
-- `external` opens the URL in a new tab after the player clicks the entry, with `noopener noreferrer`.
+- `external` shows a link card in a draggable window. Clicking the link opens the URL in a new tab with `noopener noreferrer`.
 - `embed` creates a sandboxed iframe only after the player clicks the entry. The iframe is removed when the player leaves the area, disconnects, or closes the window. Default sandbox permissions are `allow-scripts allow-forms allow-popups`; the referrer policy is `no-referrer`.
 - `manualExternalOpen: true` only provides an extra link. It does not detect iframe load failures or automatically switch to a new tab.
 - `allowSameOrigin: true` applies only to `embed`. Enable it only for trusted self-hosted services; combined with scripts, it weakens iframe isolation.

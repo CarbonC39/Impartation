@@ -18,7 +18,7 @@ export interface ModalInteractionConfig {
   title: string;
   panelId: string;
   size?: ModalSize;
-  modernPlacement?: (zone: Zone) => SurfacePlacement;
+  modernPlacement?: SurfacePlacement;
 }
 
 export abstract class ModalInteraction implements InteractionHandler {
@@ -170,7 +170,7 @@ export abstract class ModalInteraction implements InteractionHandler {
         this.modalControls = undefined;
         this.entriesChanged();
       },
-    }, this.config.modernPlacement?.(zone), zone);
+    }, this.config.modernPlacement, zone);
     this.entriesChanged();
   }
 }

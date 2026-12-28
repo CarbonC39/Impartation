@@ -2,7 +2,6 @@ import type { Zone } from '@impartation/shared';
 import type { ModalHost, ModalOpenOptions } from '../overlay/modalHost';
 import type { SurfaceHost, SurfacePlacement } from '../overlay/surfaceHost';
 import type { FeelLabStore } from './feelLab';
-import { zoneAnchorPoint } from './targeting';
 
 /** Keeps the existing handler mount/cleanup contract across both experiment modes. */
 export class InteractionSurfaces {
@@ -19,8 +18,15 @@ export class InteractionSurfaces {
       return;
     }
     this.modal.close();
+    this.surface.close();
     this.context = zone ? { zone, id: options.id } : undefined;
-    this.surface.open({ ...options, ...placement });
+    this.surface.open({
+      ...options, ...placement,
+      onClose: () => {
+        this.context = undefined;
+        options.onClose?.();
+      },
+    });
   }
 
   activeZone(): Zone | undefined {
@@ -38,9 +44,4 @@ export class InteractionSurfaces {
     if (this.surface.isOpen(id)) this.surface.setSuppressed(suppressed);
     if (this.modal.isOpen(id)) this.modal.setSuppressed(suppressed);
   }
-}
-
-export function zonePopover(zone: Zone): SurfacePlacement {
-  const anchor = zoneAnchorPoint(zone);
-  return { mode: 'popover', anchor: { worldX: anchor.x, worldY: anchor.topY } };
 }

@@ -2,7 +2,7 @@ import type { Room } from '@colyseus/sdk';
 import { pomodoroDurationsFor, pomodoroModeSchema, type SpaceProtocol, type Zone } from '@impartation/shared';
 import type { ModalControls, ModalHost } from '../../overlay/modalHost';
 import { ModalInteraction } from '../panel';
-import { zonePopover, type InteractionSurfaces } from '../surfaces';
+import type { InteractionSurfaces } from '../surfaces';
 
 interface MountedPomodoroView {
   status: HTMLParagraphElement;
@@ -35,7 +35,7 @@ export class PomodoroInteraction extends ModalInteraction {
       icon: 'pomodoro',
       title: '共享计时',
       panelId: 'pomodoro-panel',
-      modernPlacement: zonePopover,
+      modernPlacement: { mode: 'window' },
       size: 'sm',
     });
   }

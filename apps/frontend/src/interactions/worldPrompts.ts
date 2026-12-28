@@ -23,7 +23,7 @@ export class WorldPrompts {
   private readonly hotspotLabel: HTMLElement;
   private readonly hoverTag: HTMLElement;
   private readonly whisper: HTMLElement;
-  private actionTarget?: TargetCandidate;
+  private captionTarget?: TargetCandidate;
   private hoverTarget?: TargetCandidate;
   private hotspotTarget?: TargetCandidate;
   private whisperTimer?: ReturnType<typeof setTimeout>;
@@ -41,9 +41,13 @@ export class WorldPrompts {
     this.whisper = doc.createElement('span');
     this.whisper.id = 'world-whisper';
     this.whisper.setAttribute('role', 'status');
-    for (const button of [caption, this.hotspot]) button.addEventListener('click', () => {
-      if (this.actionTarget) activate(this.actionTarget);
-      button.blur();
+    caption.addEventListener('click', () => {
+      if (this.captionTarget) activate(this.captionTarget);
+      caption.blur();
+    });
+    this.hotspot.addEventListener('click', () => {
+      if (this.hotspotTarget) activate(this.hotspotTarget);
+      this.hotspot.blur();
     });
   }
 
@@ -51,6 +55,7 @@ export class WorldPrompts {
     const captionTarget = style === 'caption' ? primary : undefined;
     const hotspotTarget = style === 'hotspot' ? primary : undefined;
     const hoverTarget = style === 'hover-only' ? hover : undefined;
+    this.captionTarget = captionTarget;
     this.caption.hidden = !captionTarget;
     if (captionTarget) {
       const label = labelFor(captionTarget);
@@ -67,7 +72,6 @@ export class WorldPrompts {
         this.overlays.removeAnchor(this.hotspot.id);
       }
     }
-    this.actionTarget = captionTarget ?? hotspotTarget;
     if (hoverTarget !== this.hoverTarget) {
       this.hoverTarget = hoverTarget;
       if (hoverTarget) {

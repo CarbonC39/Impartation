@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
 import { Client, type Room } from '@colyseus/sdk';
 import { matchMaker } from '@colyseus/core';
-import { ATTACHMENTS, DEFAULT_APPEARANCE, PRIVATE_AREA_IDLE_MS, attachmentSourceKey, type SpaceProtocol } from '@impartation/shared';
+import { ATTACHMENTS, DEFAULT_APPEARANCE, PRIVATE_AREA_IDLE_MS, attachmentSourceKey, type InteractionResult, type SpaceProtocol } from '@impartation/shared';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'workspace-interactions-'));
@@ -49,6 +49,8 @@ const makeMap = () => ({
         properties: props({ mode: 'single-unique', attachmentIds: 'party-crown' }) },
       { id: 52, name: 'food', class: 'attachment', x: 96, y: 96, width: 24, height: 24,
         properties: props({ mode: 'multiple-unlimited-random', attachmentIds: 'cookie,grape,guava,cheese,ham' }) },
+      { id: 60, name: 'board', class: 'board', x: 56, y: 56, width: 16, height: 16,
+        properties: props({ resourceId: 'desk-notes' }) },
     ] },
   ],
 });
@@ -87,6 +89,62 @@ async function until(predicate: () => boolean, timeout = 3000) {
 }
 const pause = () => delay(510);
 function roomFor(client: Room<SpaceProtocol>) { return harness.getRoomById<SpaceRoom>(client.roomId); }
+
+const throttled = { ok: false, message: '操作过快，请稍后重试' };
+
+test('attachments, actions and desk variants accept independent bursts and limit floods', async () => {
+  const client = await connect('Alice');
+  const player = roomFor(client).state.players.get(client.sessionId)!;
+  const take = () => client.request('takeAttachment', { sourceId: 'drink' });
+  const sit = () => client.request('activateAction', { action: 'sit' });
+  const select = (variant: string | null) => client.request('selectVariant', { selectorId: '20', variant });
+  const assertSuccess = (result: InteractionResult) => assert.equal(result.ok, true, result.message);
+  const assertFloodLimited = async (request: () => Promise<InteractionResult>) => {
+    const results = await Promise.all(Array.from({ length: 12 }, () => request()));
+    assert.ok(results.some(result => !result.ok), 'flood should exhaust the bucket');
+    for (const result of results) if (!result.ok) assert.deepEqual(result, throttled);
+  };
+
+  Object.assign(player, { x: 40, y: 104 });
+  const attachments = await Promise.all(Array.from({ length: 4 }, take));
+  attachments.forEach(assertSuccess);
+  await assertFloodLimited(take);
+
+  Object.assign(player, { x: 64, y: 68, facing: 'up' });
+  assertSuccess(await client.request('boardPost', { resourceId: 'desk-notes', text: 'Ready' }));
+  for (let i = 0; i < 4; i++) {
+    assertSuccess(await sit());
+    assert.equal(player.actionTargetId, '20');
+    if (i < 3) {
+      assertSuccess(await client.request('cancelAction', {}));
+      player.y = 68;
+    }
+  }
+  await assertFloodLimited(sit);
+  for (const variant of ['book', 'computer', 'drawing-board', null]) assertSuccess(await select(variant));
+  await assertFloodLimited(() => select('book'));
+
+  await delay(275);
+  assertSuccess(await select('computer'));
+});
+
+test('board posts and portals still share the 500 ms cooldown', async () => {
+  const client = await connect('Alice');
+  const player = roomFor(client).state.players.get(client.sessionId)!;
+  const post = () => client.request('boardPost', { resourceId: 'desk-notes', text: 'Note' });
+  const portal = () => client.request('portal', { zoneId: 'door' });
+  Object.assign(player, { x: 64, y: 64 });
+  assert.equal((await post()).ok, true);
+  assert.deepEqual(await post(), throttled);
+  Object.assign(player, { x: 280, y: 40 });
+  assert.deepEqual(await portal(), throttled);
+  assert.equal(player.mapId, 'home');
+  await pause();
+  assert.equal((await portal()).ok, true);
+  assert.equal(player.mapId, 'studio');
+  Object.assign(player, { x: 64, y: 64 });
+  assert.deepEqual(await post(), throttled);
+});
 
 test('attachments replace without changing actions; unique claims are released and random sources stay available', async () => {
   const alice = await connect('Alice'); const bob = await connect('Bob');
@@ -202,8 +260,8 @@ test('an explicit sit selects the requested overlapping chair and checks reach a
   assert.deepEqual([a.actionTargetId, a.facing], ['22', 'down']);
   assert.equal((await alice.request('selectVariant', { selectorId: '22', variant: null })).ok, true,
     'sitting should not rate-limit the first desk choice');
-  assert.equal((await alice.request('selectVariant', { selectorId: '22', variant: 'book' })).ok, false,
-    'rapid desk changes still have a server rate limit');
+  assert.equal((await alice.request('selectVariant', { selectorId: '22', variant: 'book' })).ok, true,
+    'rapid desk changes fit within the burst budget');
   b.x = 79; b.y = 68;
   assert.equal((await bob.request('activateAction', { action: 'sit', anchorId: '22' })).ok, false);
   assert.equal((await bob.request('activateAction', { action: 'sit', anchorId: '20' })).ok, true);

@@ -26,7 +26,7 @@
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `url` | HTTP(S) URL | 必填 | 浏览器打开的目标地址；不能包含用户名或密码 |
-| `mode` | `external` / `embed` | `external` | 居中链接卡片（新标签页打开），或在宿主窗口中嵌入 |
+| `mode` | `external` / `embed` | `external` | 链接卡片（新标签页打开），或在宿主窗口中嵌入 |
 | `manualExternalOpen` | boolean | `false` | `embed` 打开后，在窗口顶栏额外显示手动新标签页链接 |
 | `allowSameOrigin` | boolean | `false` | 仅为**跨源**自托管服务的 `embed` iframe 增加 `allow-same-origin` |
 
@@ -34,7 +34,7 @@
 
 ## 打开方式与安全边界
 
-- `external`（默认）：玩家按 `E` 或点击头顶浮标后，打开居中**链接卡片弹窗**展示目标域名与隐私说明，由玩家主动点击在新标签页打开（设置 `noopener noreferrer`）。
+- `external`（默认）：玩家按 `E` 或点击互动提示后，打开**链接卡片**展示目标域名与隐私说明，由玩家主动点击在新标签页打开（设置 `noopener noreferrer`）。
 - `embed`：玩家触发入口后，在宿主级可拖动/可缩放的 `ToolWindow` 中创建 sandbox iframe，并在 `ToolStage` 桌台显示同区域、同私密区受众的共同查看者（由服务端权威提供并隔离私密区）。离开区域、切图、断开连接或关闭窗口时会移除 iframe 并释放桌台席位。
 - 默认沙盒权限为 `allow-scripts allow-forms allow-popups`，`referrerPolicy` 为 `no-referrer`。
 - `manualExternalOpen: true` 只提供额外链接，不监测 iframe 是否加载失败，也不会自动切换到新标签页。

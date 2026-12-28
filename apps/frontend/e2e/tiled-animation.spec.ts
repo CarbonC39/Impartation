@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type Phaser from 'phaser';
 import type { WorldRegistry } from '@impartation/shared';
 import type { SpaceScene } from '../src/SpaceScene';
@@ -210,7 +210,7 @@ async function expectLayerOrdering(page: Page) {
   }
 }
 
-async function selectAnimatedVariant(page: Page) {
+async function sitAtAnimatedDesk(page: Page) {
   await page.locator('#game canvas').focus();
   await page.keyboard.down('s');
   try {
@@ -221,10 +221,15 @@ async function selectAnimatedVariant(page: Page) {
   } finally { await page.keyboard.up('s'); }
   await expect.poll(() => page.evaluate(() => (window as RenderingWindow).sceneUnderTest?.['room'].state.players
     .get((window as RenderingWindow).sceneUnderTest!['room'].sessionId)?.motion)).toBe('idle');
-  await page.evaluate(async () => {
+  const sat = await page.evaluate(async () => {
     const scene = (window as RenderingWindow).sceneUnderTest!;
-    await scene['room'].request('activateAction', { action: 'sit' });
+    return scene['room'].request('activateAction', { action: 'sit' });
   });
+  expect(sat.ok).toBe(true);
+}
+
+async function selectAnimatedVariant(page: Page) {
+  await sitAtAnimatedDesk(page);
   await page.locator('#zone-entries').getByRole('button', { name: '图块选择', exact: true }).click();
   await expect(page.locator('#variant-selector-panel')).toBeVisible();
   await page.waitForTimeout(550);
@@ -235,9 +240,121 @@ async function selectAnimatedVariant(page: Page) {
   })).toBe('computer');
 }
 
+async function dragBy(page: Page, handle: Locator, x: number, y: number) {
+  await expect(handle).toBeVisible();
+  const bounds = (await handle.boundingBox())!;
+  const start = { x: bounds.x + 8, y: bounds.y + bounds.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + x, start.y + y, { steps: 5 });
+  await page.mouse.up();
+}
+
+test('map activation fires once and floating windows restore their dragged position', async ({ page }) => {
+  await enter(page, true);
+  const canvas = page.locator('#game canvas');
+  const caption = page.locator('#world-caption');
+  const board = page.locator('#board-panel');
+  const feelPanel = page.locator('#feel-lab-panel');
+  const waitForFrames = () => page.evaluate(() => new Promise<void>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }));
+  await expect(caption).toContainText('留言板');
+
+  for (const modifier of ['Control', 'Meta', 'Alt']) {
+    await canvas.focus();
+    await page.keyboard.down(modifier);
+    await page.keyboard.down('e');
+    await waitForFrames();
+    await page.keyboard.up('e');
+    await page.keyboard.up(modifier);
+    await expect(board).toBeHidden();
+  }
+  await page.locator('#message').focus();
+  await page.keyboard.down('e');
+  await canvas.focus();
+  await waitForFrames();
+  await page.keyboard.up('e');
+  await expect(board).toBeHidden();
+
+  await page.locator('#feel-lab-toggle').click();
+  await dragBy(page, feelPanel.locator('.feel-lab-head'), -165, 45);
+  expect((await feelPanel.boundingBox())!.y).toBe(121);
+  await page.locator('#settings-toggle').click();
+  await canvas.focus();
+  await page.keyboard.down('e');
+  await expect(board).toBeVisible();
+  await waitForFrames();
+  await page.keyboard.down('e');
+  await waitForFrames();
+  await page.keyboard.up('e');
+  await expect(board).toBeVisible();
+  await expect(page.locator('#game-modal-host')).toBeHidden();
+  await expect(feelPanel).toBeHidden();
+  await expect(page.locator('#settings-panel')).toBeHidden();
+
+  const before = (await board.boundingBox())!;
+  await dragBy(page, board.locator('header'), -140, 60);
+  const moved = (await board.boundingBox())!;
+  expect(moved.y).toBe(before.y + 60);
+  expect(moved.x).toBe(before.x - 140);
+  await board.getByRole('button', { name: '关闭' }).click();
+  await expect(board).toBeHidden();
+  await caption.click();
+  await expect(board).toBeVisible();
+  expect((await board.boundingBox())!.x).toBe(moved.x);
+  expect((await board.boundingBox())!.y).toBe(moved.y);
+  await page.keyboard.press('Escape');
+
+  await page.locator('#feel-lab-toggle').click();
+  await page.locator('#feel-prompt-style').selectOption('hotspot');
+  await page.locator('#map-navigation-toggle').click();
+  await page.locator('#world-hotspot').click();
+  await expect(board).toBeVisible();
+  await expect(page.locator('#map-navigation-panel')).toBeHidden();
+  await page.keyboard.press('Escape');
+
+  const point = await page.evaluate(() => {
+    const scene = (window as RenderingWindow).sceneUnderTest!;
+    const camera = scene.cameras.main;
+    const canvas = scene.getCanvas()!.getBoundingClientRect();
+    const point = camera.getViewMatrix().transformPoint(340, 385);
+    return { x: canvas.left + point.x * canvas.width / camera.width, y: canvas.top + point.y * canvas.height / camera.height };
+  });
+  await page.mouse.click(point.x, point.y);
+  await expect(board).toBeVisible();
+  await page.setViewportSize({ width: 520, height: 640 });
+  await expect.poll(async () => {
+    const { x, y, width, height } = (await board.boundingBox())!;
+    return x >= 0 && y >= 0 && x + width <= 520 && y + height <= 640;
+  }).toBe(true);
+});
+
+test('seated variant choices open a draggable toolbar and close when standing', async ({ page }) => {
+  await enter(page, true);
+  await sitAtAnimatedDesk(page);
+  const toolbar = page.getByRole('toolbar', { name: '图块选择' });
+  await expect(toolbar).toBeVisible();
+  const before = (await toolbar.boundingBox())!;
+  const dock = (await page.getByRole('toolbar', { name: '语音' }).boundingBox())!;
+  expect(before.y + before.height).toBeLessThan(dock.y);
+  await dragBy(page, toolbar.locator('.interaction-toolbar-grip'), -72, -90);
+  expect((await toolbar.boundingBox())!.y).toBe(before.y - 90);
+  await toolbar.getByRole('button', { name: '电脑' }).click();
+  await expect(toolbar.getByRole('button', { name: '电脑' })).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(async () => {
+    const scene = (window as RenderingWindow).sceneUnderTest!;
+    await scene['room'].request('cancelAction', {});
+  });
+  await expect(toolbar).toBeHidden();
+});
+
 for (const renderer of ['WebGL', 'Canvas'] as const) {
   test(`${renderer} renders animated Tiled layers and variant targets, with authored depth ordering`, async ({ page }) => {
     test.setTimeout(30000);
+    await page.addInitScript(() => {
+      localStorage.setItem('virtual-workspace-feel-lab', JSON.stringify({ surfaceStyle: 'legacy-modal' }));
+    });
     await enter(page, renderer === 'Canvas');
     await expect.poll(() => page.evaluate(() => (window as RenderingWindow).sceneUnderTest?.game.renderer.type))
       .toBe(renderer === 'Canvas' ? 1 : 2);

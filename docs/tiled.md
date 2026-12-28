@@ -87,7 +87,7 @@ Portal 的 `targetMap` 必须是当前 Space 可用地图的 ID，`targetSpawn` 
 
 ### 外部工具与插件区域
 
-`web` 区域由官方 `web` 插件处理，通过 `resourceId` 关联 `<WORLD_DIR>/plugins/web/config.json` 中的网页地址。进入区域只显示头顶浮标，用户点击或按 `E` 后打开居中链接卡片或严格沙盒嵌入窗口。外部服务自行管理登录和权限；地图配置不授予工具访问权。配置方式见[外部工具入口配置](external-tools.md)。
+`web` 区域由官方 `web` 插件处理，通过 `resourceId` 关联 `<WORLD_DIR>/plugins/web/config.json` 中的网页地址。进入区域后，用户可点击互动提示或按 `E` 打开链接卡片或严格沙盒嵌入窗口。外部服务自行管理登录和权限；地图配置不授予工具访问权。配置方式见[外部工具入口配置](external-tools.md)。
 
 外置插件可在其 `manifest.json` 的 `zoneKinds` 中声明新的 Tiled 区域类型（不可占用核心保留类型），地图对象同样放入 `interactions` 图层并设置非空 `resourceId`。运行 `npm run validate:world -- --world <WORLD_DIR>` 可在不执行插件代码的前提下静态校验插件 manifest、TS 源码与地图引用。
 

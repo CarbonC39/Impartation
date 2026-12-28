@@ -1,39 +1,35 @@
+import type { Point } from '@impartation/shared';
+import { bindFloatingDrag } from './floatingDrag';
 import type { ModalControls, ModalOpenOptions } from './modalHost';
-import type { WorldOverlayHost } from './worldOverlayHost';
 
-export type WorldSurfaceAnchor = { worldX: number; worldY: number };
-export type SurfacePlacement =
-  | { mode: 'drawer' }
-  | { mode: 'popover'; anchor: WorldSurfaceAnchor; chromeFree?: boolean };
+export type SurfacePlacement = { mode: 'window' | 'toolbar' };
 export type SurfaceOpenOptions = ModalOpenOptions & SurfacePlacement;
 
 interface ActiveSurface {
   options: SurfaceOpenOptions;
   element: HTMLElement;
+  drag: ReturnType<typeof bindFloatingDrag>;
   cleanup?: () => void;
 }
 
-const anchorId = 'interaction-surface';
-
 export class SurfaceHost {
   private active?: ActiveSurface;
-  private listeners = new Set<(id: string | undefined) => void>();
+  private readonly positions = new Map<string, Point>();
+  private readonly listeners = new Set<(id: string | undefined) => void>();
   private disposed = false;
-  private finishDrawerExit?: () => void;
 
-  constructor(private overlays: WorldOverlayHost, private drawer: HTMLElement) {}
+  constructor(private host: HTMLElement, private options: { toolbarDock: HTMLElement; beforeWindowOpen(): void }) {}
 
   open(options: SurfaceOpenOptions): void {
     if (this.disposed) return;
     this.close();
-    this.finishDrawerExit?.();
-    const doc = this.drawer.ownerDocument;
+    const toolbar = options.mode === 'toolbar';
+    if (!toolbar) this.options.beforeWindowOpen();
+    const doc = this.host.ownerDocument;
     const element = doc.createElement('section');
-    const chromeFree = options.mode === 'popover' && options.chromeFree;
     element.className = `interaction-surface interaction-surface-${options.mode}`;
     if (options.panelId) element.id = options.panelId;
-    element.setAttribute('role', 'dialog');
-    element.setAttribute('aria-label', options.title);
+    element.setAttribute('role', toolbar ? 'toolbar' : 'dialog');
 
     const header = doc.createElement('header');
     const title = doc.createElement('strong');
@@ -43,25 +39,18 @@ export class SurfaceHost {
     close.textContent = '×';
     close.setAttribute('aria-label', '关闭');
     header.append(title, subtitle, close);
-    if (!chromeFree) element.append(header);
+
+    const grip = doc.createElement('span');
+    grip.className = 'interaction-toolbar-grip';
+    grip.textContent = '⠿';
+    grip.title = '拖动工具栏';
+    grip.setAttribute('aria-hidden', 'true');
     const body = doc.createElement('div');
     body.className = 'interaction-surface-body';
     const status = doc.createElement('p');
     status.setAttribute('role', 'status');
     status.hidden = true;
-    element.append(body, status);
-
-    const record: ActiveSurface = { options, element };
-    this.active = record;
-    if (options.mode === 'popover') {
-      this.overlays.setAnchor(anchorId, {
-        element, ...options.anchor, clampToViewport: true, interactive: true, offsetY: -8,
-      });
-      this.overlays.sync();
-    } else {
-      this.drawer.append(element);
-      this.drawer.hidden = false;
-    }
+    element.append(toolbar ? grip : header, body, status);
 
     const controls: ModalControls = {
       setTitle: text => { title.textContent = text; element.setAttribute('aria-label', text); },
@@ -73,6 +62,17 @@ export class SurfaceHost {
     controls.setSubtitle(options.subtitle);
     close.addEventListener('click', controls.close);
 
+    this.host.append(element);
+    this.host.hidden = false;
+    const key = `${options.mode}:${options.id}`;
+    const drag = bindFloatingDrag(element, toolbar ? grip : header, (size, viewport) => {
+      if (!toolbar) return { x: viewport.width - size.width - 20, y: 76 };
+      const dockTop = this.options.toolbarDock.getBoundingClientRect().top;
+      const bottom = dockTop > viewport.height / 2 ? Math.min(viewport.height - 84, dockTop - 8) : viewport.height - 84;
+      return { x: (viewport.width - size.width) / 2, y: bottom - size.height };
+    }, this.positions.get(key), position => this.positions.set(key, position));
+    const record: ActiveSurface = { options, element, drag };
+    this.active = record;
     try {
       const cleanup = options.mount(body, controls);
       if (this.active !== record) {
@@ -80,6 +80,7 @@ export class SurfaceHost {
         return;
       }
       record.cleanup = cleanup || undefined;
+      drag.reclamp();
       this.emit();
     } catch (error) {
       if (this.active === record) this.close();
@@ -87,19 +88,13 @@ export class SurfaceHost {
     }
   }
 
-  close(expectedId?: string, animate = false): boolean {
+  close(expectedId?: string): boolean {
     const record = this.active;
-    if (!record) {
-      if (expectedId === undefined) this.finishDrawerExit?.();
-      return false;
-    }
-    if (expectedId !== undefined && record.options.id !== expectedId) return false;
+    if (!record || (expectedId !== undefined && record.options.id !== expectedId)) return false;
     this.active = undefined;
-    if (record.options.mode === 'popover') {
-      this.overlays.removeAnchor(anchorId);
-    } else {
-      this.leaveDrawer(record.element, animate);
-    }
+    record.drag.dispose();
+    record.element.remove();
+    this.host.hidden = true;
     try {
       record.cleanup?.();
     } finally {
@@ -113,21 +108,11 @@ export class SurfaceHost {
   activeId(): string | undefined { return this.active?.options.id; }
   isBlockingMapInput(): boolean { return false; }
 
-  updateAnchor(anchor: WorldSurfaceAnchor): void {
-    if (this.active?.options.mode !== 'popover') return;
-    this.overlays.updateAnchor(anchorId, anchor);
-    this.overlays.sync();
-  }
-
   setSuppressed(suppressed: boolean): void {
-    const record = this.active;
-    if (!record) return;
-    if (record.options.mode === 'popover') {
-      this.overlays.updateAnchor(anchorId, { hidden: suppressed });
-      this.overlays.sync();
-    } else {
-      this.drawer.hidden = suppressed;
-    }
+    if (!this.active) return;
+    this.host.hidden = suppressed;
+    if (suppressed) this.active.drag.cancel();
+    else this.active.drag.reclamp();
   }
 
   onStateChange(listener: (id: string | undefined) => void): () => void {
@@ -138,30 +123,7 @@ export class SurfaceHost {
   dispose(): void {
     this.disposed = true;
     this.close();
-    this.finishDrawerExit?.();
     this.listeners.clear();
-  }
-
-  private leaveDrawer(element: HTMLElement, animate: boolean): void {
-    const reducedMotion = element.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!animate || this.disposed || this.drawer.hidden || reducedMotion || !element.animate) {
-      element.remove();
-      this.drawer.hidden = true;
-      return;
-    }
-    element.inert = true;
-    element.setAttribute('aria-hidden', 'true');
-    element.style.pointerEvents = 'none';
-    const exit = element.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateX(6px)' }], { duration: 110, easing: 'ease-out' });
-    const finish = () => {
-      if (this.finishDrawerExit !== finish) return;
-      this.finishDrawerExit = undefined;
-      exit.cancel();
-      element.remove();
-      this.drawer.hidden = true;
-    };
-    this.finishDrawerExit = finish;
-    exit.onfinish = finish;
   }
 
   private emit(): void {

@@ -16,7 +16,7 @@ import type { ModalHost } from '../../overlay/modalHost';
 import type { ToolStage } from '../../overlay/toolStage';
 import type { ToolWindow } from '../../overlay/toolWindow';
 import type { LoadedClientPlugin } from '../../plugins/loader';
-import { zonePopover, type InteractionSurfaces } from '../surfaces';
+import type { InteractionSurfaces } from '../surfaces';
 import type { InteractionHandler, ZoneEntry } from '../dispatcher';
 
 interface ResolvedEntryDescriptor {
@@ -387,8 +387,6 @@ export class ExternalPluginInteraction implements InteractionHandler {
       } : {}),
     };
 
-    const id = this.plugin.descriptor.id;
-    const placement = id === 'jukebox' || id === 'web' ? zonePopover(zone) : { mode: 'drawer' } as const;
     (this.options.surfaces ?? this.modalHost).open({
       id: this.modalId,
       panelId: this.panelId,
@@ -443,7 +441,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
         this.options.toolStage?.hide(this.modalId);
         this.entriesChanged();
       },
-    }, placement, zone);
+    }, { mode: 'window' }, zone);
     this.entriesChanged();
   }
 }

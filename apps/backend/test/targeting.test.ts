@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { polygonArea, type WorldMap, type Zone } from '@impartation/shared';
+import { FeelLabStore, approachCueModes, promptStyleModes } from '../../frontend/src/interactions/feelLab.js';
 import {
   createTargets, distanceToArea, FocusTracker, primaryCandidate, zoneAnchorPoint, type TargetPlayer,
 } from '../../frontend/src/interactions/targeting.js';
@@ -13,7 +14,33 @@ const lobby: WorldMap = {
 const compact: Zone = { ...rect, id: 'clipboard', kind: 'board', resourceId: 'notes', properties: {} };
 const large: Zone = { ...compact, id: 'focus-corner', kind: 'pomodoro', x: 0, y: 0, width: 120, height: 120 };
 const player: TargetPlayer = { x: 20, y: 25, facing: 'right', action: 'none' };
-const config = { dwellMs: 120, leavePaddingTiles: 1.5 };
+const config = new FeelLabStore().get();
+
+test('feel settings default to instant hops and captions and recover retired preferences', () => {
+  const store = new FeelLabStore({
+    getItem: () => JSON.stringify({ approachCue: 'squash', dwellMs: 120, extraGlow: true, leavePaddingTiles: 2.5 }),
+    setItem: () => {},
+  });
+  assert.deepEqual(config, {
+    approachCue: 'hop', promptStyle: 'caption', dwellMs: 0, extraGlow: false,
+    leavePaddingTiles: 1.5, surfaceStyle: 'modern',
+  });
+  assert.deepEqual(store.get(), { ...config, extraGlow: true, leavePaddingTiles: 2.5 });
+  for (const approachCue of approachCueModes) {
+    store.update({ approachCue });
+    assert.equal(store.get().approachCue, approachCue);
+  }
+  for (const promptStyle of promptStyleModes) {
+    store.update({ promptStyle });
+    assert.equal(store.get().promptStyle, promptStyle);
+  }
+  for (const dwellMs of [0, 80, 160]) {
+    store.update({ dwellMs });
+    assert.equal(store.get().dwellMs, dwellMs);
+  }
+  store.reset();
+  assert.deepEqual(store.get(), config);
+});
 
 test('distanceToArea measures rectangle corners and polygon edges, including concave cutouts', () => {
   assert.equal(distanceToArea(rect, player), 0);
@@ -34,8 +61,8 @@ test('compact props and reachable seats outrank large zones, with visual anchors
   const candidates = createTargets({ ...lobby, zones: [large, dock, prop] });
   assert.equal(candidates.length, 2);
   assert.equal(primaryCandidate(candidates, player, 16)?.key, 'zone:clipboard');
-  assert.deepEqual(zoneAnchorPoint(prop), { x: 80, y: 50, topY: 50 });
-  assert.deepEqual(zoneAnchorPoint(large), { x: 60, y: 0, topY: 0 });
+  assert.deepEqual(zoneAnchorPoint(prop), { x: 80, y: 50 });
+  assert.deepEqual(zoneAnchorPoint(large), { x: 60, y: 0 });
 
   const overlap = createTargets({
     ...lobby, zones: [large, dock],
@@ -53,16 +80,16 @@ test('compact props and reachable seats outrank large zones, with visual anchors
 test('focus waits out dwell, ignores pass-throughs, and supports instant focus', () => {
   const targets = createTargets({ ...lobby, zones: [compact] });
   const tracker = new FocusTracker();
-  const update = (now: number, x = player.x, dwellMs = config.dwellMs) =>
+  const update = (now: number, x = player.x, dwellMs = 80) =>
     tracker.update(targets, { ...player, x }, 16, now, { ...config, dwellMs });
   assert.equal(update(0).primaryTarget, undefined);
-  assert.equal(update(119).shouldBounceTarget, undefined);
-  assert.equal(update(120, 10).primaryTarget, undefined);
+  assert.equal(update(79).shouldBounceTarget, undefined);
+  assert.equal(update(80, 10).primaryTarget, undefined);
   assert.equal(update(150).primaryTarget, undefined);
-  assert.equal(update(270).shouldBounceTarget, targets[0]);
-  assert.equal(update(271).shouldBounceTarget, undefined);
+  assert.equal(update(230).shouldBounceTarget, targets[0]);
+  assert.equal(update(231).shouldBounceTarget, undefined);
   tracker.reset();
-  assert.equal(update(300, player.x, 0).shouldBounceTarget, targets[0]);
+  assert.equal(update(300, player.x, config.dwellMs).shouldBounceTarget, targets[0]);
 });
 
 test('bounce hysteresis is per target and re-arms on distance or a sustained true exit', () => {

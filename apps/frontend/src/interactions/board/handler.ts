@@ -25,7 +25,7 @@ export class BoardInteraction extends ModalInteraction {
       icon: 'board',
       title: '留言板',
       panelId: 'board-panel',
-      modernPlacement: () => ({ mode: 'drawer' }),
+      modernPlacement: { mode: 'window' },
       size: 'md',
     });
   }
