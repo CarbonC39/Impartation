@@ -67,15 +67,13 @@ export function createTargets(world: WorldMap): TargetCandidate[] {
   const seats: TargetCandidate[] = actionAnchors(world).filter(seat => seat.action === 'sit').map(seat => {
     const x = Math.floor(seat.x / size) * size;
     const y = Math.floor(seat.y / size) * size;
-    const desk = seat.kind === 'variantSelector' ? world.variantTargets.find(target => target.id === seat.targetObjectId) : undefined;
     const tile = { x, y, width: size, height: size };
-    const anchorBox = desk ? { x: desk.x, y: desk.y, width: desk.width, height: desk.height } : tile;
     return {
       kind: 'seat', key: `seat:${seat.id}`, seat, tier: 0,
       tile,
       area: { x: x - footprint.width / 2, y, width: size + footprint.width, height: size + footprint.height },
-      anchorBox, center: centerOf(anchorBox),
-      visualKey: desk && variantVisualKey(desk.id),
+      anchorBox: tile, center: centerOf(tile),
+      visualKey: undefined,
     };
   });
   return [...zones, ...seats];

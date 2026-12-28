@@ -47,6 +47,11 @@ export type SceneHooks = {
 };
 const BUBBLE_MS = 5000;
 const BUBBLE_CHARS = 60;
+const PING_RING_PIXELS: readonly (readonly [number, number])[] = [
+  [1, 0], [2, 0],
+  [0, 2], [3, 2],
+  [1, 3], [2, 3],
+];
 const ZERO_INPUT = '{"x":0,"y":0}';
 let privateAreaMaskSequence = 0;
 
@@ -492,8 +497,9 @@ export class SpaceScene extends Phaser.Scene {
   }
 
   triggerPingDot(center: Point): void {
+    const px = Math.max(1, Math.round(this.characterScale));
     this.pingDots.push({
-      x: Math.round(center.x) - 2, y: Math.round(center.y) - 2,
+      x: Math.round(center.x - 2 * px), y: Math.round(center.y - 2 * px),
       start: this.animationElapsed, still: this.motionPreference?.matches ?? false,
     });
     this.updatePingDots();
@@ -526,19 +532,22 @@ export class SpaceScene extends Phaser.Scene {
     const graphics = this.pingGraphics;
     if (!graphics || (!this.pingDots.length && !graphics.visible)) return;
     graphics.clear();
+    const px = Math.max(1, Math.round(this.characterScale));
     this.pingDots = this.pingDots.filter(dot => {
-      const t = (this.animationElapsed - dot.start) / (dot.still ? 140 : 320);
+      const t = (this.animationElapsed - dot.start) / (dot.still ? 140 : 280);
       if (t >= 1) return false;
-      const lift = dot.still ? 0 : Math.round(4 * Math.sin(t * Math.PI / 2));
-      const alpha = dot.still ? 1 - t : Math.min(1, (1 - t) * 2);
+      const lift = dot.still ? 0 : Math.round(3 * px * Math.sin(t * Math.PI));
+      const alpha = dot.still ? 1 - t : (t < 0.65 ? 1 : (1 - t) / 0.35);
       const { x } = dot;
       const y = dot.y - lift;
-      graphics.fillStyle(0x1c162b, 0.35 * alpha)
-        .fillRect(x - 1, y, 6, 1).fillRect(x - 1, y + 4, 6, 1)
-        .fillRect(x - 1, y + 1, 1, 3).fillRect(x + 4, y + 1, 1, 3);
-      graphics.fillStyle(0xffffff, alpha)
-        .fillRect(x, y, 4, 1).fillRect(x, y + 3, 4, 1)
-        .fillRect(x, y + 1, 1, 2).fillRect(x + 3, y + 1, 1, 2);
+      graphics.fillStyle(0x1c162b, 0.38 * alpha);
+      for (const [dx, dy] of PING_RING_PIXELS) {
+        graphics.fillRect(x + dx * px, y + (dy + 1) * px, px, px);
+      }
+      graphics.fillStyle(0xffffff, alpha);
+      for (const [dx, dy] of PING_RING_PIXELS) {
+        graphics.fillRect(x + dx * px, y + dy * px, px, px);
+      }
       return true;
     });
     graphics.setVisible(this.pingDots.length > 0);
@@ -567,28 +576,25 @@ export class SpaceScene extends Phaser.Scene {
 
   private hitTarget(point: Point): TargetCandidate | undefined {
     let zoneHit: TargetCandidate | undefined;
-    let variantHit: TargetCandidate | undefined;
     let areaHit: TargetCandidate | undefined;
     let seatHit: TargetCandidate | undefined;
     let zoneDepth = -Infinity;
-    let variantDepth = -Infinity;
     for (const target of this.targets) {
       if (this.hooks.canTarget && !this.hooks.canTarget(target)) continue;
-      if (target.kind === 'seat' && !seatHit &&
-          (contains(target.tile, point.x, point.y) || contains(target.anchorBox, point.x, point.y))) seatHit = target;
-      if (target.kind === 'zone' && contains(target.zone, point.x, point.y) &&
+      if (target.kind === 'seat') {
+        if (!seatHit && contains(target.tile, point.x, point.y)) seatHit = target;
+        continue;
+      }
+      if (contains(target.zone, point.x, point.y) &&
           (!areaHit || target.tier < areaHit.tier || (target.tier === areaHit.tier && target.key < areaHit.key))) areaHit = target;
       const image = target.visualKey && this.targetImage(target.visualKey);
       if (!image || !image.visible || !image.getBounds().contains(point.x, point.y)) continue;
-      if (target.kind === 'zone' && image.depth > zoneDepth) {
+      if (image.depth > zoneDepth) {
         zoneHit = target;
         zoneDepth = image.depth;
-      } else if (target.kind === 'seat' && image.depth > variantDepth) {
-        variantHit = target;
-        variantDepth = image.depth;
       }
     }
-    return zoneHit ?? variantHit ?? seatHit ?? areaHit;
+    return zoneHit ?? seatHit ?? areaHit;
   }
 
   private readKeyboardGate(): boolean {

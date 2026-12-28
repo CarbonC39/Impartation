@@ -51,7 +51,7 @@ test('compact props and reachable seats outrank large zones, with visual anchors
   assert.equal(primaryCandidate(overlap, { ...player, x: 32, action: 'sit' }, 16)?.key, 'zone:focus-corner');
 });
 
-test('room controls are tier zero and seats anchor to the chair tile or desktop', () => {
+test('room controls are tier zero and all seats anchor to their chair tiles', () => {
   const targets = createTargets({
     ...lobby,
     zones: [large, { ...large, id: 'control', kind: 'privateAreaControl' }],
@@ -64,14 +64,16 @@ test('room controls are tier zero and seats anchor to the chair tile or desktop'
   });
   const control = targets.find(target => target.key === 'zone:control');
   const chair = targets.find(target => target.key === 'seat:chair');
-  const desk = targets.find(target => target.key === 'seat:1');
+  const selectorSeat = targets.find(target => target.key === 'seat:1');
   assert.equal(control?.tier, 0);
   assert.deepEqual(chair?.anchorBox, rect);
   assert.deepEqual(chair?.center, { x: 24, y: 24 });
   assert.equal(chair?.visualKey, undefined);
-  assert.deepEqual(desk?.anchorBox, { ...rect, x: 64, y: 32 });
-  assert.deepEqual(desk?.center, { x: 72, y: 40 });
-  assert.equal(desk?.visualKey, 'variant:2');
+  assert.equal(selectorSeat?.kind, 'seat');
+  assert.equal(selectorSeat.anchorBox, selectorSeat.tile);
+  assert.deepEqual(selectorSeat.anchorBox, { ...rect, x: 32, y: 32 });
+  assert.deepEqual(selectorSeat.center, { x: 40, y: 40 });
+  assert.equal(selectorSeat.visualKey, undefined);
 });
 
 test('focus is immediate and clears as soon as a target is unreachable', () => {
