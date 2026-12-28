@@ -110,6 +110,14 @@ docker run -d --name impartation --restart unless-stopped \
 
 ## Updates and acceptance
 
+### Migrating existing maps
+
+For each `privateArea` that needs a lock and invitation panel, add a `privateAreaControl` on walkable ground inside the room. Set the object property `areaObjectId` to the room, or omit it if exactly one room overlaps. Rooms without controls retain the legacy membership check and have no panel entry. Once controls exist, the server requires an active occupant standing in a matching control zone for each invitation, lock or unlock.
+
+Review chair offsets and `facing`. Selecting a specific chair turns the character automatically when the server approves the sit. A generic sit still requires matching the authored direction to claim a seat. Run `npm run validate:world -- --world ./world`, restart the backend and test access both inside and outside each control zone.
+
+### Deployment checks
+
 - Back up SQLite and the current registry/map files before upgrading. If a rollback follows a database format change, restore the database backup too.
 - Maps and the registry load at startup; there is no hot reload. Restart the backend and refresh the browser after replacing maps. Map-only changes do not require rebuilding the frontend.
 - Re-run `up -d` after changing the Compose environment or image version, and retain the existing database volume.

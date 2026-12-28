@@ -567,6 +567,7 @@ test('attachment visual alignment and visualObjectId dimensions respect map tile
   assert.equal(manualZone32.properties.visualY, 64);
   assert.equal(manualZone32.properties.visualWidth, 32);
   assert.equal(manualZone32.properties.visualHeight, 32);
+  assert.deepEqual(manualZone32.visual, { gid: 5, x: 32, y: 64, width: 32, height: 32 });
 
   assert.throws(() => parseWorldMap(makeAttachmentMap(32, [
     { name: 'mode', value: 'single-unique' },
@@ -696,4 +697,102 @@ test('voiceRadiusForTileSize, canHear, and canConnectVoice preserve logical-tile
   assert.equal(canHear(privAtBoundary, a, 320, 32), false);
   assert.equal(canConnectVoice(a, privAtBoundary, 320, 32), true);
   assert.equal(canConnectVoice(a, privBeyond, 320, 32), false);
+});
+
+test('board and pomodoro visuals resolve decorative tile objects and survive the registry response', () => {
+  const definition = mutate((_map, layers) => {
+    const zones = objects(layers[3]);
+    setProperty(zones.find(zone => zone.class === 'board')!, 'visualObjectId', 90);
+    setProperty(zones.find(zone => zone.class === 'pomodoro')!, 'visualObjectId', 91);
+    layers[3].objects = zones;
+    layers.push({ name: 'props', type: 'objectgroup', offsetx: 2, offsety: 4, objects: [
+      { id: 90, gid: 156, x: 64, y: 75, width: 16, height: 16 },
+      { id: 91, gid: 15, x: 72, y: 100, width: 16, height: 20 },
+    ] });
+  });
+  const world = parseWorldMap(definition);
+  const clipboard = { gid: 156, x: 66, y: 63, width: 16, height: 16 };
+  assert.deepEqual(world.zones.find(zone => zone.kind === 'board')?.visual, clipboard);
+  assert.deepEqual(world.zones.find(zone => zone.kind === 'pomodoro')?.visual, { gid: 15, x: 74, y: 84, width: 16, height: 20 });
+  const registry = worldRegistryResponseSchema.parse({
+    spaces: [{ id: 'main', name: 'Test', cover: '/cover.png', initialMap: 'lobby', maps: ['lobby'] }],
+    maps: [{ id: 'lobby', url: '/lobby.json', defaultSpawn: 'default', world }],
+  });
+  assert.deepEqual(registry.maps[0]?.world.zones.find(zone => zone.kind === 'board')?.visual, clipboard);
+
+  const layers = array(definition.layers).map(record);
+  const zones = objects(layers[3]);
+  const timer = zones.find(zone => zone.class === 'pomodoro')!;
+  setProperty(timer, 'visualObjectId', 90);
+  layers[3].objects = zones;
+  assert.throws(() => parseWorldMap({ ...definition, layers }), /own decorative tile object/);
+
+  const board = zones.find(zone => zone.class === 'board')!;
+  board.id = 92;
+  setProperty(timer, 'visualObjectId', 92);
+  assert.throws(() => parseWorldMap({ ...definition, layers }), /own decorative tile object/);
+});
+
+function mapWithPrivateControl(x: number, width: number, areaObjectId?: number) {
+  return mutate((_map, layers) => {
+    const zones = objects(layers[3]);
+    zones.push(
+      { id: 91, name: 'quiet-room', class: 'privateArea', x: 32, y: 32, width: 48, height: 48 },
+      { id: 92, name: 'study-room', class: 'privateArea', x: 80, y: 32, width: 48, height: 48 },
+      {
+        id: 93, name: 'room-control', class: 'privateAreaControl', x, y: 48, width, height: 16,
+        properties: [
+          ...(areaObjectId === undefined ? [] : [{ name: 'areaObjectId', type: 'object', value: areaObjectId }]),
+          { name: 'visualObjectId', type: 'object', value: 94 },
+        ],
+      },
+    );
+    layers[3].objects = zones;
+    layers.push({ name: 'props', type: 'objectgroup', objects: [{ id: 94, gid: 12, x, y: 48, width: 16, height: 16 }] });
+  });
+}
+
+test('private area controls resolve an explicit object ID or one overlapping room', () => {
+  const explicit = parseWorldMap(mapWithPrivateControl(64, 32, 92)).zones.find(zone => zone.id === 'room-control');
+  assert.equal(explicit?.resourceId, '92');
+  assert.deepEqual(explicit?.visual, { gid: 12, x: 64, y: 32, width: 16, height: 16 });
+  const automatic = parseWorldMap(mapWithPrivateControl(48, 16)).zones.find(zone => zone.id === 'room-control');
+  assert.equal(automatic?.resourceId, '91');
+});
+
+test('private area controls reject missing room references and invalid overlaps', () => {
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(48, 16, 999)), /areaObjectId/);
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(48, 16, 5)), /areaObjectId/);
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(80, 16, 91)), /must overlap its privateArea/);
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(144, 16)), /overlap exactly one privateArea/);
+  assert.throws(() => parseWorldMap(mapWithPrivateControl(64, 32)), /overlap exactly one privateArea/);
+});
+
+test('interaction lab control resolves to a walkable spot inside the private room', () => {
+  const lab = parseWorldMap(JSON.parse(readFileSync(new URL('../../../assets/maps/interaction-lab.tmj', import.meta.url), 'utf8')));
+  const control = lab.zones.find(zone => zone.kind === 'privateAreaControl')!;
+  const area = lab.zones.find(zone => zone.kind === 'privateArea' && zone.id === control.resourceId)!;
+  const x = control.x + control.width / 2, y = control.y + control.height / 2;
+  assert.ok(contains(area, x, y) && canStand(lab, x, y));
+});
+
+test('decorative tile and variant references reject coerced coordinates and text shapes', () => {
+  for (const variant of [false, true]) {
+    const definition = (overrides: Record<string, unknown>) => mutate((_map, layers) => {
+      const zones = objects(layers[3]);
+      if (variant) {
+        zones.push({ id: 89, name: 'chair', class: 'variantSelector', point: true, x: 256, y: 320,
+          properties: [{ name: 'action', value: 'sit' }, { name: 'targetObjectId', value: 90 }, { name: 'variants', value: 'book' }] });
+      } else setProperty(zones.find(zone => zone.class === 'board')!, 'visualObjectId', 90);
+      layers[3].objects = zones;
+      layers.push({ name: 'decor', type: 'objectgroup', offsetx: 32, offsety: 32, objects: [
+        { id: 90, gid: 1, x: 256, y: 256, width: 16, height: 16, properties: [{ name: 'variant.book', value: 1 }], ...overrides },
+      ] });
+    });
+    assert.doesNotThrow(() => parseWorldMap(definition({})));
+    for (const axis of ['x', 'y']) for (const value of [null, true, '256', [256], Infinity, NaN]) {
+      assert.throws(() => parseWorldMap(definition({ [axis]: value })), /finite numeric/);
+    }
+    assert.throws(() => parseWorldMap(definition({ text: { text: 'test' } })), /upright/);
+  }
 });

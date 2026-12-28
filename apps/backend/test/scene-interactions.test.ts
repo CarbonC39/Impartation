@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
 import { Client, type Room } from '@colyseus/sdk';
 import { matchMaker } from '@colyseus/core';
-import { ATTACHMENTS, DEFAULT_APPEARANCE, PRIVATE_AREA_IDLE_MS, attachmentSourceKey, type SpaceProtocol } from '@impartation/shared';
+import { ATTACHMENTS, DEFAULT_APPEARANCE, PRIVATE_AREA_IDLE_MS, attachmentSourceKey, type InteractionResult, type SpaceProtocol } from '@impartation/shared';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'workspace-interactions-'));
@@ -49,6 +49,8 @@ const makeMap = () => ({
         properties: props({ mode: 'single-unique', attachmentIds: 'party-crown' }) },
       { id: 52, name: 'food', class: 'attachment', x: 96, y: 96, width: 24, height: 24,
         properties: props({ mode: 'multiple-unlimited-random', attachmentIds: 'cookie,grape,guava,cheese,ham' }) },
+      { id: 60, name: 'board', class: 'board', x: 56, y: 56, width: 16, height: 16,
+        properties: props({ resourceId: 'desk-notes' }) },
     ] },
   ],
 });
@@ -87,6 +89,130 @@ async function until(predicate: () => boolean, timeout = 3000) {
 }
 const pause = () => delay(510);
 function roomFor(client: Room<SpaceProtocol>) { return harness.getRoomById<SpaceRoom>(client.roomId); }
+
+const throttled = { ok: false, message: '操作过快，请稍后重试' };
+
+test('gameplay buckets allow four requests per action and session, refill and clear on leave', async t => {
+  const client = await connect('Alice');
+  const other = await connect('Bob');
+  const room = roomFor(client);
+  const player = room.state.players.get(client.sessionId)!;
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const take = (actor = client) => actor.request('takeAttachment', { sourceId: 'drink' });
+  const sit = () => client.request('activateAction', { action: 'sit' });
+  const select = () => client.request('selectVariant', { selectorId: '20', variant: 'book' });
+  const burst = async (request: () => Promise<InteractionResult>) => {
+    for (let i = 0; i < 4; i++) {
+      const result = await request();
+      assert.equal(result.ok, true, result.message);
+    }
+    assert.deepEqual(await request(), throttled);
+  };
+
+  Object.assign(player, { x: 40, y: 104 });
+  Object.assign(room.state.players.get(other.sessionId)!, { x: 40, y: 104 });
+  await burst(take);
+  await burst(() => take(other));
+  Object.assign(player, { x: 64, y: 68, facing: 'up' });
+  assert.equal((await client.request('boardPost', { resourceId: 'desk-notes', text: 'Ready' })).ok, true);
+  await burst(sit);
+  assert.equal(player.actionTargetId, '20');
+  now += 500; // Leave ingress headroom to measure the selector bucket independently.
+  await burst(select);
+  now += 249;
+  assert.deepEqual(await select(), throttled);
+  now++;
+  assert.equal((await select()).ok, true);
+  assert.deepEqual(await select(), throttled);
+  now += 1000;
+  await burst(select);
+
+  const buckets = [room['ingressRates'], ...Object.values(room['playfulRates'])];
+  assert.ok(buckets.every(bucket => bucket.has(client.sessionId)));
+  await client.leave();
+  await until(() => !room.state.players.has(client.sessionId));
+  assert.ok(buckets.every(bucket => !bucket.has(client.sessionId)));
+  assert.ok(room['ingressRates'].has(other.sessionId));
+});
+
+test('invalid interaction attempts share the ingress limit before authorization and spatial checks', async t => {
+  const client = await connect('Alice');
+  const room = roomFor(client);
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const take = () => client.request('takeAttachment', { sourceId: 'drink' });
+  for (let i = 0; i < 12; i++) assert.equal((await take()).message, '请先走进对应附件区');
+  const authorize = t.mock.fn(room['authorize'].bind(room));
+  room['authorize'] = authorize;
+  assert.deepEqual(await take(), throttled);
+  assert.deepEqual(await client.request('activateAction', { action: 'sit' }), throttled);
+  assert.deepEqual(await client.request('selectVariant', { selectorId: '20', variant: null }), throttled);
+  assert.equal(authorize.mock.callCount(), 0);
+  assert.equal(room['playfulRates'].takeAttachment.size, 0);
+  now += 100;
+  assert.equal((await take()).message, '请先走进对应附件区');
+  assert.deepEqual(await take(), throttled);
+  now -= 150;
+  assert.deepEqual(await take(), throttled);
+  now = Number.NaN;
+  assert.deepEqual(await take(), throttled);
+  assert.equal(room['allowStatusUpdate'](client.sessionId), false);
+});
+
+test('private operations require active membership and a matching control on the current map', async () => {
+  const alice = await connect('Alice'), bob = await connect('Bob');
+  const room = roomFor(alice);
+  const player = room.state.players.get(alice.sessionId)!;
+  const zones = worlds.get('home')!.world.zones;
+  const originalLength = zones.length;
+  const control = { kind: 'privateAreaControl', properties: {}, width: 32, height: 32, y: 144 };
+  // The second room's control extends across the boundary into the first room.
+  zones.push({ ...control, id: 'quiet-control', resourceId: '30', x: 160 },
+    { ...control, kind: 'privateArea', id: '32', resourceId: '', x: 240 },
+    { ...control, id: 'other-control', resourceId: '32', x: 208, width: 48 });
+  const lock = (actor = alice) => actor.request('privateArea', { areaId: '30', operation: 'lock', locked: true });
+  const invite = (actor = alice) => actor.request('privateArea', { areaId: '30', operation: 'addMember', playerId: bob.sessionId });
+  const area = room.state.privateAreas.get('home')!.areas.get('30')!;
+  try {
+    for (const x of [200, 220]) {
+      Object.assign(player, { x, y: 160 });
+      for (const op of [lock, invite]) {
+        assert.deepEqual(await op(), { ok: false, message: '请走近私密房控制点后再操作' });
+        assert.equal(area.members.get(alice.sessionId), true);
+      }
+      assert.equal(area.locked, false);
+      assert.equal(area.members.has(bob.sessionId), false);
+    }
+    player.x = 176;
+    assert.equal((await lock()).ok, true);
+    assert.equal(area.locked, true);
+    await pause();
+    assert.equal((await invite()).ok, true);
+    assert.equal(area.members.get(bob.sessionId), false);
+    for (const op of [lock, invite]) {
+      assert.deepEqual(await op(bob), { ok: false, message: '只有当前私密会话成员可以操作' });
+    }
+  } finally { zones.splice(originalLength); }
+});
+
+test('board posts and portals still share the 500 ms cooldown', async () => {
+  const client = await connect('Alice');
+  const player = roomFor(client).state.players.get(client.sessionId)!;
+  const post = () => client.request('boardPost', { resourceId: 'desk-notes', text: 'Note' });
+  const portal = () => client.request('portal', { zoneId: 'door' });
+  Object.assign(player, { x: 64, y: 64 });
+  assert.equal((await post()).ok, true);
+  assert.deepEqual(await post(), throttled);
+  Object.assign(player, { x: 280, y: 40 });
+  assert.deepEqual(await portal(), throttled);
+  assert.equal(player.mapId, 'home');
+  await pause();
+  assert.equal((await portal()).ok, true);
+  assert.equal(player.mapId, 'studio');
+  Object.assign(player, { x: 64, y: 64 });
+  assert.deepEqual(await post(), throttled);
+});
 
 test('attachments replace without changing actions; unique claims are released and random sources stay available', async () => {
   const alice = await connect('Alice'); const bob = await connect('Bob');
@@ -188,6 +314,26 @@ test('wrong-facing selectors allow free sit; correctly-facing occupied selectors
   assert.deepEqual([a.x, a.y, a.action, a.actionTargetId], [80, 64, 'sit', '']);
   assert.equal(objects.get('22')?.occupiedBy, '');
   assert.equal(objects.get('92')?.variant, '', 'free sit releases the prior selector and restores its target');
+});
+
+test('an explicit sit selects the requested overlapping chair and checks reach and occupancy', async () => {
+  const alice = await connect('PickAlice');
+  const bob = await connect('PickBob');
+  const room = roomFor(alice);
+  const a = room.state.players.get(alice.sessionId)!;
+  const b = room.state.players.get(bob.sessionId)!;
+  a.x = 79; a.y = 68; a.facing = 'up';
+  assert.equal((await alice.request('activateAction', { action: 'sit', anchorId: '21' })).ok, false);
+  assert.equal((await alice.request('activateAction', { action: 'sit', anchorId: '22' })).ok, true);
+  assert.deepEqual([a.actionTargetId, a.facing], ['22', 'down']);
+  assert.equal((await alice.request('selectVariant', { selectorId: '22', variant: null })).ok, true,
+    'sitting should not rate-limit the first desk choice');
+  assert.equal((await alice.request('selectVariant', { selectorId: '22', variant: 'book' })).ok, true,
+    'rapid desk changes fit within the burst budget');
+  b.x = 79; b.y = 68;
+  assert.equal((await bob.request('activateAction', { action: 'sit', anchorId: '22' })).ok, false);
+  assert.equal((await bob.request('activateAction', { action: 'sit', anchorId: '20' })).ok, true);
+  assert.equal(b.actionTargetId, '20');
 });
 
 test('single variant applies directly; moving, drop and map transfer free claims immediately', async () => {

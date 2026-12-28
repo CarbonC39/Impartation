@@ -1,4 +1,4 @@
-import { activateActionSchema, findActionAnchor, actionFacingMatches, canAlignAction, currentZone, CHARACTER_ACTIONS, MapObjectState, WorldObjectState,
+import { activateActionSchema, findActionAnchor, actionAnchors, standsOnAction, actionFacingMatches, canAlignAction, currentZone, CHARACTER_ACTIONS, MapObjectState, WorldObjectState,
   type ActivateAction, type InteractionResult, type Player, type RegisteredMap } from '@impartation/shared';
 import { z } from 'zod';
 import type { PrivateAreaAccess } from '../privateArea/handler.js';
@@ -64,15 +64,20 @@ export function createActionInteraction(context: ActionContext & { access: Priva
       },
       activateAction: {
         format: activateActionSchema,
-        handler: async (client: SpaceClient, { action, animated: requestedAnimation }: ActivateAction): Promise<InteractionResult> => {
+        handler: async (client: SpaceClient, { action, animated: requestedAnimation, anchorId }: ActivateAction): Promise<InteractionResult> => {
           const definition = CHARACTER_ACTIONS[action];
           const animated = definition.selectableAnimation ? requestedAnimation && definition.animated : definition.animated;
           if (!await context.authorize(client)) return { ok: false, message: '身份已失效，请重新连接' };
           const player = context.state.players.get(client.sessionId);
           const map = player && context.maps.get(player.mapId);
           if (!player?.connected || !map) return { ok: false, message: '角色尚未进入地图' };
-          const candidate = CHARACTER_ACTIONS[action].anchored ? findActionAnchor(map.world, player, action) : undefined;
-          const anchor = candidate && actionFacingMatches(candidate, player.facing) ? candidate : undefined;
+          const requestedAnchor = anchorId ? actionAnchors(map.world).find(anchor => anchor.id === anchorId && anchor.action === action) : undefined;
+          if (anchorId && (!definition.anchored || !requestedAnchor || !standsOnAction(requestedAnchor, player, map.world.tileSize))) {
+            return { ok: false, message: '请先走近对应座位' };
+          }
+          const candidate = requestedAnchor ?? (definition.anchored ? findActionAnchor(map.world, player, action) : undefined);
+          // Selecting a specific chair includes turning to its authored direction on a successful sit.
+          const anchor = requestedAnchor ?? (candidate && actionFacingMatches(candidate, player.facing) ? candidate : undefined);
           const object = anchor && context.state.worldObjects.get(player.mapId)?.objects.get(anchor.id);
           if ((action === 'sit' || anchor?.kind === 'variantSelector') && object?.occupiedBy && object.occupiedBy !== client.sessionId) {
             return { ok: false, message: '座位已被占用' };
@@ -88,6 +93,7 @@ export function createActionInteraction(context: ActionContext & { access: Priva
           context.resetMovement(client);
           player.x = x; player.y = y;
           player.motion = 'idle';
+          if (requestedAnchor?.facing) player.facing = requestedAnchor.facing;
           player.action = action; player.actionAnimated = animated; player.actionTargetId = anchor?.id ?? '';
           player.zoneId = currentZone(map.world, player)?.id ?? '';
           context.access.syncPlayer(client.sessionId, player);

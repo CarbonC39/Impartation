@@ -12,15 +12,14 @@ import type {
   SpaceProtocol,
   Zone,
 } from '@impartation/shared';
-import type { ModalHost } from '../../overlay/modalHost';
+import type { SurfaceHost } from '../../overlay/surfaceHost';
 import type { ToolStage } from '../../overlay/toolStage';
 import type { ToolWindow } from '../../overlay/toolWindow';
 import type { LoadedClientPlugin } from '../../plugins/loader';
-import type { InteractionHandler, ZoneEntry } from '../dispatcher';
+import type { InteractionHandler } from '../dispatcher';
 
 interface ResolvedEntryDescriptor {
   label: string;
-  icon: string;
   title: string;
   size: ClientPluginModalSize;
 }
@@ -36,97 +35,57 @@ function isModalSize(value: unknown): value is ClientPluginModalSize {
 }
 
 export class ExternalPluginInteraction implements InteractionHandler {
-  private readonly modalId: string;
+  private readonly surfaceId: string;
   private readonly panelId: string;
   private readonly unsubscribeEvent: () => void;
   private current?: Zone;
+  readonly closeOnExit = true;
+  private generation = 0;
   private activeSessionZone?: Zone;
   private connected = true;
-  private open = false;
-  private toolWindowOpen = false;
   private disposed = false;
   private listeners = new Set<(event: PluginEventMessage) => void>();
-  private entriesChangedListener = () => {};
 
   constructor(
     private readonly room: Room<SpaceProtocol>,
-    private readonly modalHost: ModalHost,
+    private readonly surfaceHost: SurfaceHost,
     private readonly plugin: LoadedClientPlugin,
     private readonly options: ExternalPluginInteractionOptions = {},
   ) {
-    this.modalId = `plugin:${plugin.descriptor.id}`;
+    this.surfaceId = `plugin:${plugin.descriptor.id}`;
     this.panelId = `plugin-panel-${plugin.descriptor.id}`;
     this.unsubscribeEvent = room.onMessage('plugin:event', event => {
       this.handlePluginEvent(event);
     });
   }
 
+  label(zone: Zone): string {
+    return this.resolveEntry(zone).label;
+  }
+
   setZone(zone: Zone | undefined): void {
-    const changed = this.current !== zone;
+    if (this.current === zone) return;
     this.current = zone;
-    if (!zone || changed) {
-      this.open = false;
-      this.toolWindowOpen = false;
-      this.options.toolStage?.hide(this.modalId);
-      this.modalHost.close(this.modalId);
-      this.listeners.clear();
-    }
-    this.entriesChanged();
+    this.surfaceHost.close(this.surfaceId);
   }
 
-  zoneEntries(): ZoneEntry[] {
-    if (this.disposed || !this.current) return [];
-    const entry = this.resolveEntry(this.current);
-    return [{
-      id: this.modalId,
-      label: entry.label,
-      icon: entry.icon,
-      panelId: this.panelId,
-      pressed: this.open || this.toolWindowOpen,
-      disabled: !this.connected,
-    }];
-  }
-
-  activateZoneEntry(id: string): void {
-    if (id !== this.modalId || !this.current || !this.connected || this.disposed) return;
-    if (this.open || this.toolWindowOpen || this.modalHost.isOpen(this.modalId)) {
-      this.modalHost.close(this.modalId);
-    } else {
-      this.openModal();
-    }
-  }
-
-  onZoneEntriesChanged(listener: () => void): void {
-    if (!this.disposed) this.entriesChangedListener = listener;
+  activate(): boolean {
+    if (!this.current || !this.connected || this.disposed) return false;
+    if (!this.surfaceHost.close(this.surfaceId)) this.openPanel();
+    return true;
   }
 
   setConnected(value: boolean): void {
     this.connected = value;
-    if (!value) {
-      this.open = false;
-      this.toolWindowOpen = false;
-      this.options.toolStage?.hide(this.modalId);
-      this.modalHost.close(this.modalId);
-      this.listeners.clear();
-    }
-    this.entriesChanged();
+    if (!value) this.surfaceHost.close(this.surfaceId);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.entriesChangedListener = () => {};
     this.unsubscribeEvent();
     this.current = undefined;
-    this.open = false;
-    this.toolWindowOpen = false;
-    this.options.toolStage?.hide(this.modalId);
-    this.modalHost.close(this.modalId);
-    this.listeners.clear();
-  }
-
-  private entriesChanged(): void {
-    if (!this.disposed) this.entriesChangedListener();
+    this.surfaceHost.close(this.surfaceId);
   }
 
   private resolveEntry(zone: Zone): ResolvedEntryDescriptor {
@@ -139,14 +98,11 @@ export class ExternalPluginInteraction implements InteractionHandler {
     const label = typeof raw?.label === 'string' && raw.label.trim()
       ? raw.label.trim()
       : this.plugin.descriptor.name;
-    const icon = typeof raw?.icon === 'string' && raw.icon.trim()
-      ? raw.icon.trim()
-      : 'plugin';
     const title = typeof raw?.title === 'string' && raw.title.trim()
       ? raw.title.trim()
       : label;
     const size: ClientPluginModalSize = isModalSize(raw?.size) ? raw.size : 'md';
-    return { label, icon, title, size };
+    return { label, title, size };
   }
 
   private resolveAssetUrl(relativePath: string): string {
@@ -165,7 +121,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
   }
 
   private handlePluginEvent(event: PluginEventMessage): void {
-    if (this.disposed || !this.open || !this.activeSessionZone) return;
+    if (this.disposed || !this.connected || !this.activeSessionZone) return;
     if (event.pluginId !== this.plugin.descriptor.id) return;
     if (this.current !== this.activeSessionZone) return;
 
@@ -185,29 +141,34 @@ export class ExternalPluginInteraction implements InteractionHandler {
     }
   }
 
-  private openModal(): void {
+  private openPanel(): void {
     if (this.disposed || !this.connected || !this.current) return;
     const zone = this.current;
     const entry = this.resolveEntry(zone);
-    let sessionClosed = false;
+    const actor = this.room.state?.players.get(this.room.sessionId);
+    const mapId = actor?.mapId;
+    const privateAreaId = actor?.privateAreaId;
+    const generation = ++this.generation;
+    const musicSources = new Set<string>();
     let closeSent = false;
     let activeToolWindowHandle: ClientPluginToolWindowHandle | undefined;
 
-    const isSessionLive = () =>
-      !this.disposed
-      && !sessionClosed
-      && this.connected
-      && this.room.connection.isOpen
-      && this.current === zone;
+    const isSessionLive = () => {
+      const player = this.room.state?.players.get(this.room.sessionId);
+      return !this.disposed && this.generation === generation && this.connected &&
+        this.room.connection.isOpen && this.current === zone &&
+        player?.mapId === mapId && player?.privateAreaId === privateAreaId;
+    };
 
     const cleanupSessionMedia = () => {
-      this.options.toolStage?.hide(this.modalId);
+      for (const source of musicSources) this.options.audio?.setMusicTrack?.(source, null);
+      musicSources.clear();
+      this.options.toolStage?.hide(this.surfaceId);
       const handle = activeToolWindowHandle;
       activeToolWindowHandle = undefined;
       handle?.close();
-      this.toolWindowOpen = false;
-      if (this.modalHost.isOpen(this.modalId)) {
-        this.modalHost.setSuppressed(false);
+      if (isSessionLive() && this.surfaceHost.isOpen(this.surfaceId)) {
+        this.surfaceHost.setSuppressed(this.surfaceId, false);
       }
     };
 
@@ -226,12 +187,13 @@ export class ExternalPluginInteraction implements InteractionHandler {
     };
 
     const sendRequest = async (request: PluginRequest): Promise<PluginResponse> => {
-      if (!isSessionLive()) {
-        return { ok: false, code: 'DISCONNECTED', message: '当前连接已断开' };
-      }
+      const inactive: PluginResponse = { ok: false, code: 'DISCONNECTED', message: '互动会话已结束' };
+      if (!isSessionLive()) return inactive;
       try {
-        return await this.room.request('plugin:request', request);
+        const response = await this.room.request('plugin:request', request);
+        return isSessionLive() ? response : inactive;
       } catch (error) {
+        if (!isSessionLive()) return inactive;
         return {
           ok: false,
           code: 'REQUEST_FAILED',
@@ -267,34 +229,44 @@ export class ExternalPluginInteraction implements InteractionHandler {
         ...(payload !== undefined ? { payload } : {}),
         ...(operationId ? { operationId } : {}),
       }),
-      closeSession: () => sendClose(),
+      closeSession: () => isSessionLive() ? sendClose() : Promise.resolve(),
       onEvent: listener => {
-        if (sessionClosed || this.disposed) return () => {};
-        this.listeners.add(listener);
-        return () => {
-          this.listeners.delete(listener);
-        };
+        if (!isSessionLive()) return () => {};
+        const scoped = (event: PluginEventMessage) => { if (isSessionLive()) listener(event); };
+        this.listeners.add(scoped);
+        return () => { this.listeners.delete(scoped); };
       },
       isConnected: () => isSessionLive(),
-      ...(audio ? { audio } : {}),
+      ...(audio ? {
+        audio: {
+          playSfx: name => { if (isSessionLive()) audio.playSfx(name); },
+          isSfxAudible: () => isSessionLive() && audio.isSfxAudible(),
+          setMusicTrack: audio.setMusicTrack ? (sourceId, track) => {
+            if (!isSessionLive()) return;
+            if (track) musicSources.add(sourceId);
+            else musicSources.delete(sourceId);
+            audio.setMusicTrack?.(sourceId, track);
+          } : undefined,
+        },
+      } : {}),
       ...(toolStage ? {
         stage: {
           show: participants => {
             if (!isSessionLive()) return;
-            toolStage.show(this.modalId, participants);
+            toolStage.show(this.surfaceId, participants);
           },
           update: participants => {
             if (!isSessionLive()) return;
-            toolStage.update(this.modalId, participants);
+            toolStage.update(this.surfaceId, participants);
           },
           hide: () => {
-            toolStage.hide(this.modalId);
+            if (isSessionLive()) toolStage.hide(this.surfaceId);
           },
         },
       } : {}),
       ...(toolWindow ? {
         openToolWindow: toolOptions => {
-          if (!isSessionLive() || !this.modalHost.isOpen(this.modalId)) {
+          if (!isSessionLive() || !this.surfaceHost.isOpen(this.surfaceId)) {
             return {
               screen: document.createElement('div'),
               links: document.createElement('div'),
@@ -315,15 +287,13 @@ export class ExternalPluginInteraction implements InteractionHandler {
               handleClosed = true;
               if (activeToolWindowHandle === scopedHandle) {
                 activeToolWindowHandle = undefined;
-                this.toolWindowOpen = false;
               }
               try {
-                toolOptions.onClose?.();
+                if (isSessionLive()) toolOptions.onClose?.();
               } finally {
-                if (this.modalHost.isOpen(this.modalId)) {
-                  this.modalHost.setSuppressed(false);
+                if (isSessionLive() && this.surfaceHost.isOpen(this.surfaceId)) {
+                  this.surfaceHost.setSuppressed(this.surfaceId, false);
                 }
-                this.entriesChanged();
               }
             },
           });
@@ -339,40 +309,38 @@ export class ExternalPluginInteraction implements InteractionHandler {
               handleClosed = true;
               if (activeToolWindowHandle === scopedHandle) {
                 activeToolWindowHandle = undefined;
-                this.toolWindowOpen = false;
               }
               rawHandle.close();
-              if (this.modalHost.isOpen(this.modalId)) {
-                this.modalHost.setSuppressed(false);
+              if (isSessionLive() && this.surfaceHost.isOpen(this.surfaceId)) {
+                this.surfaceHost.setSuppressed(this.surfaceId, false);
               }
-              this.entriesChanged();
             },
           };
 
           activeToolWindowHandle = scopedHandle;
-          this.toolWindowOpen = true;
-          this.modalHost.setSuppressed(true);
-          this.entriesChanged();
+          this.surfaceHost.setSuppressed(this.surfaceId, true);
           return scopedHandle;
         },
       } : {}),
     };
 
-    this.modalHost.open({
-      id: this.modalId,
+    this.surfaceHost.open({
+      variant: 'window',
+      worldAnchor: this.surfaceHost.anchorForZone(zone),
+      zone,
+      id: this.surfaceId,
       panelId: this.panelId,
       title: entry.title,
       size: entry.size,
       mount: (body, controls) => {
-        this.open = true;
         this.activeSessionZone = zone;
         this.listeners.clear();
 
         const pluginControls: ClientPluginModalControls = {
-          setTitle: title => controls.setTitle(title),
-          setSubtitle: subtitle => controls.setSubtitle(subtitle),
-          setStatus: message => controls.setStatus(message),
-          close: () => controls.close(),
+          setTitle: title => { if (isSessionLive()) controls.setTitle(title); },
+          setSubtitle: subtitle => { if (isSessionLive()) controls.setSubtitle(subtitle); },
+          setStatus: message => { if (isSessionLive()) controls.setStatus(message); },
+          close: () => { if (isSessionLive()) controls.close(); },
         };
 
         let cleanup: (() => void) | void;
@@ -380,6 +348,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
           cleanup = this.plugin.module.mount(body, pluginControls, ctx);
         } catch (error) {
           console.warn(`[plugins] Plugin "${this.plugin.descriptor.id}" threw in mount():`, error);
+          this.generation++;
           this.listeners.clear();
           cleanupSessionMedia();
           const doc = body.ownerDocument ?? document;
@@ -390,7 +359,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
         }
 
         return () => {
-          sessionClosed = true;
+          this.generation++;
           this.listeners.clear();
           this.activeSessionZone = undefined;
           try {
@@ -404,15 +373,11 @@ export class ExternalPluginInteraction implements InteractionHandler {
         };
       },
       onClose: () => {
-        sessionClosed = true;
-        this.open = false;
-        this.toolWindowOpen = false;
+        if (this.generation === generation) this.generation++;
         this.activeSessionZone = undefined;
         this.listeners.clear();
-        this.options.toolStage?.hide(this.modalId);
-        this.entriesChanged();
+        this.options.toolStage?.hide(this.surfaceId);
       },
     });
-    this.entriesChanged();
   }
 }

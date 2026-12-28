@@ -25,7 +25,8 @@ export interface InputRouterOptions {
   isMapOpen: () => boolean;
   isModalOpen: () => boolean;
   closeToolWindow?: () => boolean;
-  closeModal: () => boolean;
+  closeModal?: () => boolean;
+  closeSurface?: () => boolean;
   closeAuxiliaryLayers?: () => boolean;
   activatePrimaryEntry: () => boolean;
   activateFallbackAction: () => void;
@@ -132,14 +133,14 @@ export class InputRouter {
       }
 
       if (this.options.isModalOpen()) {
-        if (this.options.closeModal()) {
+        if (this.options.closeModal?.()) {
           keyEvent.preventDefault();
           this.options.focusMapCanvas?.();
         }
         return;
       }
 
-      if (this.options.closeAuxiliaryLayers?.()) {
+      if (this.options.closeSurface?.() || this.options.closeAuxiliaryLayers?.()) {
         keyEvent.preventDefault();
         this.options.focusMapCanvas?.();
       }

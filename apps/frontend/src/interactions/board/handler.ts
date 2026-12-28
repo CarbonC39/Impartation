@@ -1,7 +1,8 @@
 import type { Room } from '@colyseus/sdk';
-import { boardPostSchema, type SpaceProtocol, type Zone } from '@impartation/shared';
-import type { ModalControls, ModalHost } from '../../overlay/modalHost';
-import { ModalInteraction } from '../panel';
+import { boardPostSchema, type SpaceProtocol } from '@impartation/shared';
+import type { SurfaceHost } from '../../overlay/surfaceHost';
+import type { ModalControls } from '../../overlay/modalHost';
+import { PanelInteraction } from '../panel';
 
 // Trash icon: pixelarticons (MIT, © 2019 Gerrit Halfmann), https://github.com/halfmage/pixelarticons
 const TRASH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16 2v4h6v2h-2v14H4V8H2V6h6V2h8zm-2 2h-4v2h4V4zm0 4H6v12h12V8h-4zm-5 2h2v8H9v-8zm6 0h-2v8h2v-8z"/></svg>';
@@ -13,27 +14,17 @@ interface MountedBoardView {
   controls: ModalControls;
 }
 
-export class BoardInteraction extends ModalInteraction {
+export class BoardInteraction extends PanelInteraction {
   private mountedView?: MountedBoardView;
   private notesKey = '';
 
-  constructor(room: Room<SpaceProtocol>, modalHost: ModalHost) {
-    super(room, modalHost, {
+  constructor(room: Room<SpaceProtocol>, surfaceHost: SurfaceHost) {
+    super(room, surfaceHost, {
       id: 'board',
-      label: '留言板',
-      icon: 'board',
       title: '留言板',
       panelId: 'board-panel',
       size: 'md',
     });
-  }
-
-  override setZone(zone: Zone | undefined) {
-    if (this.mountedView && this.current !== zone) {
-      this.mountedView.text.value = '';
-      this.notesKey = '';
-    }
-    super.setZone(zone);
   }
 
   protected mount(body: HTMLElement, controls: ModalControls): () => void {

@@ -1,7 +1,8 @@
 import type { Room } from '@colyseus/sdk';
-import { pomodoroDurationsFor, pomodoroModeSchema, type SpaceProtocol } from '@impartation/shared';
-import type { ModalControls, ModalHost } from '../../overlay/modalHost';
-import { ModalInteraction } from '../panel';
+import { pomodoroDurationsFor, pomodoroModeSchema, type SpaceProtocol, type Zone } from '@impartation/shared';
+import type { ModalControls } from '../../overlay/modalHost';
+import { PanelInteraction } from '../panel';
+import type { SurfaceHost } from '../../overlay/surfaceHost';
 
 interface MountedPomodoroView {
   status: HTMLParagraphElement;
@@ -13,19 +14,22 @@ interface MountedPomodoroView {
   pause: HTMLButtonElement;
   resume: HTMLButtonElement;
   reset: HTMLButtonElement;
+  pin?: HTMLButtonElement;
 }
 
-export class PomodoroInteraction extends ModalInteraction {
+export class PomodoroInteraction extends PanelInteraction {
   private mountedView?: MountedPomodoroView;
   private serverTime = 0;
+  private lastServerTime?: number;
   private receivedAt = 0;
+  private pinned?: Zone;
+  private pinInterval?: ReturnType<typeof setInterval>;
 
-  constructor(room: Room<SpaceProtocol>, modalHost: ModalHost,
-    private readonly durationsByResource?: ReadonlyMap<string, ReturnType<typeof pomodoroDurationsFor>>) {
-    super(room, modalHost, {
+  constructor(room: Room<SpaceProtocol>, surfaceHost: SurfaceHost,
+    private readonly durationsByResource?: ReadonlyMap<string, ReturnType<typeof pomodoroDurationsFor>>,
+    private readonly hud?: HTMLElement) {
+    super(room, surfaceHost, {
       id: 'pomodoro',
-      label: '共享计时',
-      icon: 'pomodoro',
       title: '共享计时',
       panelId: 'pomodoro-panel',
       size: 'sm',
@@ -34,8 +38,10 @@ export class PomodoroInteraction extends ModalInteraction {
 
   override setConnected(value: boolean) {
     if (this.connected && !value) this.serverTime += performance.now() - this.receivedAt;
+    if (this.connected !== value) this.lastServerTime = undefined;
     this.receivedAt = performance.now();
     super.setConnected(value);
+    this.renderPinned();
   }
 
   protected mount(body: HTMLElement, _controls: ModalControls): () => void {
@@ -106,7 +112,18 @@ export class PomodoroInteraction extends ModalInteraction {
       }, options);
     }
 
-    this.mountedView = { status, time, mode, focusOption, breakOption, start, pause, resume, reset };
+    const pin = this.hud
+      ? makeButton('pomodoro-pin-btn', 'secondary', '钉在角落') : undefined;
+    if (pin) {
+      controlsRow.append(pin);
+      pin.addEventListener('click', () => {
+        if (!this.current) return;
+        const next = this.pinned?.resourceId === this.current.resourceId ? undefined : this.current;
+        this.setPinned(next);
+        this.render();
+      }, options);
+    }
+    this.mountedView = { status, time, mode, focusOption, breakOption, start, pause, resume, reset, pin };
     const interval = setInterval(() => this.render(), 250);
 
     return () => {
@@ -116,24 +133,56 @@ export class PomodoroInteraction extends ModalInteraction {
     };
   }
 
-  protected render() {
-    const view = this.mountedView;
-    if (!view) return;
+  override dispose(): void {
+    this.setPinned(undefined);
+    super.dispose();
+  }
+
+  private setPinned(zone: Zone | undefined): void {
+    this.pinned = zone;
+    clearInterval(this.pinInterval);
+    this.pinInterval = zone ? setInterval(() => this.renderPinned(), 250) : undefined;
+    this.renderPinned();
+  }
+
+  private renderPinned(): void {
+    if (!this.hud) return;
+    this.hud.hidden = !this.pinned;
+    if (!this.pinned) return;
+    const { text } = this.countdown(this.pinned);
+    const label = `番茄钟 ${text}${this.connected ? '' : ' · 等待重连'}`;
+    if (this.hud.textContent !== label) this.hud.textContent = label;
+  }
+
+  private countdown(zone: Zone) {
     const stateServerTime = this.room.state?.serverTime;
-    if (typeof stateServerTime === 'number' && this.serverTime !== stateServerTime) {
+    if (this.connected && typeof stateServerTime === 'number' && this.lastServerTime !== stateServerTime) {
+      this.lastServerTime = stateServerTime;
       this.serverTime = stateServerTime;
       this.receivedAt = performance.now();
     }
-    if (!this.current) return;
-    const durations = this.durationsByResource?.get(this.current.resourceId) ?? pomodoroDurationsFor(this.current);
-    view.focusOption.text = `专注 · ${durations.focus / 60_000} 分钟`;
-    view.breakOption.text = `休息 · ${durations.break / 60_000} 分钟`;
-    const timer = this.room.state?.pomodoros?.get(this.current.resourceId);
-    const labels: Record<string, string> = { idle: '准备开始', running: '进行中', paused: '已暂停', finished: '本轮完成' };
+    const durations = this.durationsByResource?.get(zone.resourceId) ?? pomodoroDurationsFor(zone);
+    const timer = this.room.state?.pomodoros?.get(zone.resourceId);
     const now = this.serverTime + (this.connected ? performance.now() - this.receivedAt : 0);
     const remaining = timer?.status === 'running' ? Math.max(0, timer.endsAt - now) : (timer?.remainingMs ?? durations.focus);
     const seconds = Math.ceil(remaining / 1000);
-    view.time.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    const text = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    return { durations, timer, text };
+  }
+
+  protected render() {
+    const view = this.mountedView;
+    if (!view || !this.current) return;
+    const { durations, timer, text } = this.countdown(this.current);
+    view.focusOption.text = `专注 · ${durations.focus / 60_000} 分钟`;
+    view.breakOption.text = `休息 · ${durations.break / 60_000} 分钟`;
+    const labels: Record<string, string> = { idle: '准备开始', running: '进行中', paused: '已暂停', finished: '本轮完成' };
+    view.time.textContent = text;
+    if (view.pin) {
+      const pinned = this.pinned?.resourceId === this.current.resourceId;
+      view.pin.textContent = pinned ? '取消固定' : '钉在角落';
+      view.pin.setAttribute('aria-pressed', String(pinned));
+    }
     view.status.textContent = timer
       ? `${timer.mode === 'focus' ? '专注' : '休息'} · ${labels[timer.status] ?? ''}${this.connected ? '' : ' · 等待重连'}`
       : '正在同步…';

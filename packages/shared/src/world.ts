@@ -28,10 +28,12 @@ export const PLAYER_FOOTPRINT = physicsFor(TILE_SIZE).footprint;
 export const PLAYER_SPEED = physicsFor(TILE_SIZE).speed;
 export const TICK_MS = 50;
 export type TypedProperty = { type: string; propertytype?: string; value: unknown };
+export type ZoneVisual = Rect & { gid: number };
 export type Zone = Area & {
   id: string; kind: string; resourceId: string;
   properties: Record<string, unknown>;
   typedProperties?: Record<string, TypedProperty>;
+  visual?: ZoneVisual;
 };
 export type ActionObject = Point & {
   id: string; kind: 'action'; action: string; facing?: Facing;
@@ -39,6 +41,7 @@ export type ActionObject = Point & {
 };
 export const variantNameSchema = z.string().trim().min(1).max(32).regex(/^[a-z][a-z0-9_-]*$/);
 const tiledIdSchema = z.number().int().positive();
+const gidSchema = z.number().int().nonnegative().max(0x0fffffff);
 export const variantSelectorPropertiesSchema = z.object({
   action: characterActionSchema, facing: facingSchema.optional(),
   offsetX: z.number().finite().default(0), offsetY: z.number().finite().default(0),
@@ -69,7 +72,7 @@ const objectSchema = z.object({
   properties: z.array(z.object({ name: z.string(), value: z.unknown() })).default([]),
   typedProperties: z.record(z.string(), z.object({ type: z.string(), propertytype: z.string().optional(), value: z.unknown() })).optional(),
 }).passthrough().superRefine((obj, ctx) => {
-  for (const key of ['ellipse', 'polyline', 'gid', 'template', 'capsule']) {
+  for (const key of ['ellipse', 'polyline', 'gid', 'template', 'capsule', 'text']) {
     if (obj[key] !== undefined && obj[key] !== false) ctx.addIssue({ code: 'custom', message: `Project semantic object requires a point, axis-aligned rectangle or simple polygon: ${key}` });
   }
 });
@@ -96,6 +99,7 @@ export type InteractionDefinition = { validate(zone: Zone): void };
 export const portalPropertiesSchema = z.object({ targetMap: identifier, targetSpawn: identifier });
 export const POMODORO_DURATIONS = { focus: 25 * 60_000, break: 5 * 60_000 } as const;
 export const pomodoroPropertiesSchema = z.strictObject({
+  visualObjectId: tiledIdSchema.optional(),
   resourceId: identifier.optional(),
   focusMinutes: z.number().int().min(1).max(180).optional(),
   breakMinutes: z.number().int().min(1).max(180).optional(),
@@ -132,6 +136,9 @@ export function createBaseInteractionDefinitions(): InteractionRegistry<Interact
   } });
   definitions.register('wardrobe', { validate: zone => { z.object({}).parse(zone.properties); } });
   definitions.register('privateArea', { validate: zone => { z.object({}).parse(zone.properties); } });
+  definitions.register('privateAreaControl', { validate: zone => {
+    tiledIdSchema.optional().parse(zone.properties.areaObjectId);
+  } });
   definitions.register('Portal', { validate: zone => { portalPropertiesSchema.parse(zone.properties); } });
   definitions.register('attachment', { validate: zone => { attachmentSourcePropertiesSchema.parse(zone.properties); } });
   return definitions;
@@ -145,6 +152,7 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
   const tileSize = map.tilewidth;
   const authoredObjects = new Map<number, Record<string, unknown>>();
   const duplicateObjectIds = new Set<number>();
+  const interactionObjectIds = new Set<number>();
   const semanticLayers = new Map<string, { objects: unknown[]; x: number; y: number }>();
   const visit = (rawLayers: unknown[], parent: Point) => {
     for (const rawLayer of rawLayers) {
@@ -156,8 +164,13 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
         if (!parsedObject.success) continue;
         const object = parsedObject.data;
         if (typeof object.id === 'number') {
+          if (layer.name === 'interactions') interactionObjectIds.add(object.id);
           if (authoredObjects.has(object.id)) duplicateObjectIds.add(object.id);
-          authoredObjects.set(object.id, { ...object, x: Number(object.x) + position.x, y: Number(object.y) + position.y });
+          if (typeof object.x !== 'number' || !Number.isFinite(object.x) ||
+              typeof object.y !== 'number' || !Number.isFinite(object.y)) {
+            throw new Error(`Tiled object ${object.id} requires finite numeric x and y coordinates`);
+          }
+          authoredObjects.set(object.id, { ...object, x: object.x + position.x, y: object.y + position.y });
         }
       }
       if (layer.type === 'group') visit(layer.layers ?? [], position);
@@ -224,7 +237,6 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
     definitions.get(kind)?.validate(zone);
     zones.push(zone);
   }
-  const gidSchema = z.number().int().nonnegative().max(0x0fffffff);
   // One selector owns one target: independent seats need independent target objects.
   if (new Set(selectors.map(selector => selector.targetObjectId)).size !== selectors.length) throw new Error('Variant targets must have one selector');
   for (const selector of selectors) {
@@ -235,7 +247,7 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
       width: z.number().positive(), height: z.number().positive(), gid: gidSchema.optional(),
       rotation: z.literal(0).default(0), properties: z.array(z.object({ name: z.string(), value: z.unknown() })).default([]),
     }).passthrough().parse(rawTarget);
-    for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template']) {
+    for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template', 'capsule', 'text']) {
       if (target[shape] !== undefined && target[shape] !== false) throw new Error('Variant targets must be upright rectangles or tile objects');
     }
     const properties = Object.fromEntries(target.properties.map(prop => [prop.name, prop.value]));
@@ -255,62 +267,69 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
       width: target.width, height: target.height, gid: target.gid ?? 0, variants });
   }
   const visualOwners = new Set(selectors.map(selector => selector.targetObjectId));
-  for (const zone of zones.filter(zone => zone.kind === 'attachment')) {
-    const source = attachmentSourcePropertiesSchema.parse(zone.properties);
-    if (source.visualObjectId === undefined) {
-      if (source.visualX !== undefined && source.visualY !== undefined) {
+  for (const zone of zones) {
+    const source = zone.kind === 'attachment' ? attachmentSourcePropertiesSchema.parse(zone.properties) : undefined;
+    const objectId = tiledIdSchema.optional().parse(zone.properties.visualObjectId);
+    if (objectId === undefined) {
+      if (source?.visualGid !== undefined && source.visualX !== undefined && source.visualY !== undefined) {
         if (source.visualX % tileSize !== 0 || source.visualY % tileSize !== 0)
           throw new Error('Source visual positions must align to the tile grid');
-        if (source.visualWidth === undefined || source.visualHeight === undefined) {
-          zone.properties = {
-            ...zone.properties,
-            visualWidth: source.visualWidth ?? tileSize,
-            visualHeight: source.visualHeight ?? tileSize,
-          };
-        }
+        const width = source.visualWidth ?? tileSize;
+        const height = source.visualHeight ?? tileSize;
+        zone.visual = { gid: gidSchema.positive().parse(source.visualGid), x: source.visualX, y: source.visualY, width, height };
+        zone.properties = { ...zone.properties, visualWidth: width, visualHeight: height };
       }
       continue;
     }
-    const id = String(source.visualObjectId);
-    if (source.visualGid !== undefined || source.visualX !== undefined || source.visualY !== undefined ||
-      source.visualWidth !== undefined || source.visualHeight !== undefined)
+    if (source && (source.visualGid !== undefined || source.visualX !== undefined || source.visualY !== undefined ||
+      source.visualWidth !== undefined || source.visualHeight !== undefined))
       throw new Error('Attachment visualObjectId cannot be combined with manual visual coordinates');
-    if (visualOwners.has(id) || ids.has(id) || duplicateObjectIds.has(source.visualObjectId))
-      throw new Error('Attachment visual must reference its own decorative tile object');
+    const id = String(objectId);
+    if (visualOwners.has(id) || ids.has(id) || interactionObjectIds.has(objectId) || duplicateObjectIds.has(objectId))
+      throw new Error('Zone visual must reference its own decorative tile object');
     visualOwners.add(id);
     const target = z.object({ id: tiledIdSchema, gid: gidSchema.positive(),
-      x: z.number().finite(), y: z.number().finite(), width: z.number().positive(), height: z.number().positive(),
+      x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive(),
       rotation: z.literal(0).default(0),
-    }).passthrough().parse(authoredObjects.get(source.visualObjectId));
-    for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template']) {
-      if (target[shape] !== undefined && target[shape] !== false) throw new Error('Attachment visual must be an upright tile object');
+    }).passthrough().parse(authoredObjects.get(objectId));
+    for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template', 'capsule', 'text']) {
+      if (target[shape] !== undefined && target[shape] !== false) throw new Error('Zone visual must be an upright tile object');
     }
-    // Orthogonal Tiled tile objects use a bottom-left origin; the renderer uses top-left pixels.
-    zone.properties = {
-      ...zone.properties,
-      visualGid: target.gid, visualX: target.x, visualY: target.y - target.height,
-      visualWidth: target.width, visualHeight: target.height,
-    };
-    attachmentSourcePropertiesSchema.parse(zone.properties);
+    const { gid, x, width, height } = target;
+    const y = target.y - height;
+    zone.visual = { gid, x, y, width, height };
+    if (source) {
+      zone.properties = { ...zone.properties, visualGid: gid, visualX: x, visualY: y, visualWidth: width, visualHeight: height };
+      attachmentSourcePropertiesSchema.parse(zone.properties);
+    }
   }
   const privateAreas = zones.filter(zone => zone.kind === 'privateArea');
   for (const [index, area] of privateAreas.entries()) for (const other of privateAreas.slice(index + 1)) {
     if (areasOverlap(area, other))
       throw new Error('Private areas must not overlap');
   }
+  for (const zone of zones) {
+    if (zone.kind !== 'privateAreaControl') continue;
+    const areaObjectId = zone.properties.areaObjectId;
+    const matches = areaObjectId === undefined
+      ? privateAreas.filter(area => areasOverlap(area, zone))
+      : privateAreas.filter(area => area.id === String(areaObjectId));
+    const [area] = matches;
+    if (!area || matches.length !== 1) {
+      throw new Error(`Private area control "${zone.id}" must reference a privateArea by areaObjectId or overlap exactly one privateArea`);
+    }
+    if (!areasOverlap(area, zone)) {
+      throw new Error(`Private area control "${zone.id}" must overlap its privateArea "${area.id}"`);
+    }
+    zone.resourceId = area.id;
+  }
   const world: WorldMap = {
     width: map.width * tileSize, height: map.height * tileSize, tileSize,
     spawns, collisions, zones, actions, selectors, variantTargets,
   };
-  for (const zone of zones.filter(zone => zone.kind === 'attachment')) {
-    const visual = attachmentSourcePropertiesSchema.parse(zone.properties);
-    if (visual.visualX !== undefined && visual.visualY !== undefined) {
-      const visualWidth = visual.visualWidth ?? tileSize;
-      const visualHeight = visual.visualHeight ?? tileSize;
-      if (visual.visualX < 0 || visual.visualY < 0 ||
-        visual.visualX + visualWidth > world.width || visual.visualY + visualHeight > world.height)
-        throw new Error('Attachment source visual must stay inside map bounds');
-    }
+  for (const { visual } of zones) {
+    if (visual && (visual.x < 0 || visual.y < 0 || visual.x + visual.width > world.width || visual.y + visual.height > world.height))
+      throw new Error('Zone visual must stay inside map bounds');
   }
   for (const obj of [...collisions, ...zones, ...variantTargets]) {
     if (obj.width <= 0 || obj.height <= 0 || obj.x < 0 || obj.y < 0 ||
@@ -457,7 +476,8 @@ export const worldRegistryResponseSchema = z.object({
       spawns: z.record(identifier, pointSchema),
       collisions: z.array(areaSchema),
       zones: z.array(areaSchema.extend({ id: identifier, kind: identifier, resourceId: z.string(), properties: z.record(z.string(), z.unknown()),
-        typedProperties: z.record(z.string(), z.object({ type: z.string(), propertytype: z.string().optional(), value: z.unknown() })).optional() })),
+        typedProperties: z.record(z.string(), z.object({ type: z.string(), propertytype: z.string().optional(), value: z.unknown() })).optional(),
+        visual: rectSchema.extend({ gid: gidSchema.positive() }).optional() })),
       selectors: z.array(pointSchema.extend({ id: identifier, kind: z.literal('variantSelector'), name: identifier,
         action: characterActionSchema, facing: facingSchema.optional(), offsetX: z.number().finite(), offsetY: z.number().finite(),
         targetObjectId: identifier, variants: z.array(variantNameSchema).min(1), })),

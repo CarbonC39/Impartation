@@ -1,25 +1,36 @@
 import Phaser from 'phaser';
 import type { Room } from '@colyseus/sdk';
-import { APPEARANCE_ASSETS, APPEARANCE_LAYERS, ATTACHMENTS, TICK_MS, TILE_SIZE, attachmentSource, attachmentSourceKey, type AttachmentId, type SpaceProtocol, type RegisteredMap, type MovementInput, type Zone } from '@impartation/shared';
+import { APPEARANCE_ASSETS, APPEARANCE_LAYERS, ATTACHMENTS, TICK_MS, TILE_SIZE, attachmentSource, attachmentSourceKey, contains, type Point, type AttachmentId, type SpaceProtocol, type RegisteredMap, type MovementInput, type Zone } from '@impartation/shared';
 import { avatarDefinition, characterAppearance, characterFacing, characterFrame, jumpSample, layerAssetIds, layerAssets, tintNumber } from './characters';
 import { WorldObjectVisuals } from './worldObjectVisuals';
 import { CharacterStatus, preloadStatusTextures, prepareStatusTextures } from './characterStatus';
 import { cameraZoom } from './cameraZoom';
 import { tiledLayerLayout } from './tiledLayerLayout';
 import { YSortedTiles } from './ySortedTiles';
+import { createTargets, variantVisualKey, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
+import { isEditableTarget } from './overlay/inputRouter';
 
 type PlayerVisual = { sprite: Phaser.GameObjects.Sprite; cameraAnchor: Phaser.GameObjects.Zone; layers: Phaser.GameObjects.Sprite[]; attachment: Phaser.GameObjects.Sprite; status: CharacterStatus;
   groundX: number; groundY: number; animation: string; elapsed: number };
-type AttachmentSourceVisual = {
+type ZoneSprite = {
   image: Phaser.GameObjects.Image; tileset: Phaser.Tilemaps.Tileset;
-  baseGid: number; displayedGid: number; animated: boolean; width: number; height: number;
+  baseGid: number; displayedGid: number; animated: boolean; hidesWhenHeld: boolean;
 };
+type PulseStyle = 'hop' | 'tap';
+type VisualPulse = {
+  image: Phaser.GameObjects.Image; start: number; y: number;
+  style: PulseStyle;
+};
+type PingDot = { x: number; y: number; start: number; still: boolean };
 type ChatBubble = { text: string; expiresAt: number };
 export type PlayerOverlayAnchor = { x: number; y: number; hasStatusRow: boolean };
 export type SceneHooks = {
   connected(): boolean;
   zoneChanged(id: string): void;
   activate(): void;
+  onTargetClick?(target: TargetCandidate): void;
+  canUsePointer?(): boolean;
+  canTarget?(target: TargetCandidate): boolean;
   virtualInput(): MovementInput;
   /** Local display preference; read every frame so toggling needs no scene restart. */
   namesVisible(): boolean;
@@ -36,6 +47,11 @@ export type SceneHooks = {
 };
 const BUBBLE_MS = 5000;
 const BUBBLE_CHARS = 60;
+const PING_RING_PIXELS: readonly (readonly [number, number])[] = [
+  [1, 0], [2, 0],
+  [0, 2], [3, 2],
+  [1, 3], [2, 3],
+];
 const ZERO_INPUT = '{"x":0,"y":0}';
 let privateAreaMaskSequence = 0;
 
@@ -43,7 +59,15 @@ export class SpaceScene extends Phaser.Scene {
   private sprites = new Map<string, PlayerVisual>();
   private objectVisuals?: WorldObjectVisuals;
   private sortedTiles?: YSortedTiles;
-  private attachmentSourceVisuals = new Map<string, AttachmentSourceVisual>();
+  private zoneVisuals = new Map<string, ZoneSprite>();
+  readonly targets: TargetCandidate[];
+  private hover?: TargetCandidate;
+  private pointer?: Point;
+  private pulses = new Map<string, VisualPulse>();
+  private placedPulse?: { id: string; variant: string; expires: number };
+  private pingGraphics?: Phaser.GameObjects.Graphics;
+  private pingDots: PingDot[] = [];
+  private motionPreference?: MediaQueryList;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private inputElapsed = 0;
   private lastInput = '';
@@ -68,6 +92,7 @@ export class SpaceScene extends Phaser.Scene {
   constructor(private room: Room<SpaceProtocol>, private mapEntry: RegisteredMap,
     private renderMap: { tilesets: { name: string; image?: string }[]; layers?: unknown }, private hooks: SceneHooks) {
     super('space');
+    this.targets = createTargets(mapEntry.world);
   }
   /** Show a short-lived speech bubble; plain text only, so markup is never interpreted. */
   showBubble(sessionId: string, text: string) {
@@ -141,23 +166,24 @@ export class SpaceScene extends Phaser.Scene {
       }
     }
     for (const zone of this.mapEntry.world.zones) {
-      if (zone.kind !== 'attachment') continue;
-      const { visualGid, visualX, visualY, visualWidth, visualHeight } = attachmentSource(zone);
-      if (visualGid === undefined || visualX === undefined || visualY === undefined) continue;
-      const tileset = tiles.find(set => set.containsTileIndex(visualGid));
-      if (!tileset) throw new Error(`Unable to render attachment source: ${zone.id}`);
-      const frame = this.attachmentSourceFrame(tileset, visualGid);
-      const width = visualWidth ?? this.tileWidth;
-      const height = visualHeight ?? this.tileHeight;
-      const image = this.add.image(visualX, visualY, frame.texture, frame.name)
-        .setName(`__attachment_${zone.id}`)
-        .setOrigin(0, 0)
+      const visual = zone.visual;
+      if (!visual) continue;
+      const { gid, x, y, width, height } = visual;
+      const tileset = tiles.find(set => set.containsTileIndex(gid));
+      if (!tileset) throw new Error(`Unable to render zone visual: ${zone.id}`);
+      const frame = this.zoneVisualFrame(tileset, gid);
+      const image = this.add.image(x + width / 2, y + height, frame.texture, frame.name)
+        .setName(zone.kind === 'attachment' ? `__attachment_${zone.id}` : zoneVisualKey(zone.id))
+        .setOrigin(0.5, 1)
         .setDisplaySize(width, height)
-        .setDepth(0.01);
-      const data: unknown = tileset.getTileData(visualGid);
+        .setDepth(y + height + 0.5);
+      const data: unknown = tileset.getTileData(gid);
       const animated = Boolean(data && typeof data === 'object' && 'animation' in data);
-      this.attachmentSourceVisuals.set(zone.id, { image, tileset, baseGid: visualGid, displayedGid: visualGid, animated, width, height });
+      const hidesWhenHeld = zone.kind === 'attachment' && attachmentSource(zone).mode === 'single-unique';
+      this.zoneVisuals.set(zone.id, { image, tileset, baseGid: gid, displayedGid: gid, animated, hidesWhenHeld });
     }
+    this.motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this.pingGraphics = this.add.graphics().setDepth(this.mapEntry.world.height + 2).setVisible(false);
     this.privateAreaMaskTexture = `private-area-mask:${this.mapEntry.id}:${++privateAreaMaskSequence}`;
     this.objectVisuals = new WorldObjectVisuals(this, this.mapEntry.world, tiles);
     this.cameras.main.setBounds(0, 0, this.mapEntry.world.width, this.mapEntry.world.height);
@@ -169,18 +195,44 @@ export class SpaceScene extends Phaser.Scene {
     this.cameras.main.on(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, syncViewport);
     this.scale.on(Phaser.Scale.Events.RESIZE, syncViewport);
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,E', false) as Record<string, Phaser.Input.Keyboard.Key>;
-    const onActivateKeyDown = (_key: Phaser.Input.Keyboard.Key, event?: KeyboardEvent) => {
-      if (this.tornDown) return;
-      if (event && (event.repeat || event.ctrlKey || event.metaKey || event.altKey)) return;
+    const onActivateKeyDown = (_key: Phaser.Input.Keyboard.Key, event: KeyboardEvent) => {
+      if (this.tornDown || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+          isEditableTarget(event.target)) return;
       if (this.readKeyboardGate()) this.pendingActivate = true;
     };
     this.keys.E!.on(Phaser.Input.Keyboard.Events.DOWN, onActivateKeyDown);
     const canvas = this.game.canvas;
     canvas.tabIndex = 0;
     canvas.dataset.mapId = this.mapEntry.id;
-    const focusCanvas = () => canvas.focus();
-    canvas.addEventListener('pointerdown', focusCanvas);
+    const pointerListeners = new AbortController();
+    const pointerOptions = { signal: pointerListeners.signal };
+    let press: { id: number; point: Point } | undefined;
+    const updatePointer = (event: PointerEvent) => {
+      this.pointer = { x: event.clientX, y: event.clientY };
+      if (press && Math.hypot(press.point.x - event.clientX, press.point.y - event.clientY) > 5) press = undefined;
+      this.syncPointerHover();
+    };
+    canvas.addEventListener('pointermove', updatePointer, pointerOptions);
+    canvas.addEventListener('pointerdown', event => {
+      updatePointer(event);
+      if (event.button === 0 && this.canUsePointer() && this.pointer) press = { id: event.pointerId, point: this.pointer };
+      canvas.focus();
+    }, pointerOptions);
+    canvas.addEventListener('pointerup', event => {
+      updatePointer(event);
+      const clicked = event.button === 0 && press?.id === event.pointerId ? this.hover : undefined;
+      press = undefined;
+      if (clicked && this.canUsePointer()) this.hooks.onTargetClick?.(clicked);
+    }, pointerOptions);
+    const clearPointer = () => {
+      press = undefined;
+      this.pointer = undefined;
+      this.syncPointerHover();
+    };
+    canvas.addEventListener('pointerleave', clearPointer, pointerOptions);
+    canvas.addEventListener('pointercancel', clearPointer, pointerOptions);
     const stop = () => {
+      this.pendingActivate = false;
       if (this.hooks.connected() && this.room.connection.isOpen) {
         this.room.send('input', { x: 0, y: 0 });
         this.lastInput = ZERO_INPUT;
@@ -205,8 +257,13 @@ export class SpaceScene extends Phaser.Scene {
       this.objectVisuals = undefined;
       this.sortedTiles?.destroy();
       this.sortedTiles = undefined;
-      for (const visual of this.attachmentSourceVisuals.values()) visual.image.destroy();
-      this.attachmentSourceVisuals.clear();
+      this.pulses.clear();
+      this.placedPulse = undefined;
+      this.pingGraphics?.destroy();
+      this.pingGraphics = undefined;
+      this.pingDots = [];
+      for (const visual of this.zoneVisuals.values()) visual.image.destroy();
+      this.zoneVisuals.clear();
       for (const sprite of this.sprites.values()) {
         for (const layer of sprite.layers) layer.destroy();
         sprite.cameraAnchor.destroy();
@@ -224,7 +281,8 @@ export class SpaceScene extends Phaser.Scene {
       this.privateAreaMaskKey = '';
       if (this.privateAreaMaskTexture && this.textures?.exists(this.privateAreaMaskTexture)) this.textures.remove(this.privateAreaMaskTexture);
       this.canvasTiles = [];
-      canvas.removeEventListener('pointerdown', focusCanvas);
+      pointerListeners.abort();
+      canvas.style.cursor = '';
       window.removeEventListener('blur', stop);
       document.removeEventListener('visibilitychange', visibility);
     };
@@ -254,7 +312,12 @@ export class SpaceScene extends Phaser.Scene {
     this.inputElapsed = 0;
   }
   update(time: number, delta: number) {
+    // The gated keydown event is the only activation source. Drain Phaser's raw edge every frame.
+    Phaser.Input.Keyboard.JustDown(this.keys.E);
+    const activatePressed = this.pendingActivate;
+    this.pendingActivate = false;
     this.animationElapsed += delta;
+    this.updatePingDots();
     this.sortedTiles?.update(this.animationElapsed);
     for (const { tile, gid, tileset } of this.canvasTiles) tile.index = tileset.getAnimatedTileId(gid, this.animationElapsed) ?? gid;
     const players = this.room.state?.players;
@@ -264,17 +327,27 @@ export class SpaceScene extends Phaser.Scene {
       this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor, this.playerAnchors);
       return;
     }
-    this.objectVisuals?.update(this.room.state.worldObjects.get(this.mapEntry.id), this.animationElapsed);
-    for (const [sourceId, visual] of this.attachmentSourceVisuals) {
-      const visible = !this.room.state.attachmentSources.get(attachmentSourceKey(this.mapEntry.id, sourceId))?.holder;
+    const objectState = this.room.state.worldObjects.get(this.mapEntry.id);
+    this.objectVisuals?.update(objectState, this.animationElapsed);
+    const placed = this.placedPulse;
+    if (placed && objectState?.objects.get(placed.id)?.variant === placed.variant && this.objectVisuals?.sprite(placed.id)?.visible) {
+      this.pulseTarget(variantVisualKey(placed.id), 'tap');
+      this.placedPulse = undefined;
+    } else if (placed && this.animationElapsed >= placed.expires) {
+      this.placedPulse = undefined;
+    }
+    for (const [sourceId, visual] of this.zoneVisuals) {
+      const visible = !visual.hidesWhenHeld || !this.room.state.attachmentSources.get(attachmentSourceKey(this.mapEntry.id, sourceId))?.holder;
       visual.image.setVisible(visible);
       if (!visible || !visual.animated) continue;
       const gid = visual.tileset.getAnimatedTileId(visual.baseGid, this.animationElapsed) ?? visual.baseGid;
       if (gid === visual.displayedGid) continue;
-      const frame = this.attachmentSourceFrame(visual.tileset, gid);
-      visual.image.setTexture(frame.texture, frame.name).setDisplaySize(visual.width, visual.height);
+      const frame = this.zoneVisualFrame(visual.tileset, gid);
+      visual.image.setTexture(frame.texture, frame.name);
       visual.displayedGid = gid;
     }
+    this.updatePulses();
+    this.syncPointerHover();
     const namesVisible = this.hooks.namesVisible();
     const characterScale = this.characterScale;
     let nextOwnAnchor: { x: number; y: number } | undefined;
@@ -370,8 +443,6 @@ export class SpaceScene extends Phaser.Scene {
     const zoneId = ownPlayer?.mapId === this.mapEntry.id ? ownPlayer.zoneId : '';
     this.hooks.zoneChanged(zoneId);
     this.updatePrivateAreaMask(ownPlayer?.mapId === this.mapEntry.id ? ownPlayer.privateAreaId : '', delta);
-    const activatePressed = this.pendingActivate || Phaser.Input.Keyboard.JustDown(this.keys.E);
-    this.pendingActivate = false;
     // Never queue movement during automatic reconnection.
     if (!this.hooks.connected() || !ownPlayer?.connected || ownPlayer.mapId !== this.mapEntry.id || !this.room.connection.isOpen) {
       this.lastInput = '';
@@ -410,6 +481,122 @@ export class SpaceScene extends Phaser.Scene {
       this.hooks.onRenderSync?.(this.cameras.main, this.ownAnchor, this.playerAnchors);
     }
   }
+  pulsePlacedItem(id: string, variant: string): void {
+    // A successful request can arrive before the authoritative variant patch.
+    this.placedPulse = { id, variant, expires: this.animationElapsed + 1500 };
+  }
+
+  pulseTarget(key: string, style: PulseStyle): boolean {
+    const image = this.targetImage(key);
+    if (!image?.visible) return false;
+    if (this.motionPreference?.matches) return true;
+    const previous = this.pulses.get(key);
+    if (previous) this.restorePulse(previous);
+    this.pulses.set(key, { image, style, start: this.animationElapsed, y: image.y });
+    return true;
+  }
+
+  triggerPingDot(center: Point): void {
+    const px = Math.max(1, Math.round(this.characterScale));
+    this.pingDots.push({
+      x: Math.round(center.x - 2 * px), y: Math.round(center.y - 2 * px),
+      start: this.animationElapsed, still: this.motionPreference?.matches ?? false,
+    });
+    this.updatePingDots();
+  }
+
+  private targetImage(key: string): Phaser.GameObjects.Image | undefined {
+    if (key.startsWith('zone:')) return this.zoneVisuals.get(key.slice(5))?.image;
+    return this.objectVisuals?.sprite(key.slice('variant:'.length));
+  }
+
+  private restorePulse(pulse: VisualPulse): void {
+    pulse.image.setY(pulse.y);
+  }
+
+  private updatePulses(): void {
+    for (const [key, pulse] of this.pulses) {
+      const { image, style, y } = pulse;
+      const duration = style === 'tap' ? 120 : 170;
+      const t = (this.animationElapsed - pulse.start) / duration;
+      if (t >= 1 || !image.visible) {
+        this.restorePulse(pulse);
+        this.pulses.delete(key);
+      } else {
+        image.setY(Math.round(y - Math.sin(t * Math.PI) * (style === 'hop' ? 3 : 2)));
+      }
+    }
+  }
+
+  private updatePingDots(): void {
+    const graphics = this.pingGraphics;
+    if (!graphics || (!this.pingDots.length && !graphics.visible)) return;
+    graphics.clear();
+    const px = Math.max(1, Math.round(this.characterScale));
+    this.pingDots = this.pingDots.filter(dot => {
+      const t = (this.animationElapsed - dot.start) / (dot.still ? 140 : 280);
+      if (t >= 1) return false;
+      const lift = dot.still ? 0 : Math.round(3 * px * Math.sin(t * Math.PI));
+      const alpha = dot.still ? 1 - t : (t < 0.65 ? 1 : (1 - t) / 0.35);
+      const { x } = dot;
+      const y = dot.y - lift;
+      graphics.fillStyle(0x1c162b, 0.38 * alpha);
+      for (const [dx, dy] of PING_RING_PIXELS) {
+        graphics.fillRect(x + dx * px, y + (dy + 1) * px, px, px);
+      }
+      graphics.fillStyle(0xffffff, alpha);
+      for (const [dx, dy] of PING_RING_PIXELS) {
+        graphics.fillRect(x + dx * px, y + dy * px, px, px);
+      }
+      return true;
+    });
+    graphics.setVisible(this.pingDots.length > 0);
+  }
+
+  private canUsePointer(): boolean {
+    return this.hooks.connected() && this.room.connection.isOpen && (this.hooks.canUsePointer?.() ?? this.readKeyboardGate());
+  }
+
+  private syncPointerHover(): void {
+    const canvas = this.game.canvas;
+    const rect = this.pointer && canvas.getBoundingClientRect();
+    let hit: TargetCandidate | undefined;
+    if (this.pointer && rect && rect.width > 0 && rect.height > 0 && this.canUsePointer()) {
+      const camera = this.cameras.main;
+      const point = camera.getWorldPoint(
+        (this.pointer.x - rect.left) * camera.width / rect.width,
+        (this.pointer.y - rect.top) * camera.height / rect.height,
+      );
+      hit = this.hitTarget(point);
+    }
+    if (hit === this.hover) return;
+    this.hover = hit;
+    canvas.style.cursor = hit ? 'pointer' : '';
+  }
+
+  private hitTarget(point: Point): TargetCandidate | undefined {
+    let zoneHit: TargetCandidate | undefined;
+    let areaHit: TargetCandidate | undefined;
+    let seatHit: TargetCandidate | undefined;
+    let zoneDepth = -Infinity;
+    for (const target of this.targets) {
+      if (this.hooks.canTarget && !this.hooks.canTarget(target)) continue;
+      if (target.kind === 'seat') {
+        if (!seatHit && contains(target.tile, point.x, point.y)) seatHit = target;
+        continue;
+      }
+      if (contains(target.zone, point.x, point.y) &&
+          (!areaHit || target.tier < areaHit.tier || (target.tier === areaHit.tier && target.key < areaHit.key))) areaHit = target;
+      const image = target.visualKey && this.targetImage(target.visualKey);
+      if (!image || !image.visible || !image.getBounds().contains(point.x, point.y)) continue;
+      if (image.depth > zoneDepth) {
+        zoneHit = target;
+        zoneDepth = image.depth;
+      }
+    }
+    return zoneHit ?? seatHit ?? areaHit;
+  }
+
   private readKeyboardGate(): boolean {
     return this.hooks.canReceiveKeyboardInput
       ? this.hooks.canReceiveKeyboardInput()
@@ -422,13 +609,13 @@ export class SpaceScene extends Phaser.Scene {
       !(focused instanceof HTMLInputElement && focused.type === 'checkbox');
     return document.body.classList.contains('map-open') && !document.hidden && document.hasFocus() && !typing;
   }
-  private attachmentSourceFrame(tileset: Phaser.Tilemaps.Tileset, gid: number) {
+  private zoneVisualFrame(tileset: Phaser.Tilemaps.Tileset, gid: number) {
     const coordinates = tileset.getTileTextureCoordinates(gid);
     if (!tileset.image || !coordinates || !('x' in coordinates) || !('y' in coordinates)
       || typeof coordinates.x !== 'number' || typeof coordinates.y !== 'number')
-      throw new Error(`Unable to render attachment source tile: ${gid}`);
+      throw new Error(`Unable to render zone visual tile: ${gid}`);
     const texture = this.textures.get(tileset.image.key);
-    const name = `attachment-source:${tileset.firstgid}:${gid}`;
+    const name = `zone-visual:${tileset.firstgid}:${gid}`;
     if (!texture.has(name)) texture.add(name, 0, coordinates.x, coordinates.y, tileset.tileWidth, tileset.tileHeight);
     return { texture: texture.key, name };
   }

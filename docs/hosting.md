@@ -134,6 +134,14 @@ docker run -d --name impartation --restart unless-stopped \
 
 ## 更新与验收
 
+### 迁移旧地图
+
+为需要邀请和门锁面板的每个 `privateArea` 在房内可行走处添加 `privateAreaControl`，用 object 属性 `areaObjectId` 指向房间。仅与一个房间重叠时可省略该属性。没有控制区的房间沿用旧版成员校验，客户端不显示入口。配置后，服务器只接受已入场成员在对应控制区内发出的邀请和门锁操作。
+
+检查座位的 `facing` 和偏移量。选定具体座位后，服务器会在成功落座时自动转向。普通坐下仍需朝向匹配才能占用座位。运行 `npm run validate:world -- --world ./world`，重启后端，再分别从控制区内外测试权限。
+
+### 部署检查
+
 - 升级前备份 SQLite 数据和当前 `world/` 目录；回滚到旧程序时，若数据库格式已更新，也要恢复数据库备份。
 - 世界目录和 `registry.json` 在启动时加载，没有热更新；换图或换封面后重启后端并刷新页面，无需重建前端。
 - Compose 更改环境变量或镜像版本后重新运行 `up -d`；保留原数据库卷。

@@ -1,4 +1,4 @@
-import { contains, overlapArea, physicsFor, TILE_SIZE, PRIVATE_AREA_IDLE_MS, MapPrivateAreaState, PrivateAreaState,
+import { contains, currentZones, overlapArea, physicsFor, TILE_SIZE, PRIVATE_AREA_IDLE_MS, MapPrivateAreaState, PrivateAreaState,
   privateAreaOperationSchema, type PrivateAreaOperationInput, type InteractionResult,
   type Player, type Point, type RegisteredMap, type Zone } from '@impartation/shared';
 import type { InteractionContext, SpaceClient } from '../context.js';
@@ -108,6 +108,11 @@ export function createPrivateAreaInteraction(context: Context, privateAreaIdleMs
           const player = context.state.players.get(client.sessionId);
           const state = player && stateFor(player.mapId, input.areaId);
           if (!player?.connected || state?.members.get(client.sessionId) !== true) return { ok: false, message: '只有当前私密会话成员可以操作' };
+          const map = context.maps.get(player.mapId);
+          const controlsArea = (zone: Zone) => zone.kind === 'privateAreaControl' && zone.resourceId === input.areaId;
+          if (!map || (map.world.zones.some(controlsArea) && !currentZones(map.world, player).some(controlsArea))) {
+            return { ok: false, message: '请走近私密房控制点后再操作' };
+          }
           const error = context.throttle(client);
           if (error) return { ok: false, message: error };
           // No await between permission checks and mutations: requests serialize on the room event loop.

@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 import {
-  attachmentSource,
   mapRegistrySchema,
   parseWorldMap,
   validateWorldRegistry,
@@ -115,7 +114,7 @@ export function loadWorldRegistry(
         `Map "${entry.id}" pixel dimensions (${world.width}x${world.height}px) exceed maximum allowed size of ${MAX_MAP_PIXEL_SIZE}px`,
       );
     }
-    if (world.variantTargets.length || world.zones.some(zone => zone.kind === 'attachment' && attachmentSource(zone).visualGid !== undefined)) {
+    if (world.variantTargets.length || world.zones.some(zone => zone.visual !== undefined)) {
       const atlases = z.array(z.object({
         firstgid: z.number().int().positive(), tilecount: z.number().int().positive().optional(),
         tilewidth: z.number().int().positive().optional(), tileheight: z.number().int().positive().optional(),
@@ -128,15 +127,14 @@ export function loadWorldRegistry(
           (atlas.objectalignment !== undefined && !['unspecified', 'bottomleft'].includes(atlas.objectalignment)))
           throw new Error(`Variant target ${target.id} requires an atlas tile GID with bottom-left alignment: ${gid}`);
       }
-      for (const zone of world.zones.filter(zone => zone.kind === 'attachment')) {
-        const source = attachmentSource(zone);
-        const gid = source.visualGid;
+      for (const zone of world.zones) {
+        const gid = zone.visual?.gid;
         if (gid === undefined) continue;
         const atlas = atlases.filter(set => set.firstgid <= gid).sort((a, b) => b.firstgid - a.firstgid)[0];
         if (!atlas?.image || !atlas.tilecount || !atlas.tilewidth || !atlas.tileheight || gid >= atlas.firstgid + atlas.tilecount ||
-          (source.visualObjectId !== undefined &&
+          (zone.properties.visualObjectId !== undefined &&
             atlas.objectalignment !== undefined && !['unspecified', 'bottomleft'].includes(atlas.objectalignment)))
-          throw new Error(`Attachment source ${zone.id} requires an atlas tile GID: ${gid}`);
+          throw new Error(`${zone.kind === 'attachment' ? 'Attachment source' : 'Zone visual'} ${zone.id} requires an atlas tile GID: ${gid}`);
       }
     }
     // Image layers can appear anywhere, including groups. Other Tiled metadata is retained.
