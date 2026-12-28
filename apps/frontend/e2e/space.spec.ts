@@ -493,7 +493,8 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
     return {
       zoom, frame: Number(sprite.frame.name),
       objectImages: scene.children.list.filter(child => child.type === 'Image' &&
-        !child.name.startsWith('__ySort_') && !child.name.startsWith('__attachment_')).length,
+        !child.name.startsWith('__ySort_') && !child.name.startsWith('__attachment_') && !child.name.startsWith('zone:')).length,
+      zoneImages: scene.children.list.filter(child => child.type === 'Image' && child.name.startsWith('zone:')).length,
       targetImages: scene.children.list.filter(child => child.type === 'Image' && (child as Phaser.GameObjects.Image).frame.name === 'world-variant-8').length,
       origin: [sprite.originX, sprite.originY],
       groundAnchor: [sprite.displayOriginX, sprite.displayOriginY],
@@ -515,9 +516,10 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
   await expect(page.locator('#camera-zoom-auto')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#camera-zoom')).toHaveValue('3');
   await expect(page.locator('#camera-zoom-value')).toHaveText('自动 · 3x');
-  // Only the opaque selector target adds an image; action anchors remain invisible.
+  // One selector target and one private-room visual. Action anchors remain invisible.
   expect(initial.objectImages).toBe(1);
   expect(initial.targetImages).toBe(1);
+  expect(initial.zoneImages).toBe(1);
   expect(seatVisualRequests).toEqual([]);
   expect(initial.origin).toEqual([avatar.groundAnchor.x / avatar.frameWidth, avatar.groundAnchor.y / avatar.frameHeight]);
   expect(initial.groundAnchor).toEqual([avatar.groundAnchor.x, avatar.groundAnchor.y]);
@@ -968,7 +970,8 @@ async function walkTo(page: Page, observer: Room<SpaceProtocol>, name: string, k
   await page.locator('#game canvas').focus();
   await page.keyboard.down(direction);
   try {
-    await expect.poll(() => observer.state.players.get(sessionId)?.zoneId).toBe(zoneId);
+    // The default polling backoff can span the whole zone before keyup.
+    await expect.poll(() => observer.state.players.get(sessionId)?.zoneId, { intervals: [20] }).toBe(zoneId);
   } finally { await page.keyboard.up(direction); }
   await expect(page.locator(`#${kind}-panel`)).toBeHidden();
   const entry = caption(page, kind === 'board' ? '留言板' : '番茄钟');
@@ -1600,9 +1603,11 @@ test.describe('touch device', () => {
     // While editing, the action bar drags instead of acting, and the pad drags from any key.
     const sit = page.locator('#action-list [data-action="sit"][data-animated="false"]');
     const barBox = (await bar.boundingBox())!;
-    await page.mouse.move(barBox.x + 10, barBox.y + 10);
+    // The centered layout panel covers the left side of the bar at this viewport.
+    const gripOffset = barBox.width - 10;
+    await page.mouse.move(barBox.x + gripOffset, barBox.y + 10);
     await page.mouse.down();
-    await page.mouse.move(120, 250, { steps: 5 });
+    await page.mouse.move(110 + gripOffset, 250, { steps: 5 });
     await page.mouse.up();
     const movedBar = (await bar.boundingBox())!;
     expect(Math.round(movedBar.x)).toBe(110);
@@ -2288,7 +2293,7 @@ test('quick travel stays clickable above an embedded tool and closes its map con
 
 test('unavailable occupancy does not pretend the Space is empty', async ({ page }) => {
   await page.route('**/api/occupancy', route => route.fulfill({ status: 503 }));
-  await page.goto('/');
+  await signInFresh(page, 'NoOccupancy');
   await expect(page.locator('#world-list [data-world="main"] .world-online')).toHaveText('人数暂不可用');
 });
 
@@ -2296,7 +2301,7 @@ test('a single-Space deployment uses a direct entry label', async ({ page }) => 
   const response = await page.request.get('/api/world');
   const registry = worldRegistryResponseSchema.parse(await response.json());
   await page.route('**/api/world', route => route.fulfill({ json: { ...registry, spaces: [registry.spaces[0]] } }));
-  await page.goto('/');
+  await signInFresh(page, 'SingleSpace');
   await expect(page.locator('#world-title')).toHaveText('进入空间');
   await expect(page.locator('#world-list [data-world]')).toHaveCount(1);
 });

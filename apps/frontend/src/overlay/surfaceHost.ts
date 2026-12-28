@@ -27,7 +27,12 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 export class SurfaceHost {
   private active?: ActiveSurface;
 
-  constructor(private host: HTMLElement, private topbar: HTMLElement, private beforeOpen: () => void) {}
+  constructor(
+    private host: HTMLElement,
+    private topbar: HTMLElement,
+    private beforeOpen: () => void,
+    readonly anchorForZone: (zone: Zone) => Rect,
+  ) {}
 
   open(options: SurfaceOpenOptions): void {
     const previous = this.active;
@@ -40,6 +45,7 @@ export class SurfaceHost {
     element.className = `interaction-surface interaction-surface-${options.variant}`;
     element.dataset.size = options.size ?? 'md';
     if (options.panelId) element.id = options.panelId;
+    if (options.zone) element.dataset.zoneId = options.zone.id;
     element.setAttribute('role', compact ? 'toolbar' : 'dialog');
     element.style.visibility = 'hidden';
 

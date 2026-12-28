@@ -72,7 +72,7 @@ const objectSchema = z.object({
   properties: z.array(z.object({ name: z.string(), value: z.unknown() })).default([]),
   typedProperties: z.record(z.string(), z.object({ type: z.string(), propertytype: z.string().optional(), value: z.unknown() })).optional(),
 }).passthrough().superRefine((obj, ctx) => {
-  for (const key of ['ellipse', 'polyline', 'gid', 'template', 'capsule']) {
+  for (const key of ['ellipse', 'polyline', 'gid', 'template', 'capsule', 'text']) {
     if (obj[key] !== undefined && obj[key] !== false) ctx.addIssue({ code: 'custom', message: `Project semantic object requires a point, axis-aligned rectangle or simple polygon: ${key}` });
   }
 });
@@ -166,7 +166,11 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
         if (typeof object.id === 'number') {
           if (layer.name === 'interactions') interactionObjectIds.add(object.id);
           if (authoredObjects.has(object.id)) duplicateObjectIds.add(object.id);
-          authoredObjects.set(object.id, { ...object, x: Number(object.x) + position.x, y: Number(object.y) + position.y });
+          if (typeof object.x !== 'number' || !Number.isFinite(object.x) ||
+              typeof object.y !== 'number' || !Number.isFinite(object.y)) {
+            throw new Error(`Tiled object ${object.id} requires finite numeric x and y coordinates`);
+          }
+          authoredObjects.set(object.id, { ...object, x: object.x + position.x, y: object.y + position.y });
         }
       }
       if (layer.type === 'group') visit(layer.layers ?? [], position);
@@ -243,7 +247,7 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
       width: z.number().positive(), height: z.number().positive(), gid: gidSchema.optional(),
       rotation: z.literal(0).default(0), properties: z.array(z.object({ name: z.string(), value: z.unknown() })).default([]),
     }).passthrough().parse(rawTarget);
-    for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template']) {
+    for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template', 'capsule', 'text']) {
       if (target[shape] !== undefined && target[shape] !== false) throw new Error('Variant targets must be upright rectangles or tile objects');
     }
     const properties = Object.fromEntries(target.properties.map(prop => [prop.name, prop.value]));
@@ -288,7 +292,7 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
       x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive(),
       rotation: z.literal(0).default(0),
     }).passthrough().parse(authoredObjects.get(objectId));
-    for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template', 'capsule']) {
+    for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template', 'capsule', 'text']) {
       if (target[shape] !== undefined && target[shape] !== false) throw new Error('Zone visual must be an upright tile object');
     }
     const { gid, x, width, height } = target;

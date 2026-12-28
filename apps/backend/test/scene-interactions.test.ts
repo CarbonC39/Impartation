@@ -92,40 +92,108 @@ function roomFor(client: Room<SpaceProtocol>) { return harness.getRoomById<Space
 
 const throttled = { ok: false, message: '操作过快，请稍后重试' };
 
-test('attachments, actions and desk variants accept independent bursts and limit floods', async () => {
+test('gameplay buckets allow four requests per action and session, refill and clear on leave', async t => {
   const client = await connect('Alice');
-  const player = roomFor(client).state.players.get(client.sessionId)!;
-  const take = () => client.request('takeAttachment', { sourceId: 'drink' });
+  const other = await connect('Bob');
+  const room = roomFor(client);
+  const player = room.state.players.get(client.sessionId)!;
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const take = (actor = client) => actor.request('takeAttachment', { sourceId: 'drink' });
   const sit = () => client.request('activateAction', { action: 'sit' });
-  const select = (variant: string | null) => client.request('selectVariant', { selectorId: '20', variant });
-  const assertSuccess = (result: InteractionResult) => assert.equal(result.ok, true, result.message);
-  const assertFloodLimited = async (request: () => Promise<InteractionResult>) => {
-    const results = await Promise.all(Array.from({ length: 12 }, () => request()));
-    assert.ok(results.some(result => !result.ok), 'flood should exhaust the bucket');
-    for (const result of results) if (!result.ok) assert.deepEqual(result, throttled);
+  const select = () => client.request('selectVariant', { selectorId: '20', variant: 'book' });
+  const burst = async (request: () => Promise<InteractionResult>) => {
+    for (let i = 0; i < 4; i++) {
+      const result = await request();
+      assert.equal(result.ok, true, result.message);
+    }
+    assert.deepEqual(await request(), throttled);
   };
 
   Object.assign(player, { x: 40, y: 104 });
-  const attachments = await Promise.all(Array.from({ length: 4 }, take));
-  attachments.forEach(assertSuccess);
-  await assertFloodLimited(take);
-
+  Object.assign(room.state.players.get(other.sessionId)!, { x: 40, y: 104 });
+  await burst(take);
+  await burst(() => take(other));
   Object.assign(player, { x: 64, y: 68, facing: 'up' });
-  assertSuccess(await client.request('boardPost', { resourceId: 'desk-notes', text: 'Ready' }));
-  for (let i = 0; i < 4; i++) {
-    assertSuccess(await sit());
-    assert.equal(player.actionTargetId, '20');
-    if (i < 3) {
-      assertSuccess(await client.request('cancelAction', {}));
-      player.y = 68;
-    }
-  }
-  await assertFloodLimited(sit);
-  for (const variant of ['book', 'computer', 'drawing-board', null]) assertSuccess(await select(variant));
-  await assertFloodLimited(() => select('book'));
+  assert.equal((await client.request('boardPost', { resourceId: 'desk-notes', text: 'Ready' })).ok, true);
+  await burst(sit);
+  assert.equal(player.actionTargetId, '20');
+  now += 500; // Leave ingress headroom to measure the selector bucket independently.
+  await burst(select);
+  now += 249;
+  assert.deepEqual(await select(), throttled);
+  now++;
+  assert.equal((await select()).ok, true);
+  assert.deepEqual(await select(), throttled);
+  now += 1000;
+  await burst(select);
 
-  await delay(275);
-  assertSuccess(await select('computer'));
+  const buckets = [room['ingressRates'], ...Object.values(room['playfulRates'])];
+  assert.ok(buckets.every(bucket => bucket.has(client.sessionId)));
+  await client.leave();
+  await until(() => !room.state.players.has(client.sessionId));
+  assert.ok(buckets.every(bucket => !bucket.has(client.sessionId)));
+  assert.ok(room['ingressRates'].has(other.sessionId));
+});
+
+test('invalid interaction attempts share the ingress limit before authorization and spatial checks', async t => {
+  const client = await connect('Alice');
+  const room = roomFor(client);
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const take = () => client.request('takeAttachment', { sourceId: 'drink' });
+  for (let i = 0; i < 12; i++) assert.equal((await take()).message, '请先走进对应附件区');
+  const authorize = t.mock.fn(room['authorize'].bind(room));
+  room['authorize'] = authorize;
+  assert.deepEqual(await take(), throttled);
+  assert.deepEqual(await client.request('activateAction', { action: 'sit' }), throttled);
+  assert.deepEqual(await client.request('selectVariant', { selectorId: '20', variant: null }), throttled);
+  assert.equal(authorize.mock.callCount(), 0);
+  assert.equal(room['playfulRates'].takeAttachment.size, 0);
+  now += 100;
+  assert.equal((await take()).message, '请先走进对应附件区');
+  assert.deepEqual(await take(), throttled);
+  now -= 150;
+  assert.deepEqual(await take(), throttled);
+  now = Number.NaN;
+  assert.deepEqual(await take(), throttled);
+  assert.equal(room['allowStatusUpdate'](client.sessionId), false);
+});
+
+test('private operations require active membership and a matching control on the current map', async () => {
+  const alice = await connect('Alice'), bob = await connect('Bob');
+  const room = roomFor(alice);
+  const player = room.state.players.get(alice.sessionId)!;
+  const zones = worlds.get('home')!.world.zones;
+  const originalLength = zones.length;
+  const control = { kind: 'privateAreaControl', properties: {}, width: 32, height: 32, y: 144 };
+  // The second room's control extends across the boundary into the first room.
+  zones.push({ ...control, id: 'quiet-control', resourceId: '30', x: 160 },
+    { ...control, kind: 'privateArea', id: '32', resourceId: '', x: 240 },
+    { ...control, id: 'other-control', resourceId: '32', x: 208, width: 48 });
+  const lock = (actor = alice) => actor.request('privateArea', { areaId: '30', operation: 'lock', locked: true });
+  const invite = (actor = alice) => actor.request('privateArea', { areaId: '30', operation: 'addMember', playerId: bob.sessionId });
+  const area = room.state.privateAreas.get('home')!.areas.get('30')!;
+  try {
+    for (const x of [200, 220]) {
+      Object.assign(player, { x, y: 160 });
+      for (const op of [lock, invite]) {
+        assert.deepEqual(await op(), { ok: false, message: '请走近私密房控制点后再操作' });
+        assert.equal(area.members.get(alice.sessionId), true);
+      }
+      assert.equal(area.locked, false);
+      assert.equal(area.members.has(bob.sessionId), false);
+    }
+    player.x = 176;
+    assert.equal((await lock()).ok, true);
+    assert.equal(area.locked, true);
+    await pause();
+    assert.equal((await invite()).ok, true);
+    assert.equal(area.members.get(bob.sessionId), false);
+    for (const op of [lock, invite]) {
+      assert.deepEqual(await op(bob), { ok: false, message: '只有当前私密会话成员可以操作' });
+    }
+  } finally { zones.splice(originalLength); }
 });
 
 test('board posts and portals still share the 500 ms cooldown', async () => {

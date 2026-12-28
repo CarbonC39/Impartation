@@ -39,13 +39,14 @@ Semantic objects in this project support only unrotated points, rectangles, and 
 
 ## Interaction objects
 
-Put interaction objects in the `interactions` layer and set their Tiled `class` to the interaction type. Legacy maps may use `type`. Every interaction object needs a non-empty name. `action`, `attachment`, `board`, `pomodoro`, `Portal`, and `web` use the name as their map-local ID, so these names must be unique. `variantSelector`, `privateArea`, and `wardrobe` use the numeric ID assigned by Tiled. Tiled object IDs must be unique within the map.
+Put interaction objects in the `interactions` layer and set their Tiled `class` to the interaction type. Legacy maps may use `type`. Every interaction object needs a non-empty name. `action`, `attachment`, `board`, `pomodoro`, `privateAreaControl`, `Portal`, and `web` use the name as their map-local ID, so these names must be unique. `variantSelector`, `privateArea`, and `wardrobe` use the numeric ID assigned by Tiled. Tiled object IDs must be unique within the map.
 
 | Type | Shape | Required properties | Purpose |
 | --- | --- | --- | --- |
 | `action` | Point | string `action`, currently `sit` | Character action anchor |
 | `variantSelector` | Point | string `action` (currently `sit`), numeric `targetObjectId`, comma-separated string `variants` | Select linked furniture tiles while sitting |
-| `privateArea` | Rectangle or polygon | None | Temporarily invite members and restrict entry |
+| `privateArea` | Rectangle or polygon | None | Define the private room boundary |
+| `privateAreaControl` | Rectangle or polygon | Optional object `areaObjectId` | Access the private room lock and invitations |
 | `wardrobe` | Rectangle or polygon | None | Open the character wardrobe |
 | `pomodoro` | Rectangle or polygon | non-empty string `resourceId` (optional int `focusMinutes`, `breakMinutes`) | Shared Pomodoro timer |
 | `Portal` | Rectangle or polygon | string `targetMap`, string `targetSpawn` | Travel to another map in the same Space |
@@ -55,7 +56,7 @@ Put interaction objects in the `interactions` layer and set their Tiled `class` 
 
 ### Action anchors and furniture selection
 
-An action anchor is an `action` point; currently only `sit` is supported. Optional `facing` can be `up`, `down`, `left`, or `right`. If the character is not facing the required direction, they still sit in place but do not align to or occupy the seat. `offsetX` and `offsetY` fine-tune the sitting position in map pixels.
+An action anchor is an `action` point; currently only `sit` is supported. Optional `facing` can be `up`, `down`, `left`, or `right`. Selecting a specific chair sends its `anchorId`. The server checks reach, occupancy and the path to the seat, then turns the character to the authored direction on a successful sit. A generic sit from the action menu still requires matching `facing` to claim the nearest seat. Otherwise the character sits in place. `offsetX` and `offsetY` fine-tune the sitting position in map pixels.
 
 ```json
 {
@@ -78,6 +79,8 @@ Each selector must have its own target object. Furniture backgrounds can remain 
 ### Private areas, wardrobes, and Portals
 
 Private areas are open initially. Members inside can invite online players and lock or unlock entry. A member loses membership after leaving; re-entry after the area is locked requires a new invitation. Invitations for players who have not entered can remain for up to 60 seconds after the area becomes empty. Private areas do not replace walls or collision.
+
+For older maps, add a reachable `privateAreaControl` inside each room that needs an invitation or lock panel. Set the object property `areaObjectId` to an overlapping `privateArea` on the same map, or omit it if exactly one room overlaps. The resolved `resourceId` is the room's numeric object ID as a string. Only active occupants can operate the controls. Where controls exist, the server checks that the player is standing in one assigned to that room. Rooms without controls retain the membership check and have no panel entry.
 
 A `wardrobe` area opens the character appearance editor. Draw furniture separately on regular tile layers.
 

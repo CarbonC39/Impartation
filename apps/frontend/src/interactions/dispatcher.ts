@@ -6,7 +6,8 @@ export interface InteractionHandler {
   dispose(): void;
   activate?(): boolean;
   refreshContext?(): void;
-  setZoneReachable?(reachable: boolean): void;
+  label?(zone: Zone): string;
+  readonly closeOnExit?: boolean;
 }
 
 /** Routes zone and connection changes to each handler, including handlers shared by multiple kinds. */
@@ -25,6 +26,14 @@ export class InteractionDispatcher {
     return Boolean(this.registry.get(zone.kind)?.activate);
   }
 
+  label(zone: Zone): string | undefined {
+    return this.registry.get(zone.kind)?.label?.(zone);
+  }
+
+  closeOnExit(zone: Zone): boolean {
+    return this.registry.get(zone.kind)?.closeOnExit === true;
+  }
+
   activateZone(zone: Zone): boolean {
     const handler = this.registry.get(zone.kind);
     if (!handler?.activate || !this.connected || this.disposed || !this.reachable.includes(zone)) return false;
@@ -32,7 +41,6 @@ export class InteractionDispatcher {
       handler.setZone(undefined);
       this.selected.set(handler, zone);
       handler.setZone(zone);
-      handler.setZoneReachable?.(true);
     }
     return handler.activate();
   }
@@ -60,7 +68,6 @@ export class InteractionDispatcher {
           handler.setZone(next);
         } else this.selected.delete(handler);
       }
-      if (next) handler.setZoneReachable?.(reachable.includes(next));
     }
   }
 

@@ -35,7 +35,10 @@ export class WorldObjectVisuals {
           .setOrigin(0.5, 1).setDisplaySize(target.width, target.height).setDepth(target.y + target.height + 0.5);
         this.sprites.set(target.id, sprite);
       }
-      if (sprite.texture.key !== texture.key || sprite.frame.name !== frame) sprite.setTexture(texture.key, frame);
+      if (sprite.texture.key !== texture.key || sprite.frame.name !== frame) {
+        sprite.setTexture(texture.key, frame);
+        sprite.setDisplaySize(target.width, target.height);
+      }
       sprite.setVisible(true);
     }
   }

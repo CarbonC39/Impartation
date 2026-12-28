@@ -767,3 +767,32 @@ test('private area controls reject missing room references and invalid overlaps'
   assert.throws(() => parseWorldMap(mapWithPrivateControl(144, 16)), /overlap exactly one privateArea/);
   assert.throws(() => parseWorldMap(mapWithPrivateControl(64, 32)), /overlap exactly one privateArea/);
 });
+
+test('interaction lab control resolves to a walkable spot inside the private room', () => {
+  const lab = parseWorldMap(JSON.parse(readFileSync(new URL('../../../assets/maps/interaction-lab.tmj', import.meta.url), 'utf8')));
+  const control = lab.zones.find(zone => zone.kind === 'privateAreaControl')!;
+  const area = lab.zones.find(zone => zone.kind === 'privateArea' && zone.id === control.resourceId)!;
+  const x = control.x + control.width / 2, y = control.y + control.height / 2;
+  assert.ok(contains(area, x, y) && canStand(lab, x, y));
+});
+
+test('decorative tile and variant references reject coerced coordinates and text shapes', () => {
+  for (const variant of [false, true]) {
+    const definition = (overrides: Record<string, unknown>) => mutate((_map, layers) => {
+      const zones = objects(layers[3]);
+      if (variant) {
+        zones.push({ id: 89, name: 'chair', class: 'variantSelector', point: true, x: 256, y: 320,
+          properties: [{ name: 'action', value: 'sit' }, { name: 'targetObjectId', value: 90 }, { name: 'variants', value: 'book' }] });
+      } else setProperty(zones.find(zone => zone.class === 'board')!, 'visualObjectId', 90);
+      layers[3].objects = zones;
+      layers.push({ name: 'decor', type: 'objectgroup', offsetx: 32, offsety: 32, objects: [
+        { id: 90, gid: 1, x: 256, y: 256, width: 16, height: 16, properties: [{ name: 'variant.book', value: 1 }], ...overrides },
+      ] });
+    });
+    assert.doesNotThrow(() => parseWorldMap(definition({})));
+    for (const axis of ['x', 'y']) for (const value of [null, true, '256', [256], Infinity, NaN]) {
+      assert.throws(() => parseWorldMap(definition({ [axis]: value })), /finite numeric/);
+    }
+    assert.throws(() => parseWorldMap(definition({ text: { text: 'test' } })), /upright/);
+  }
+});

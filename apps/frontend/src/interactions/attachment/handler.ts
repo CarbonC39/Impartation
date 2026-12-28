@@ -12,6 +12,7 @@ export class AttachmentInteraction implements InteractionHandler {
   private zone?: Zone;
   private connected = true;
   private pending = false;
+  private generation = 0;
   private disposed = false;
   private currentAsset = '';
   private exit?: Animation;
@@ -63,8 +64,9 @@ export class AttachmentInteraction implements InteractionHandler {
 
   private async run(action: 'take' | 'clear') {
     if (!this.connected || this.pending || this.disposed || (action === 'take' && !this.zone)) return;
-    const zone = this.zone;
-    const source = action === 'take' ? zone : undefined;
+    const generation = this.generation;
+    const isCurrent = () => this.connected && !this.disposed && generation === this.generation;
+    const source = action === 'take' ? this.zone : undefined;
     if (source) this.feedback?.confirm(source);
     this.pending = true;
     this.render();
@@ -72,20 +74,30 @@ export class AttachmentInteraction implements InteractionHandler {
       const result = source
         ? await this.room.request('takeAttachment', { sourceId: source.id })
         : await this.room.request('clearAttachment', {});
-      if (!this.disposed && source && this.zone === zone && !result.ok) {
+      if (isCurrent() && source && !result.ok) {
         this.feedback?.whisper(source, result.message === '附件已被取走' ? '已被他人取走' : result.message);
       }
     } catch {
-      if (!this.disposed && source && this.zone === zone) {
+      if (isCurrent() && source) {
         this.feedback?.whisper(source, '操作失败，请检查连接后重试');
       }
     } finally {
-      this.pending = false;
-      if (!this.disposed) this.render();
+      if (isCurrent()) {
+        this.pending = false;
+        this.render();
+      }
     }
   }
 
-  setZone(zone: Zone | undefined): void { this.zone = zone; }
+  private invalidateOperation(): void {
+    this.generation++;
+    this.pending = false;
+  }
+
+  setZone(zone: Zone | undefined): void {
+    if (this.zone !== zone) this.invalidateOperation();
+    this.zone = zone;
+  }
 
   activate(): boolean {
     if (!this.zone || !this.connected || this.disposed) return false;
@@ -94,12 +106,14 @@ export class AttachmentInteraction implements InteractionHandler {
   }
 
   setConnected(value: boolean): void {
+    if (!value) this.invalidateOperation();
     this.connected = value;
     this.render();
   }
 
   dispose(): void {
     if (this.disposed) return;
+    this.invalidateOperation();
     this.disposed = true;
     this.controller.abort();
     this.room.onStateChange.remove(this.renderState);

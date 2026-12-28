@@ -211,22 +211,35 @@ async function expectLayerOrdering(page: Page) {
   }
 }
 
-async function sitAtAnimatedDesk(page: Page) {
-  await page.locator('#game canvas').focus();
-  await page.keyboard.down('s');
-  try {
-    await expect.poll(() => page.evaluate(() => {
-      const scene = (window as RenderingWindow).sceneUnderTest;
-      return scene?.['room'].state.players.get(scene['room'].sessionId)?.y ?? 0;
-    }), { intervals: [20] }).toBeGreaterThanOrEqual(449);
-  } finally { await page.keyboard.up('s'); }
-  await expect.poll(() => page.evaluate(() => (window as RenderingWindow).sceneUnderTest?.['room'].state.players
-    .get((window as RenderingWindow).sceneUnderTest!['room'].sessionId)?.motion)).toBe('idle');
-  const sat = await page.evaluate(async () => {
+// Stop on the first authoritative patch inside the tile. Waiting for a round trip
+// through Playwright to release the key can overshoot a narrow target under WebGL.
+async function walkIntoRoomTile(page: Page, top: number) {
+  await page.evaluate(top => {
     const scene = (window as RenderingWindow).sceneUnderTest!;
-    return scene['room'].request('activateAction', { action: 'sit' });
+    const room = scene['room'];
+    const stopInside = () => {
+      if ((room.state.players.get(room.sessionId)?.y ?? 0) <= top) return;
+      room.onStateChange.remove(stopInside);
+      scene.stopInput();
+      room.send('input', { x: 0, y: 0 });
+    };
+    room.onStateChange(stopInside);
+  }, top);
+  await walkUntil(page, 's', 'y', top);
+  await page.waitForFunction(top => {
+    const room = (window as RenderingWindow).sceneUnderTest!['room'];
+    const player = room.state.players.get(room.sessionId);
+    return player?.motion === 'idle' && player.y > top && player.y < top + 16 && player.privateAreaId === '30';
+  }, top);
+}
+
+async function sitAtAnimatedDesk(page: Page) {
+  await walkIntoRoomTile(page, 448);
+  const sat = await page.evaluate(() => {
+    const scene = (window as RenderingWindow).sceneUnderTest!;
+    return scene['room'].request('activateAction', { action: 'sit', anchorId: '20' });
   });
-  expect(sat.ok).toBe(true);
+  expect(sat.ok, sat.message).toBe(true);
 }
 
 async function selectAnimatedVariant(page: Page) {
@@ -307,6 +320,113 @@ async function expectAnchored(
     return Math.abs(caret - offset);
   }).toBeLessThanOrEqual(1);
 }
+
+test('Tab and the cycle button select both boards and the wardrobe at the same position', async ({ page }) => {
+  await enter(page, true);
+  const canvas = page.locator('#game canvas');
+  const cycle = page.getByRole('button', { name: '切换重叠目标' });
+  const caption = page.locator('#world-caption');
+  const board = page.locator('#board-panel');
+  await expect(cycle).toHaveText('1/3 ⇄');
+  await page.locator('#message').focus();
+  await page.keyboard.press('Tab');
+  await expect(canvas).toBeFocused();
+  await expect(cycle).toHaveText('1/3 ⇄');
+  await page.keyboard.press('e');
+  await expect(board).toBeVisible();
+  await expect(board).toHaveAttribute('data-zone-id', 'overlap-a');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+  await expect(canvas).toBeFocused();
+  await expect(cycle).toHaveText('2/3 ⇄');
+  await caption.click();
+  await expect(board).toBeVisible();
+  await expect(board).toHaveAttribute('data-zone-id', 'overlap-b');
+  await page.keyboard.press('Escape');
+  await cycle.click();
+  await expect(cycle).toHaveText('3/3 ⇄');
+  await expect(caption).toContainText('更衣处');
+  await caption.click();
+  await expect(page.locator('#avatar-screen')).toBeVisible();
+  await expect(cycle).toBeHidden();
+});
+
+test('Zen closes the surface and ignores map interactions until Escape', async ({ page }) => {
+  await enter(page, true);
+  await page.locator('#world-caption').click();
+  await expect(page.locator('#board-panel')).toBeVisible();
+  await page.locator('#zen-toggle').click();
+  await expect(page.locator('#board-panel')).toHaveCount(0);
+  await expect(page.locator('#world-caption-cycle')).toBeHidden();
+  const point = await screenPoint(page, 340, 385);
+  await page.mouse.click(point.x, point.y);
+  await page.keyboard.press('e');
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(page.locator('#interaction-window-host section')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#world-caption')).toBeVisible();
+});
+
+test('large zone bubbles use a single centered tile at 1280x720', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await enter(page, true);
+  await walkUntil(page, 'a', 'x', 150);
+  await expect(page.locator('#world-caption-cycle')).toBeHidden();
+  await page.locator('#world-caption').click();
+  const timer = page.locator('#pomodoro-panel');
+  await expect(timer).toBeVisible();
+  await expectAnchored(page, timer, 'below', { x: 136, y: 360, width: 16, height: 16 });
+  await moveCamera(page, 400, 0, 1);
+  await expect(timer).toBeHidden();
+});
+
+test('plugin exit cleans up within the leave buffer and invalidates a delayed open response', async ({ page }) => {
+  await page.route('**/api/plugins/web/client.js*', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `export default {
+      entry() { return { label: '自定义入口' }; },
+      mount(body, controls, ctx) {
+        body.textContent = 'active';
+        if (!document.body.dataset.cleaned) ctx.open().then(response => {
+          controls.setTitle('stale');
+          document.body.dataset.reply = response.ok ? 'success' : response.code;
+        });
+        return () => { document.body.dataset.cleaned = 'true'; };
+      }
+    };`,
+  }));
+  await enter(page, true);
+  await walkUntil(page, 'd', 'x', 493);
+  await walkUntil(page, 'w', 'y', 265);
+  await page.evaluate(() => {
+    const room = (window as RenderingWindow).sceneUnderTest!['room'];
+    room.request = new Proxy(room.request, {
+      apply(target, receiver, args) {
+        if (args[0] !== 'plugin:request' || args[1].op !== 'open') return Reflect.apply(target, receiver, args);
+        return new Promise(resolve => window.addEventListener('release-open', () => resolve({ ok: true }), { once: true }));
+      },
+    });
+  });
+  const caption = page.locator('#world-caption');
+  await expect(caption).toContainText('自定义入口');
+  await caption.click();
+  const panel = page.locator('#plugin-panel-web');
+  await expect(panel).toBeVisible();
+  await walkUntil(page, 'a', 'x', 479);
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('body')).toHaveAttribute('data-cleaned', 'true');
+  await page.waitForFunction(() => {
+    const room = (window as RenderingWindow).sceneUnderTest!['room'];
+    const player = room.state.players.get(room.sessionId);
+    return player?.motion === 'idle' && player.x > 456 && player.x < 480;
+  });
+  await walkUntil(page, 'd', 'x', 484);
+  await caption.click();
+  await expect(panel).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('release-open')));
+  await expect(page.locator('body')).toHaveAttribute('data-reply', 'DISCONNECTED');
+  await expect(panel).not.toHaveAttribute('aria-label', 'stale');
+});
 
 test('one E press opens an anchored bubble that tracks the camera and detaches when dragged', async ({ page }) => {
   await enter(page, true);
@@ -440,7 +560,8 @@ test('seated choices anchor to the desktop and close on standing, even after det
 
 test('the private room object opens its member controls and closes when membership ends', async ({ page }) => {
   await enter(page, true);
-  await walkUntil(page, 's', 'y', 469);
+  await walkIntoRoomTile(page, 480);
+  await expect(page.locator('#world-caption-cycle')).toBeHidden();
   const caption = page.locator('#world-caption');
   await expect(caption).toContainText('私密房');
   const point = await screenPoint(page, 376, 488);

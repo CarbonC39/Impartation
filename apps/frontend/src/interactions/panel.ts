@@ -3,7 +3,6 @@ import type { InteractionResult, SpaceProtocol, Zone } from '@impartation/shared
 import type { ModalControls, ModalSize } from '../overlay/modalHost';
 import type { SurfaceHost } from '../overlay/surfaceHost';
 import type { InteractionHandler } from './dispatcher';
-import { zoneAnchorBox } from './targeting';
 
 export function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -89,7 +88,7 @@ export abstract class PanelInteraction implements InteractionHandler {
     this.surfaceHost.open({
       ...this.config,
       variant: 'window',
-      worldAnchor: zoneAnchorBox(zone),
+      worldAnchor: this.surfaceHost.anchorForZone(zone),
       zone,
       mount: (body, controls) => {
         this.controls = controls;

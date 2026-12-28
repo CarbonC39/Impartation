@@ -295,10 +295,10 @@ body.zen-mode #chat-card,
 body.zen-mode #touch-controls,
 body.zen-mode #emote-picker,
 body.zen-mode #emote-autocomplete,
-body.zen-mode #world-caption,
+body.zen-mode .world-prompts,
 body.zen-mode #world-whisper,
 body.zen-mode #interaction-window-host { display: none !important; }
-#status:empty, #feature-status:empty, #tool-status:empty, #variant-status:empty { display: none; }
+#status:empty, #feature-status:empty, #tool-status:empty { display: none; }
 #status { color: var(--ink2); overflow-wrap: anywhere; }
 #voice-status { color: var(--ink2); overflow-wrap: anywhere; }
 .hud-buttons { display: flex; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
@@ -774,12 +774,17 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
 }
 
 /* World interaction caption and feedback */
-#world-caption {
+.world-prompts {
   position: fixed;
   z-index: 7;
   bottom: 88px;
   left: 50%;
   transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.world-prompts button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -796,12 +801,13 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   white-space: nowrap;
   animation: caption-in 120ms ease-out;
 }
-#world-caption:hover:not(:disabled) {
-  transform: translateX(-50%) translateY(-2px);
+#world-caption-cycle { padding-inline: 8px; font-family: var(--pixel); background: var(--cell); }
+.world-prompts button:hover:not(:disabled) {
+  transform: translateY(-2px);
   background: var(--soft);
 }
-#world-caption:active:not(:disabled) { transform: translateX(-50%) translateY(1px); }
-#world-caption:focus-visible { outline: 3px dashed var(--accent); outline-offset: 4px; }
+.world-prompts button:active:not(:disabled) { transform: translateY(1px); }
+.world-prompts button:focus-visible { outline: 3px dashed var(--accent); outline-offset: 4px; }
 #world-caption kbd {
   display: inline-flex;
   align-items: center;
@@ -1302,9 +1308,9 @@ body.tool-open .map-dock { z-index: 22; left: 16px; top: 50%; bottom: auto; tran
   .interaction-surface-compact { max-width: calc(100vw - 24px); gap: 4px 6px; padding: 4px 6px; }
 }
 
-@keyframes caption-in { from { opacity: 0; transform: translateX(-50%) translateY(4px); } }
+@keyframes caption-in { from { opacity: 0; transform: translateY(4px); } }
 @keyframes whisper-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  #world-caption, #world-whisper { animation: none; }
+  .world-prompts button, #world-whisper { animation: none; }
   .interaction-surface-close { transition: none; }
 }

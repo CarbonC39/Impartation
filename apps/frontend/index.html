@@ -148,7 +148,10 @@
           </section>
           <section id="emote-picker" class="panel emote-picker" aria-label="表情选择" hidden></section>
           <div id="emote-autocomplete" class="panel emote-autocomplete" role="listbox" aria-label="表情补全" hidden></div>
-          <button id="world-caption" type="button" hidden><kbd>E</kbd> <span></span></button>
+          <div class="world-prompts">
+            <button id="world-caption" type="button" hidden><kbd>E</kbd> <span></span></button>
+            <button id="world-caption-cycle" type="button" aria-label="切换重叠目标" title="切换重叠目标 (Tab)" hidden></button>
+          </div>
           <div id="interaction-window-host" hidden></div>
           <div id="voice-dock" class="map-dock" role="toolbar" aria-label="语音">
             <!-- Speaker and mic icons: pixelarticons (MIT, © 2019 Gerrit Halfmann), https://github.com/halfmage/pixelarticons -->

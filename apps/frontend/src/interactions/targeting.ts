@@ -1,5 +1,5 @@
 import {
-  actionAnchors, contains, overlapArea, physicsFor, standsOnAction,
+  actionAnchors, contains, physicsFor, standsOnAction,
   type ActionAnchor, type Area, type Rect, type Point, type WorldMap, type Zone,
 } from '@impartation/shared';
 
@@ -24,7 +24,21 @@ export function distanceToArea(area: Area, point: Point): number {
   return distance;
 }
 
-export function zoneAnchorBox(zone: Zone): Rect {
+export function areaSize(area: Area): number {
+  if (!area.polygon) return area.width * area.height;
+  let twiceArea = 0;
+  for (const [index, point] of area.polygon.entries()) {
+    const next = area.polygon[(index + 1) % area.polygon.length]!;
+    twiceArea += point.x * next.y - next.x * point.y;
+  }
+  return Math.abs(twiceArea) / 2;
+}
+
+export function zoneAnchorBox(zone: Zone, tileSize: number): Rect {
+  if (!zone.visual && (zone.width > 2 * tileSize || zone.height > 2 * tileSize)) {
+    const center = centerOf(zone);
+    return { x: center.x - tileSize / 2, y: center.y - tileSize / 2, width: tileSize, height: tileSize };
+  }
   const { x, y, width, height } = zone.visual ?? zone;
   return { x, y, width, height };
 }
@@ -48,7 +62,7 @@ export type TargetCandidate = TargetBase & (
   { kind: 'zone'; zone: Zone } |
   { kind: 'seat'; seat: ActionAnchor; tile: Area }
 );
-export type TargetPlayer = Point & { facing: string; action: string };
+export type TargetPlayer = Point & { facing: string; action: string; privateAreaId: string };
 
 export function createTargets(world: WorldMap): TargetCandidate[] {
   const size = world.tileSize;
@@ -56,12 +70,12 @@ export function createTargets(world: WorldMap): TargetCandidate[] {
   const zones: TargetCandidate[] = world.zones
     .filter(zone => zone.kind !== 'privateArea' && zone.kind !== 'Portal')
     .map(zone => {
-      const anchorBox = zoneAnchorBox(zone);
+      const anchorBox = zoneAnchorBox(zone, size);
       return {
         kind: 'zone', key: zoneVisualKey(zone.id), zone, area: zone, anchorBox, center: centerOf(anchorBox),
         visualKey: zone.visual && zoneVisualKey(zone.id),
         tier: zone.visual || zone.kind === 'attachment' || zone.kind === 'privateAreaControl' ||
-          overlapArea(zone, zone) <= 16 * size * size ? 0 : 1,
+          areaSize(zone) <= 16 * size * size ? 0 : 1,
       };
     });
   const seats: TargetCandidate[] = actionAnchors(world).filter(seat => seat.action === 'sit').map(seat => {
@@ -79,35 +93,53 @@ export function createTargets(world: WorldMap): TargetCandidate[] {
   return [...zones, ...seats];
 }
 
+export function isZoneEligible(zone: Zone, privateAreaId: string): boolean {
+  return zone.kind !== 'privateAreaControl' || (privateAreaId !== '' && zone.resourceId === privateAreaId);
+}
+
 export function isTargetReachable(target: TargetCandidate, player: TargetPlayer, tileSize: number): boolean {
   return target.kind === 'zone'
-    ? contains(target.zone, player.x, player.y)
+    ? isZoneEligible(target.zone, player.privateAreaId) && contains(target.zone, player.x, player.y)
     : player.action !== 'sit' && standsOnAction(target.seat, player, tileSize);
 }
 
-export function primaryCandidate(candidates: readonly TargetCandidate[], player: TargetPlayer, tileSize: number): TargetCandidate | undefined {
+export function reachableCandidates(candidates: readonly TargetCandidate[], player: TargetPlayer, tileSize: number): TargetCandidate[] {
   const offset = 0.4 * tileSize;
   const point = {
     x: player.x + (Number(player.facing === 'right') - Number(player.facing === 'left')) * offset,
     y: player.y + (Number(player.facing === 'down') - Number(player.facing === 'up')) * offset,
   };
-  let best: TargetCandidate | undefined;
-  let bestDistance = Infinity;
-  for (const target of candidates) {
-    if (!isTargetReachable(target, player, tileSize) || (best && target.tier > best.tier)) continue;
-    const distance = target.kind === 'seat'
-      ? Math.hypot(point.x - target.seat.x, point.y - target.seat.y)
-      : distanceToArea(target.zone.visual ?? target.zone, point);
-    if (!best || target.tier < best.tier || distance < bestDistance ||
-        (distance === bestDistance && target.key < best.key)) {
-      best = target;
-      bestDistance = distance;
-    }
-  }
-  return best;
+  return candidates.filter(target => isTargetReachable(target, player, tileSize))
+    .map(target => ({
+      target,
+      distance: target.kind === 'seat'
+        ? Math.hypot(point.x - target.seat.x, point.y - target.seat.y)
+        : distanceToArea(target.zone.visual ?? target.zone, point),
+    }))
+    .sort((a, b) => a.target.tier - b.target.tier || a.distance - b.distance ||
+      (a.target.key < b.target.key ? -1 : a.target.key > b.target.key ? 1 : 0))
+    .map(({ target }) => target);
+}
+
+export function primaryCandidate(candidates: readonly TargetCandidate[], player: TargetPlayer, tileSize: number): TargetCandidate | undefined {
+  return reachableCandidates(candidates, player, tileSize)[0];
 }
 
 export class FocusTracker {
+  private selectedKey?: string;
+  private reachable: TargetCandidate[] = [];
+
+  get count() { return this.reachable.length; }
+  get index() { return Math.max(0, this.reachable.findIndex(target => target.key === this.selectedKey)); }
+
+  cycle(): boolean {
+    if (this.count < 2) return false;
+    const next = this.reachable[(this.index + 1) % this.count]!;
+    this.selectedKey = next.key;
+    this.bounced.delete(next.key);
+    return true;
+  }
+
   private bounced = new Map<string, { target: TargetCandidate; outsideSince?: number }>();
 
   update(candidates: readonly TargetCandidate[], player: TargetPlayer, tileSize: number, now: number) {
@@ -121,13 +153,17 @@ export class FocusTracker {
       }
     }
 
-    const primaryTarget = primaryCandidate(candidates, player, tileSize);
+    this.reachable = reachableCandidates(candidates, player, tileSize);
+    if (this.count < 2 || !this.reachable.some(target => target.key === this.selectedKey)) this.selectedKey = undefined;
+    const primaryTarget = this.reachable[this.index];
     const shouldBounceTarget = primaryTarget && !this.bounced.has(primaryTarget.key) ? primaryTarget : undefined;
     if (shouldBounceTarget) this.bounced.set(shouldBounceTarget.key, { target: shouldBounceTarget });
     return { primaryTarget, shouldBounceTarget };
   }
 
   reset(): void {
+    this.selectedKey = undefined;
+    this.reachable = [];
     this.bounced.clear();
   }
 }

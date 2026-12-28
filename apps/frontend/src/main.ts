@@ -5,7 +5,7 @@ import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
 import { drawAppearancePreview } from './appearancePreview';
 import { createInteractions } from './interactions';
-import { FocusTracker, distanceToArea, isTargetReachable, LEAVE_PADDING_TILES, zoneAnchorBox, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
+import { FocusTracker, distanceToArea, isTargetReachable, isZoneEligible, LEAVE_PADDING_TILES, zoneAnchorBox, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
 import { WorldPrompts } from './interactions/worldPrompts';
 import type { InteractionDispatcher } from './interactions/dispatcher';
 import { loadProfile, saveProfile, type Profile } from './identity';
@@ -62,7 +62,11 @@ const messages = element<HTMLOListElement>('messages');
 const sceneHost = new SceneHost('game');
 const worldOverlayHost = new WorldOverlayHost(element('world-overlay'));
 const focusTracker = new FocusTracker();
-const worldPrompts = new WorldPrompts(worldOverlayHost, element<HTMLButtonElement>('world-caption'), activateTarget);
+const worldPrompts = new WorldPrompts(
+  worldOverlayHost, element<HTMLButtonElement>('world-caption'), element<HTMLButtonElement>('world-caption-cycle'),
+  zone => interactions?.label(zone), activateTarget, cycleTarget,
+);
+let overInactiveControl = false;
 let primaryTarget: TargetCandidate | undefined;
 let surfaceAudience: { mapId: string; areaId: string } | undefined;
 mountThemePanel(element<HTMLButtonElement>('theme-toggle'), element('theme-panel'));
@@ -157,6 +161,8 @@ function setZenMode(enabled: boolean) {
   document.body.classList.toggle('zen-mode', enabled);
   zenToggle.setAttribute('aria-pressed', String(enabled));
   if (enabled) {
+    closeInteractionSurfaces();
+    resetTargeting();
     emotePicker.close();
     emoteAutocomplete.close();
     settingsPanel.hidden = true;
@@ -794,15 +800,16 @@ function isMapOpen(): boolean {
 }
 
 function syncWorldPromptVisibility(): void {
-  const show = isMapOpen() && connected && !travelPending && !toolWindow.isOpen();
+  const show = !zenMode && isMapOpen() && connected && !travelPending && !toolWindow.isOpen();
   const openZone = surfaceHost.activeZone();
   const target = primaryTarget?.kind === 'zone' && primaryTarget.zone === openZone ? undefined : primaryTarget;
-  worldPrompts.render(show ? target : undefined);
+  worldPrompts.render(show ? target : undefined, focusTracker.index, show ? focusTracker.count : 0);
   worldOverlayHost.sync();
 }
 
 function resetTargeting(): void {
   focusTracker.reset();
+  overInactiveControl = false;
   primaryTarget = undefined;
   worldPrompts.clear();
 }
@@ -819,13 +826,18 @@ function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined
     return;
   }
   const zones = currentZones(entry.world, player);
+  if (zenMode) {
+    interactions?.setZones(zones.filter(zone => zone.kind === 'Portal'));
+    return;
+  }
+  overInactiveControl = zones.some(zone => !isZoneEligible(zone, player.privateAreaId));
   let surfaceZones = zones;
   if (surfaceHost.isOpen()) {
     const activeZone = surfaceHost.activeZone();
     const sameAudience = connected && player.connected && surfaceAudience?.mapId === player.mapId &&
       surfaceAudience.areaId === player.privateAreaId;
     const outsideZone = activeZone && !zones.includes(activeZone);
-    if (!sameAudience || (outsideZone && (toolWindow.isOpen() ||
+    if (!sameAudience || (outsideZone && (interactions?.closeOnExit(activeZone) || toolWindow.isOpen() ||
         distanceToArea(activeZone, player) > LEAVE_PADDING_TILES * entry.world.tileSize))) {
       closeInteractionSurfaces();
     } else if (outsideZone) {
@@ -845,11 +857,21 @@ function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined
   }
 }
 
+function cycleTarget(): boolean {
+  const player = room?.state?.players.get(room.sessionId);
+  const entry = worldRegistry?.maps.find(map => map.id === sceneHost.currentMapId);
+  if (zenMode || travelPending || !connected || !player?.connected || !entry || toolWindow.isOpen() ||
+      !inputRouter.canReceiveMapInput() || !focusTracker.cycle()) return false;
+  syncInteractionTargets(entry, player);
+  syncWorldPromptVisibility();
+  return true;
+}
+
 function activateTarget(target: TargetCandidate, whisperIfDistant = true): boolean {
   const activeRoom = room;
   const player = activeRoom?.state?.players.get(activeRoom.sessionId);
   const entry = worldRegistry?.maps.find(map => map.id === sceneHost.currentMapId);
-  if (!connected || travelPending || !activeRoom?.connection.isOpen || !player?.connected || !entry ||
+  if (zenMode || !connected || travelPending || !activeRoom?.connection.isOpen || !player?.connected || !entry ||
       player.mapId !== entry.id || !inputRouter.canReceiveMapInput() || !sceneHost.activeScene?.targets.includes(target)) return false;
   if (target.kind === 'seat' && player.action === 'sit' && player.actionTargetId === target.seat.id && target.seat.kind === 'variantSelector') {
     return interactions?.activateContext('variantSelector') ?? false;
@@ -879,7 +901,7 @@ const surfaceHost = new SurfaceHost(element('interaction-window-host'), document
   closeInteractionPanels();
   const player = room?.state?.players.get(room.sessionId);
   surfaceAudience = player && { mapId: player.mapId, areaId: player.privateAreaId };
-});
+}, zone => zoneAnchorBox(zone, worldRegistry?.maps.find(map => map.id === sceneHost.currentMapId)?.world.tileSize ?? TILE_SIZE));
 const emoteBubbles = new EmoteBubbleManager({
   overlayHost: worldOverlayHost,
   isPlayerOnCurrentMap: sessionId => {
@@ -940,8 +962,10 @@ const inputRouter = new InputRouter({
     }
     return closed;
   },
-  activatePrimaryEntry: () => Boolean(primaryTarget && activateTarget(primaryTarget, false)),
-  activateFallbackAction: () => { void actions?.activate(); },
+  activatePrimaryEntry: () => !zenMode && Boolean(primaryTarget && activateTarget(primaryTarget, false)),
+  activateFallbackAction: () => {
+    if (!zenMode && !overInactiveControl && !primaryTarget) void actions?.activate();
+  },
   focusMapCanvas: () => { sceneHost.getCanvas()?.focus(); },
 });
 function closeInteractionPanels(): boolean {
@@ -1233,7 +1257,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
           sceneHost.activeScene?.pulseTarget(zoneVisualKey(zone.id), 'tap');
         },
         whisper: (zone, message) => {
-          const box = zoneAnchorBox(zone);
+          const box = surfaceHost.anchorForZone(zone);
           worldPrompts.showWhisper({ x: box.x + box.width / 2, y: box.y }, message, 1600);
         },
       },
@@ -1242,7 +1266,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       toolWindow,
       world: () => {
         const mapId = nativeRoom.state.players.get(nativeRoom.sessionId)?.mapId;
-        return isMapOpen() && sceneHost.currentMapId === mapId ? worldRegistry?.maps.find(map => map.id === mapId)?.world : undefined;
+        return !zenMode && isMapOpen() && sceneHost.currentMapId === mapId ? worldRegistry?.maps.find(map => map.id === mapId)?.world : undefined;
       },
       pomodoroDurations: pomodoroDurationsByResource(worldRegistry.maps.map(map => map.world)),
       openWardrobe: () => {
@@ -1427,8 +1451,9 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       canReceiveKeyboardInput: () => inputRouter.canReceiveMapInput(),
       virtualInput: () => touchPad.read(),
       activate: () => inputRouter.handlePrimaryInteract(),
-      canUsePointer: () => inputRouter.canReceiveMapInput() && !toolWindow.isOpen(),
-      canTarget: target => target.kind === 'seat' || Boolean(interactions?.supportsZone(target.zone)),
+      canUsePointer: () => !zenMode && inputRouter.canReceiveMapInput() && !toolWindow.isOpen(),
+      canTarget: target => !zenMode && (target.kind === 'seat' || (Boolean(interactions?.supportsZone(target.zone)) &&
+        isZoneEligible(target.zone, activeRoom.state.players.get(activeRoom.sessionId)?.privateAreaId ?? ''))),
       onTargetClick: target => { activateTarget(target); },
       connected: () => connected && !travelPending && !sceneHost.isRendering && sceneHost.currentMapId === activeRoom.state.players.get(activeRoom.sessionId)?.mapId,
       zoneChanged: () => {
@@ -1537,7 +1562,13 @@ messageInput.addEventListener('keydown', event => {
   }
 });
 window.addEventListener('keydown', event => {
-  if (event.key !== 'Enter' || event.isComposing || event.repeat || !connected || messageInput.disabled || zenMode) return;
+  if (event.defaultPrevented || event.isComposing || event.repeat || !connected || zenMode) return;
+  if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey &&
+      (event.target === document.body || event.target === sceneHost.getCanvas())) {
+    if (cycleTarget()) event.preventDefault();
+    return;
+  }
+  if (event.key !== 'Enter' || messageInput.disabled) return;
   if (!document.body.classList.contains('map-open') || surfaceHost.isBlockingMapInput()) return;
   const target = event.target;
   if (target instanceof HTMLElement && target !== document.body && !(target instanceof HTMLCanvasElement)) return;

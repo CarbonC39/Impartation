@@ -22,6 +22,8 @@ import { PluginRoomHost } from '../plugins/room-host.js';
 
 const STATUS_BURST = 10;
 const STATUS_REFILL_MS = 100;
+const INGRESS_BURST = 12;
+const INGRESS_REFILL_MS = 100;
 const PLAYFUL_BURST = 4;
 const PLAYFUL_REFILL_MS = 250;
 const INTERACTION_COOLDOWN_MS = 500;
@@ -55,6 +57,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private statusRates: TokenBuckets = new Map();
   private typingUntil = new Map<string, number>();
   private lastInteraction = new Map<string, number>();
+  private ingressRates: TokenBuckets = new Map();
   private playfulRates: Record<PlayfulInteraction, TokenBuckets> = {
     takeAttachment: new Map(),
     activateAction: new Map(),
@@ -285,7 +288,27 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     'plugin:request': async (client: SpaceClient, raw: PluginRequest): Promise<PluginResponse> =>
       this.pluginHost ? this.pluginHost.handleRequest(client, raw) : { ok: false, code: 'ROOM_NOT_READY', message: '房间尚未就绪' },
     ...this.interactions.messages,
+    activateAction: this.guardIngress(this.interactions.messages.activateAction),
+    takeAttachment: this.guardIngress(this.interactions.messages.takeAttachment),
+    selectVariant: this.guardIngress(this.interactions.messages.selectVariant),
   };
+
+  // Charge even invalid attempts before profile lookup or spatial checks. Only valid
+  // interactions reach the separate, per-action gameplay buckets.
+  private guardIngress<Format, Input>(message: {
+    format: Format;
+    handler(client: SpaceClient, input: Input): Promise<InteractionResult>;
+  }) {
+    return {
+      format: message.format,
+      handler: async (client: SpaceClient, input: Input): Promise<InteractionResult> => {
+        if (!this.takeRateToken(this.ingressRates, client.sessionId, INGRESS_BURST, INGRESS_REFILL_MS)) {
+          return { ok: false, message: INTERACTION_RATE_MESSAGE };
+        }
+        return message.handler(client, input);
+      },
+    };
+  }
 
   private async authorize(client: SpaceClient) {
     const identity = this.identities.get(client.sessionId);
@@ -303,11 +326,12 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   }
 
   private takeRateToken(buckets: TokenBuckets, sessionId: string, burst: number, refillMs: number): boolean {
-    const now = this.clock.currentTime;
+    const now = performance.now();
+    if (!Number.isFinite(now)) return false;
     const rate = buckets.get(sessionId);
-    const tokens = rate ? Math.min(burst, rate.tokens + (now - rate.updatedAt) / refillMs) : burst;
+    const tokens = rate ? Math.min(burst, rate.tokens + Math.max(0, now - rate.updatedAt) / refillMs) : burst;
     if (tokens < 1) return false;
-    buckets.set(sessionId, { tokens: tokens - 1, updatedAt: now });
+    buckets.set(sessionId, { tokens: tokens - 1, updatedAt: Math.max(now, rate?.updatedAt ?? now) });
     return true;
   }
 
@@ -328,8 +352,11 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   }
 
   private throttleInteraction(client: SpaceClient): string | undefined {
-    const now = Date.now();
-    if (now - (this.lastInteraction.get(client.sessionId) ?? 0) < INTERACTION_COOLDOWN_MS) return INTERACTION_RATE_MESSAGE;
+    const now = performance.now();
+    const last = this.lastInteraction.get(client.sessionId);
+    if (!Number.isFinite(now) || (last !== undefined && Math.max(0, now - last) < INTERACTION_COOLDOWN_MS)) {
+      return INTERACTION_RATE_MESSAGE;
+    }
     this.lastInteraction.set(client.sessionId, now);
   }
 
@@ -517,6 +544,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.statusRates.delete(sessionId);
     this.typingUntil.delete(sessionId);
     this.lastInteraction.delete(sessionId);
+    this.ingressRates.delete(sessionId);
     for (const buckets of Object.values(this.playfulRates)) buckets.delete(sessionId);
     this.connectionGenerations.delete(sessionId);
     spaceQueue.seatChanged(this.state.spaceId, SpaceRoom.isAvailable(this.state.spaceId));
