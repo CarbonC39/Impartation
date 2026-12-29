@@ -112,7 +112,9 @@ docker run -d --name impartation --restart unless-stopped \
 
 ### Migrating existing maps
 
-For each `privateArea` that needs a lock and invitation panel, add a `privateAreaControl` on walkable ground inside the room. Set the object property `areaObjectId` to the room, or omit it if exactly one room overlaps. Rooms without controls retain the legacy membership check and have no panel entry. Once controls exist, the server requires an active occupant standing in a matching control zone for each invitation, lock or unlock.
+Give each active area its own decorative tile object and select it using the Tiled object property `visualObjectId`. Remove manual GID, position and size properties from attachment sources. Maps with missing bindings fail to load. See [map authoring](tiled.en.md).
+
+For each `privateArea` that needs a lock and invitation panel, add a `privateAreaControl` on walkable ground inside the room. Set the object property `areaObjectId` to the room, or omit it if exactly one room overlaps. Rooms without controls cannot use invitations or locks. The server requires an active occupant standing in a matching control zone for each invitation, lock or unlock.
 
 Review chair offsets and `facing`. Selecting a specific chair turns the character automatically when the server approves the sit. A generic sit still requires matching the authored direction to claim a seat. Run `npm run validate:world -- --world ./world`, restart the backend and test access both inside and outside each control zone.
 

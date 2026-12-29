@@ -46,7 +46,7 @@ Put interaction objects in the `interactions` layer and set their Tiled `class` 
 | `action` | Point | string `action`, currently `sit` | Character action anchor |
 | `variantSelector` | Point | string `action` (currently `sit`), numeric `targetObjectId`, comma-separated string `variants` | Select linked furniture tiles while sitting |
 | `privateArea` | Rectangle or polygon | None | Define the private room boundary |
-| `privateAreaControl` | Rectangle or polygon | object `visualObjectId`, Optional object `areaObjectId` | Access the private room lock and invitations |
+| `privateAreaControl` | Rectangle or polygon | object `visualObjectId`, optional object `areaObjectId` | Access the private room lock and invitations |
 | `wardrobe` | Rectangle or polygon | object `visualObjectId` | Open the character wardrobe |
 | `board` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` | Shared message board |
 | `pomodoro` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` (optional int `focusMinutes`, `breakMinutes`) | Shared Pomodoro timer |
@@ -85,9 +85,9 @@ Each selector must have its own target object. Furniture backgrounds can remain 
 
 Private areas are open initially. Members inside can invite online players and lock or unlock entry. A member loses membership after leaving; re-entry after the area is locked requires a new invitation. Invitations for players who have not entered can remain for up to 60 seconds after the area becomes empty. Private areas do not replace walls or collision.
 
-For older maps, add a reachable `privateAreaControl` inside each room that needs an invitation or lock panel. Set the object property `areaObjectId` to an overlapping `privateArea` on the same map, or omit it if exactly one room overlaps. The resolved `resourceId` is the room's numeric object ID as a string. Only active occupants can operate the controls. Where controls exist, the server checks that the player is standing in one assigned to that room. Rooms without controls retain the membership check and have no panel entry.
+For older maps, add a reachable `privateAreaControl` inside each room that needs an invitation or lock panel. Set the object property `areaObjectId` to an overlapping `privateArea` on the same map, or omit it if exactly one room overlaps. The resolved `resourceId` is the room's numeric object ID as a string. Only active occupants can operate the controls. The server checks that the player is standing in one assigned to that room. Rooms without controls cannot use invitations or locks.
 
-A `wardrobe` area opens the character appearance editor. Draw furniture separately on regular tile layers.
+Bind the `wardrobe` area to a mirror or wardrobe tile. Players can interact with that prop from inside the area to open the character appearance editor.
 
 A `pomodoro` area provides a shared Pomodoro timer with optional integer properties `focusMinutes` and `breakMinutes` (`1`–`180`, defaults `25` and `5`). If multiple zones in a Space share the same `resourceId`, the first authored value per mode in Space map order, then Tiled object order, wins.
 

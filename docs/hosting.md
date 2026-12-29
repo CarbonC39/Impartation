@@ -136,7 +136,9 @@ docker run -d --name impartation --restart unless-stopped \
 
 ### 迁移旧地图
 
-为需要邀请和门锁面板的每个 `privateArea` 在房内可行走处添加 `privateAreaControl`，用 object 属性 `areaObjectId` 指向房间。仅与一个房间重叠时可省略该属性。没有控制区的房间沿用旧版成员校验，客户端不显示入口。配置后，服务器只接受已入场成员在对应控制区内发出的邀请和门锁操作。
+为每个主动互动区域设置 object 属性 `visualObjectId`，在 Tiled 中选中该区域独占的装饰图块。删除附件来源上的手工 GID、位置和尺寸属性。缺少绑定的地图无法加载，详见[地图制作](tiled.md)。
+
+为需要邀请和门锁面板的每个 `privateArea` 在房内可行走处添加 `privateAreaControl`，用 object 属性 `areaObjectId` 指向房间。仅与一个房间重叠时可省略该属性。没有控制区的房间无法邀请或操作门锁。服务器只接受已入场成员在对应控制区内发出的邀请和门锁操作。
 
 检查座位的 `facing` 和偏移量。选定具体座位后，服务器会在成功落座时自动转向。普通坐下仍需朝向匹配才能占用座位。运行 `npm run validate:world -- --world ./world`，重启后端，再分别从控制区内外测试权限。
 
