@@ -33,6 +33,8 @@ npm run validate:world -- --world ./world --plugins club-poll,jukebox
 - 服务端插件实现 `create(init)` 返回 `onOpen` / `onResync` / `onCommand` / `onClose` / `onMapState` / `dispose` 和可选 `validateZone(zone)`。
 - 仓库提供 [examples/plugins/tsconfig.json](../examples/plugins/tsconfig.json) 供本地类型检查：`npx tsc -p examples/plugins/tsconfig.json --noEmit`。
 
+插件的每个主动互动区域都须通过 object 属性 `visualObjectId` 绑定独占的装饰图块，详见[地图制作](tiled.md)。
+
 ### 仓库自带示范插件
 
 | 插件 | 源码位置 | 地图类型 | 说明 |

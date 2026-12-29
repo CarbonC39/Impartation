@@ -46,13 +46,18 @@ Put interaction objects in the `interactions` layer and set their Tiled `class` 
 | `action` | Point | string `action`, currently `sit` | Character action anchor |
 | `variantSelector` | Point | string `action` (currently `sit`), numeric `targetObjectId`, comma-separated string `variants` | Select linked furniture tiles while sitting |
 | `privateArea` | Rectangle or polygon | None | Define the private room boundary |
-| `privateAreaControl` | Rectangle or polygon | Optional object `areaObjectId` | Access the private room lock and invitations |
-| `wardrobe` | Rectangle or polygon | None | Open the character wardrobe |
-| `pomodoro` | Rectangle or polygon | non-empty string `resourceId` (optional int `focusMinutes`, `breakMinutes`) | Shared Pomodoro timer |
+| `privateAreaControl` | Rectangle or polygon | object `visualObjectId`, Optional object `areaObjectId` | Access the private room lock and invitations |
+| `wardrobe` | Rectangle or polygon | object `visualObjectId` | Open the character wardrobe |
+| `board` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` | Shared message board |
+| `pomodoro` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` (optional int `focusMinutes`, `breakMinutes`) | Shared Pomodoro timer |
 | `Portal` | Rectangle or polygon | string `targetMap`, string `targetSpawn` | Travel to another map in the same Space |
-| `web` | Rectangle or polygon | non-empty string `resourceId` | Open an external webpage entry |
-| Plugin custom types | Rectangle or polygon | non-empty string `resourceId` (plus optional plugin properties) | Bound to `zoneKinds` declared by an enabled external plugin |
-| `attachment` | Rectangle or polygon | string `mode`, string `attachmentIds` | Take a character attachment |
+| `web` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` | Open an external webpage entry |
+| Plugin custom types | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` (plus optional plugin properties) | Bound to `zoneKinds` declared by an enabled external plugin |
+| `attachment` | Rectangle or polygon | object `visualObjectId`, string `mode`, string `attachmentIds` | Take a character attachment |
+
+Each active area must reference its own decorative tile object through the Tiled **object** property `visualObjectId`. Bind a tile with the object picker as shown in the [attachment instructions](#character-attachments). The server uses the area for reach checks. The tile bounds determine where to click and where the bubble appears. A missing or shared reference prevents the map from loading.
+
+`Portal` and `privateArea` use their boundaries directly. Seat anchors use the chair tile and a seated player's furniture controls follow the `variantSelector` target.
 
 ### Action anchors and furniture selection
 
@@ -102,15 +107,13 @@ An `attachment` area uses its name as the source ID. The `mode` and `attachmentI
 | `single-unique` | One | Only one player can hold it from this map source at a time |
 | `multiple-unlimited-random` | Two or more | Randomly selects one each time |
 
-Attachments must use IDs registered by the project. For a tile that disappears when taken, use a native Tiled tile object:
+Attachments must use IDs registered by the project. Bind each source to a native Tiled tile object. A unique source disappears from the map and the list of targets while held.
 
 1. Insert a tile on a decorative object layer such as `attachment-visuals`, then drag it into position.
 2. Add an **object** property named `visualObjectId` to the attachment source area and select that tile object with Tiled's object picker.
 3. Use an upright, unflipped atlas tile (matching the map's `tileSize` or tileset size) placed inside the map bounds. Positions need not align to the grid; group and object-layer offsets are supported. Each visual belongs to one source and cannot also be a variant target.
 
 Do not also provide manual GID/X/Y properties or duplicate the visual on a static tile layer. Tiled supplies the global GID and bottom-left position; the project converts that position for rendering. Move the referenced tile object to reposition the source visual.
-
-Legacy maps may continue using manual properties. To hide a map tile while a unique attachment is taken, set integer properties `visualGid`, `visualX`, and `visualY` (optional `visualWidth`, `visualHeight`, defaulting to the map's `tileSize`) on the source object and remove the corresponding tile from the static tile layer. X/Y are map pixel coordinates aligned to the map's `tileSize` grid; all three properties are required together. Coordinates identify the top-left corner starting at `(0, 0)` (for example, on a `16×16` map column 6, row 4 is `(80, 48)`). `visualGid` is the map-global GID, calculated as `tileset.firstgid + Tiled local tile ID`, rather than the local ID. Each tileset has its own `firstgid`.
 
 ## Rendering and validation
 

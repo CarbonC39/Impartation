@@ -2,6 +2,8 @@
 
 Map interactions fall into two groups: built-in interactions whose state and rules are managed by Impartation, and `web` interactions that open an external webpage managed by its own service. This document explains their responsibilities and data scope. See [Tiled map authoring](tiled.en.md) and [external tool configuration](external-tools.en.md).
 
+Click or tap the prop itself to interact. Empty floor inside its area does nothing. While seated, click the linked desktop to reopen furniture choices. A unique attachment disappears from the map and target list until returned. Embedded tool windows allow movement while blocking map interaction shortcuts and clicks.
+
 When several targets overlap, press `Tab` on the map or use the cycle button to select one. Press `E` or click the caption to activate it. In chat, `Tab` returns focus to the map. Selecting a specific chair turns the character to its authored direction after the server checks reach, occupancy and the path to the seat. Generic sit actions still require matching the chair's direction to claim it.
 
 Built-in area panels can stay visible for 1.5 tiles after exit. The server still checks the exact interaction area on each request. Plugin sessions close immediately on exit. Entering Zen mode closes the active panel and disables interaction prompts.

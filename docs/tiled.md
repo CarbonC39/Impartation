@@ -46,16 +46,18 @@
 | `action` | point | string `action`，当前为 `sit` | 角色动作锚点 |
 | `variantSelector` | point | string `action`（目前为 `sit`）、数值 `targetObjectId`、逗号分隔的 string `variants` | 角色坐下时选择关联图块 |
 | `privateArea` | 矩形或多边形 | 无 | 定义私密房的范围 |
-| `privateAreaControl` | 矩形或多边形 | 可选 object `areaObjectId` | 打开所属私密房的成员与门锁面板 |
-| `wardrobe` | 矩形或多边形 | 无 | 打开角色衣柜 |
-| `board` | 矩形或多边形 | 非空 string `resourceId` | 共享留言板 |
-| `pomodoro` | 矩形或多边形 | 非空 string `resourceId`（可选整数 `focusMinutes`、`breakMinutes`） | 共享番茄钟计时器 |
+| `privateAreaControl` | 矩形或多边形 | object `visualObjectId`、可选 object `areaObjectId` | 打开所属私密房的成员与门锁面板 |
+| `wardrobe` | 矩形或多边形 | object `visualObjectId` | 打开角色衣柜 |
+| `board` | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId` | 共享留言板 |
+| `pomodoro` | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId`（可选整数 `focusMinutes`、`breakMinutes`） | 共享番茄钟计时器 |
 | `Portal` | 矩形或多边形 | string `targetMap`、string `targetSpawn` | 前往同一 Space 中的另一张地图 |
-| `web` | 矩形或多边形 | 非空 string `resourceId` | 打开外部网页入口（官方 `web` 插件） |
-| 插件自定义类型 | 矩形或多边形 | 非空 string `resourceId`（及插件可选属性） | 绑定到已启用外置插件声明的 `zoneKinds` |
-| `attachment` | 矩形或多边形 | string `mode`、string `attachmentIds` | 取用角色附件 |
+| `web` | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId` | 打开外部网页入口（官方 `web` 插件） |
+| 插件自定义类型 | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId`（及插件可选属性） | 绑定到已启用外置插件声明的 `zoneKinds` |
+| `attachment` | 矩形或多边形 | object `visualObjectId`、string `mode`、string `attachmentIds` | 取用角色附件 |
 
-留言板、番茄钟、私密房控制和插件可通过 object 属性 `visualObjectId` 引用独占的装饰图块对象。互动气泡以该图块为锚点，未设置图块时使用区域包围盒。若包围盒的宽或高超过两格，气泡锚点缩为包围盒中心的一格，实际互动范围不变。坐下后显示的家具选择气泡以 `variantSelector` 的图块目标为锚点。
+每个主动互动区域都必须通过 Tiled 的 **object 类型**属性 `visualObjectId` 引用独占的装饰图块对象。使用对象选择器绑定图块，操作步骤见下文的附件说明。服务端用区域判断玩家是否可操作，客户端用图块边界判断点击位置并定位气泡。缺少引用或共用图块都会导致地图加载失败。
+
+`Portal` 和 `privateArea` 直接使用区域边界。座位使用动作锚点所在的椅子格，落座后的家具选择气泡跟随 `variantSelector` 的目标图块。
 
 ### 动作锚点与家具选择
 
@@ -109,15 +111,13 @@ Portal 的 `targetMap` 必须是当前 Space 可用地图的 ID，`targetSpawn` 
 | `single-unique` | 一个 | 同一地图来源同时仅一人持有 |
 | `multiple-unlimited-random` | 两个或更多 | 每次随机取用一个 |
 
-附件需使用项目已登记的 ID。需要可取走的地图图块时，推荐使用 Tiled 原生图块对象：
+附件需使用项目已登记的 ID。每个来源都要绑定 Tiled 原生图块对象。唯一附件被取走后，来源图块和交互提示会一起消失，归还后恢复。
 
 1. 在普通对象层（例如 `attachment-visuals`）选择“插入图块”，选中图块并直接拖动到地图上的目标位置。
 2. 在 `attachment` 来源区域上新增 **object 类型**属性 `visualObjectId`，用 Tiled 的对象选择器选中刚放置的图块对象。
 3. 图块对象支持未旋转、未翻转的 atlas 图块，尺寸可与地图或 tileset 匹配（不限定 16×16），并须整体位于地图边界内；位置可以不对齐网格，支持对象层和 group 的偏移。每个图块对象只归一个来源所有，不可同时作为家具选择目标。
 
 不需要另填 GID、X 或 Y，也不要把同一图块重复绘制到静态瓦片层。Tiled 保存图块对象的位置和全局 GID，项目会处理其左下角原点与渲染坐标的转换。`crown-east`、`crown-west` 使用这种方式；移动对应图块对象即可调整显示位置。
-
-旧地图也可继续手动配置：若唯一来源的附件被取走时还要隐藏地图图块，在来源对象上配置整数属性 `visualGid`、`visualX`、`visualY`（可选 `visualWidth`、`visualHeight`，默认取地图 tile 尺寸），并将对应图块从静态瓦片层移除。X/Y 是地图像素坐标，需对齐地图 tile 网格；`visualGid`、`visualX`、`visualY` 须同时填写。坐标指目标图块左上角，从 `(0, 0)` 开始（例：16×16 地图的第 6 列、第 4 行是 `(80, 48)`）。`visualGid` 是地图中的全局 GID：`tileset.firstgid + Tiled 图块本地 ID`，不是本地 ID；多个 tileset 各自使用自己的 `firstgid`。
 
 ## 渲染与验收
 
