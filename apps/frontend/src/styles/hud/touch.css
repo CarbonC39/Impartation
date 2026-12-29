@@ -1,0 +1,231 @@
+@layer layout {
+  /* Cute rounded Mobile Virtual D-Pad */
+  .touch-controls,
+  .imp-dpad {
+    --key: calc(52px * var(--pad-scale, 1));
+    position: fixed;
+    z-index: var(--z-hud);
+    display: none;
+    grid-template-columns: repeat(3, var(--key));
+    grid-template-rows: repeat(3, var(--key));
+    gap: 5px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .touch-controls *,
+  .imp-dpad * {
+    pointer-events: none;
+  }
+
+  .touch-key {
+    width: var(--key);
+    height: var(--key);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-md);
+    color: var(--ink);
+    background: var(--hud-glass);
+    backdrop-filter: blur(8px);
+    box-shadow: var(--shadow-sm);
+    pointer-events: auto;
+    transition: transform 0.08s ease, background-color 0.08s ease;
+  }
+
+  .touch-key.pressed {
+    background: var(--secondary);
+    color: var(--secondary-ink);
+    transform: translateY(2px);
+    box-shadow: none;
+  }
+
+  .touch-key svg {
+    width: calc(20px * var(--pad-scale, 1));
+    height: calc(20px * var(--pad-scale, 1));
+  }
+
+  .touch-up {
+    grid-area: 1 / 2;
+  }
+
+  .touch-left {
+    grid-area: 2 / 1;
+  }
+
+  .touch-right {
+    grid-area: 2 / 3;
+  }
+
+  .touch-down {
+    grid-area: 3 / 2;
+  }
+
+  .touch-left svg {
+    transform: rotate(-90deg);
+  }
+
+  .touch-right svg {
+    transform: rotate(90deg);
+  }
+
+  .touch-down svg {
+    transform: rotate(180deg);
+  }
+
+  .touch-center {
+    grid-area: 2 / 2;
+    border-radius: var(--radius-pill);
+    border-color: var(--line-soft);
+    cursor: grab;
+    color: var(--ink-2);
+    background: color-mix(in srgb, var(--surface) 56%, transparent);
+    box-shadow: none;
+  }
+
+  .touch-center svg {
+    width: calc(14px * var(--pad-scale, 1));
+    height: calc(14px * var(--pad-scale, 1));
+  }
+
+  .touch-controls.dragging .touch-center,
+  .imp-dpad.dragging .touch-center {
+    cursor: grabbing;
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+  }
+
+  .touch-controls.dragging .touch-key:not(.touch-center),
+  .imp-dpad.dragging .touch-key:not(.touch-center) {
+    opacity: 0.6;
+  }
+
+  .touch-only {
+    display: none;
+  }
+
+  .touch-hint {
+    position: fixed;
+    z-index: var(--z-overlay);
+    max-width: min(220px, calc(100vw - 16px));
+    padding: 8px 12px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-control);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.5;
+    pointer-events: none;
+  }
+
+  /* Touch layout editor mini-TV card */
+  .layout-panel {
+    position: fixed;
+    z-index: var(--z-modal);
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(320px, calc(100vw - 32px));
+    padding: var(--space-5);
+    border-radius: var(--radius-tv);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .layout-panel h2 {
+    font-size: 17px;
+  }
+
+  .layout-scale {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .layout-scale span {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .layout-scale input {
+    flex: 1;
+  }
+
+  .layout-scale output {
+    min-width: 3.5em;
+    text-align: right;
+    font-family: var(--pixel);
+  }
+
+  .layout-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+
+  body.layout-editing .touch-controls,
+  body.layout-editing .positional-controls {
+    outline: 2px dashed var(--line);
+    outline-offset: 6px;
+    cursor: move;
+    touch-action: none;
+  }
+
+  body.layout-editing .touch-controls *,
+  body.layout-editing .positional-controls * {
+    pointer-events: none;
+  }
+
+  body.layout-editing .touch-controls.dragging,
+  body.layout-editing .positional-controls.dragging {
+    outline-color: var(--secondary);
+  }
+
+  body.layout-editing:has(.dragging) .layout-panel {
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  /* Show D-pad strictly on coarse-pointer (touch) devices */
+  @media (pointer: coarse) and (max-width: 700px) {
+    .touch-controls,
+    .imp-dpad {
+      --key: calc(48px * var(--pad-scale, 1));
+      left: 12px;
+      bottom: 12px;
+      display: grid;
+    }
+
+    .touch-only {
+      display: block;
+    }
+  }
+
+  @media (pointer: coarse) and (min-width: 701px) {
+    .touch-controls,
+    .imp-dpad {
+      --key: calc(52px * var(--pad-scale, 1));
+      left: 16px;
+      bottom: 16px;
+      display: grid;
+    }
+
+    .touch-only {
+      display: block;
+    }
+
+    .compose input {
+      font-size: 16px;
+    }
+  }
+}

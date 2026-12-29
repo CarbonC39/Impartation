@@ -1,0 +1,236 @@
+@layer components {
+  button,
+  .imp-btn {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    min-height: 40px;
+    padding: 8px 16px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--field);
+    color: var(--ink);
+    font-weight: 700;
+    font-size: 14px;
+    line-height: 1.2;
+    white-space: nowrap;
+    box-shadow: var(--shadow-sm);
+    transition: transform 0.1s ease, background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.1s ease;
+  }
+
+  button:hover:not(:disabled),
+  .imp-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    background: var(--tint);
+    box-shadow: var(--shadow-control);
+  }
+
+  button:active:not(:disabled),
+  .imp-btn:active:not(:disabled) {
+    transform: translateY(2px);
+    box-shadow: none;
+  }
+
+  button:disabled,
+  .imp-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.48;
+  }
+
+  button.primary,
+  .imp-btn-primary {
+    background: var(--primary);
+    color: var(--primary-ink);
+    border-color: var(--line);
+  }
+
+  button.primary:hover:not(:disabled),
+  .imp-btn-primary:hover:not(:disabled) {
+    background: var(--primary-hover);
+    color: var(--primary-ink);
+  }
+
+  button.secondary,
+  .imp-btn-secondary {
+    background: var(--field);
+    color: var(--ink);
+  }
+
+  .imp-btn-accent {
+    background: var(--secondary);
+    color: var(--secondary-ink);
+    border-color: var(--line);
+  }
+
+  .imp-btn-accent:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--secondary) 86%, var(--surface));
+  }
+
+  button.danger,
+  .imp-btn-danger {
+    background: var(--danger-soft);
+    color: var(--danger-ink);
+    border-color: var(--danger);
+  }
+
+  button.danger:hover:not(:disabled),
+  .imp-btn-danger:hover:not(:disabled) {
+    background: var(--danger);
+    color: var(--primary-ink);
+  }
+
+  .imp-btn-ghost {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-2);
+  }
+
+  .imp-btn-ghost:hover:not(:disabled) {
+    transform: none;
+    background: var(--tint);
+    color: var(--ink);
+    box-shadow: none;
+  }
+
+  .imp-btn-ghost:active:not(:disabled) {
+    transform: scale(0.97);
+    box-shadow: none;
+  }
+
+  button.big,
+  .imp-btn-lg {
+    min-height: 50px;
+    padding: 10px 26px;
+    border-width: var(--border-window);
+    border-radius: var(--radius-lg);
+    font-size: 17px;
+    font-weight: 800;
+    box-shadow: var(--shadow-window);
+  }
+
+  button.big:hover:not(:disabled),
+  .imp-btn-lg:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-window);
+  }
+
+  .imp-btn-sm {
+    min-height: 32px;
+    padding: 5px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+  }
+
+  .imp-btn-pill {
+    border-radius: var(--radius-pill);
+  }
+
+  button[aria-pressed="true"],
+  button[aria-selected="true"] {
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+    border-color: var(--line);
+  }
+
+  .icon-button {
+    width: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .icon-button svg,
+  .chip-button svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .chip-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    border-radius: var(--radius-pill);
+  }
+
+  .state-icon[aria-pressed="true"] .icon-off,
+  .state-icon[aria-pressed="false"] .icon-on {
+    display: none;
+  }
+
+  .state-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* Tactile rounded pill switch with tertiary active indicator */
+  .switch,
+  .imp-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    padding: 4px 2px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+    white-space: normal;
+    text-align: left;
+  }
+
+  .switch:hover:not(:disabled),
+  .imp-switch:hover:not(:disabled) {
+    transform: none;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .switch:active:not(:disabled),
+  .imp-switch:active:not(:disabled) {
+    transform: none;
+  }
+
+  .switch-track {
+    position: relative;
+    width: 44px;
+    height: 24px;
+    flex: none;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--tint-2);
+    transition: background-color 0.14s ease;
+  }
+
+  .switch-track::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--surface);
+    transition: transform 0.14s ease, background-color 0.14s ease;
+  }
+
+  .switch[aria-checked="true"] .switch-track,
+  .imp-switch[aria-checked="true"] .switch-track {
+    background: var(--tertiary);
+  }
+
+  .switch[aria-checked="true"] .switch-track::after,
+  .imp-switch[aria-checked="true"] .switch-track::after {
+    transform: translateX(20px);
+    background: var(--field);
+  }
+}

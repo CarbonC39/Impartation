@@ -1,0 +1,65 @@
+@layer components {
+  .imp-skeleton {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background-color: var(--tint);
+    background-image: linear-gradient(
+      90deg,
+      var(--tint) 0%,
+      var(--tint-2) 50%,
+      var(--tint) 100%
+    );
+    background-size: 200% 100%;
+    animation: imp-shimmer 1.4s ease-in-out infinite;
+  }
+
+  .imp-skeleton-line {
+    height: 14px;
+    width: 100%;
+    border-radius: var(--radius-pill);
+  }
+
+  .imp-skeleton-card {
+    min-height: 180px;
+    border-radius: var(--radius-lg);
+  }
+
+  .imp-spinner {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-pill);
+    border: 2.5px solid var(--line-soft);
+    border-top-color: var(--primary);
+    animation: imp-spin 0.8s linear infinite;
+  }
+
+  .empty-room {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    background: var(--map-bg);
+    color: var(--ink);
+    font-weight: 700;
+  }
+
+  @keyframes imp-shimmer {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+
+  @keyframes imp-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}

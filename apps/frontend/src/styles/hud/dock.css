@@ -1,0 +1,178 @@
+@layer layout {
+  /* Bottom-Center compact Voice-Only 2-button pill */
+  .map-dock,
+  .imp-voice-pill {
+    position: absolute;
+    z-index: var(--z-hud);
+    left: 50%;
+    bottom: var(--space-5);
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 6px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--hud-glass);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow-control);
+  }
+
+  .map-dock .icon-button,
+  .imp-voice-pill .icon-button {
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: none;
+  }
+
+  .map-dock .icon-button:hover:not(:disabled),
+  .imp-voice-pill .icon-button:hover:not(:disabled) {
+    background: var(--tint);
+    box-shadow: none;
+  }
+
+  .map-dock .state-icon svg,
+  .imp-voice-pill .state-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* Active open microphone stands out clearly with tertiary green/teal */
+  .imp-voice-mic[aria-pressed="true"],
+  .map-dock .state-icon:last-child[aria-pressed="true"] {
+    background: var(--tertiary);
+    color: var(--tertiary-ink);
+    border-color: var(--line);
+  }
+
+  /* Muted speaker uses gentle secondary cue */
+  .imp-sound-toggle[aria-pressed="false"],
+  .map-dock .state-icon:first-child[aria-pressed="false"] {
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+  }
+
+  /* [E] World interaction prompt pill anchored cleanly right above the Voice Pill */
+  .world-prompts {
+    position: fixed;
+    z-index: var(--z-hud-floating);
+    bottom: 84px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .world-prompts button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 36px;
+    padding: 6px 14px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.2;
+    box-shadow: var(--shadow-sm);
+    white-space: nowrap;
+    animation: imp-caption-in 140ms ease-out;
+  }
+
+  .world-prompts button:hover:not(:disabled) {
+    transform: translateY(-2px);
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+  }
+
+  .world-prompts button:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  .world-prompts button kbd {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: var(--radius-xs);
+    background: var(--secondary);
+    color: var(--secondary-ink);
+    border-color: var(--line);
+    box-shadow: none;
+  }
+
+  .imp-caption-cycle {
+    padding-inline: 10px;
+    font-family: var(--pixel);
+    background: var(--tint);
+  }
+
+  /* World-anchored whisper badge */
+  .world-whisper,
+  .world-overlay > span[role="status"] {
+    white-space: nowrap;
+    padding: 5px 12px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.25;
+    animation: imp-whisper-in 140ms ease-out;
+  }
+
+  @keyframes imp-caption-in {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+  }
+
+  @keyframes imp-whisper-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @media (max-width: 700px) {
+    .map-dock,
+    .imp-voice-pill {
+      left: auto;
+      right: 10px;
+      bottom: auto;
+      top: 56px;
+      transform: none;
+      gap: 6px;
+      padding: 4px;
+    }
+
+    .map-dock .icon-button,
+    .imp-voice-pill .icon-button {
+      width: 38px;
+      min-width: 38px;
+      min-height: 38px;
+    }
+
+    body.zen-mode .map-dock,
+    body.zen-mode .imp-voice-pill {
+      left: 50%;
+      right: auto;
+      top: auto;
+      bottom: 14px;
+      transform: translateX(-50%);
+    }
+
+    .world-prompts {
+      bottom: 20px;
+    }
+  }
+}

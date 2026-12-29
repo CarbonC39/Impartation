@@ -15,6 +15,7 @@
     "build": "npm run build -w @impartation/shared && npm run build -w @impartation/backend && npm run build -w @impartation/frontend",
     "start": "npm start -w @impartation/backend",
     "typecheck": "npm run build -w @impartation/shared && npm run typecheck --workspaces --if-present && tsc -p tsconfig.e2e.json",
+    "check:css": "node scripts/check-frontend-css.mjs",
     "test": "npm run build -w @impartation/shared && npm test -w @impartation/backend",
     "check": "npm run typecheck && npm test && npm run build",
     "test:e2e": "npm run build && playwright test",

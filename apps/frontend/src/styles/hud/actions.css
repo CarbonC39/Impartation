@@ -1,0 +1,183 @@
+@layer layout {
+  /* Bottom-Right Pony Town style horizontal action bar */
+  .positional-controls,
+  .imp-action-bar {
+    position: fixed;
+    z-index: var(--z-hud);
+    right: var(--space-4);
+    bottom: var(--space-4);
+    max-width: calc(100vw - 32px);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--hud-glass);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow-control);
+  }
+
+  .action-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .action-heading strong {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--ink-2);
+    letter-spacing: 0.03em;
+  }
+
+  .panel-toggle {
+    flex: none;
+    min-height: 26px;
+    padding: 2px 8px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .panel-toggle:hover:not(:disabled) {
+    transform: none;
+    background: var(--tint);
+    color: var(--ink);
+    box-shadow: none;
+  }
+
+  .action-panel-body {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .action-panel-body[hidden] {
+    display: none;
+  }
+
+  .action-list {
+    display: flex;
+    flex: 1;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .action-list button {
+    position: relative;
+    min-width: 68px;
+    min-height: 60px;
+    padding: 5px 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    border-radius: var(--radius-md);
+    border: var(--border-control) solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .action-list button[aria-pressed="true"] {
+    background: var(--secondary);
+    color: var(--secondary-ink);
+    border-color: var(--line);
+  }
+
+  .action-preview {
+    width: 30px;
+    height: 44px;
+    image-rendering: pixelated;
+  }
+
+  .action-preview[data-action="jump"] {
+    transform: translateY(var(--jump-preview-offset, 0px));
+  }
+
+  .facing-controls {
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(2, 30px);
+    gap: 4px;
+  }
+
+  .facing-controls button {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    border: var(--border-control) solid var(--line);
+    background: var(--surface);
+    box-shadow: none;
+    font-size: 13px;
+  }
+
+  .facing-controls button[aria-pressed="true"] {
+    background: var(--secondary);
+    color: var(--secondary-ink);
+  }
+
+  /* Keybind corner pill badge on action buttons */
+  button[data-key]::before {
+    content: attr(data-key);
+    position: absolute;
+    left: 4px;
+    top: 3px;
+    padding: 0 4px;
+    border-radius: var(--radius-xs);
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+    font-family: var(--pixel);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+
+  .imp-object-feedback,
+  .positional-controls > p[role="status"] {
+    position: absolute;
+    right: 100%;
+    bottom: 6px;
+    margin-right: 10px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .imp-object-feedback:empty,
+  .positional-controls > p[role="status"]:empty {
+    display: none;
+  }
+
+  @media (max-width: 700px) {
+    .positional-controls,
+    .imp-action-bar {
+      right: 10px;
+      bottom: calc(20px + min(24vh, 190px));
+      max-width: calc(100vw - 20px);
+    }
+
+    .imp-object-feedback,
+    .positional-controls > p[role="status"] {
+      max-width: 44vw;
+      white-space: normal;
+      text-align: right;
+    }
+  }
+}

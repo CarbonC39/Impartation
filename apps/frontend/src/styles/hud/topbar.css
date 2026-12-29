@@ -1,0 +1,447 @@
+@layer layout {
+  /* Full-viewport map screen */
+  body.map-open .masthead,
+  body.map-open .theme-panel {
+    display: none !important;
+  }
+
+  body.map-open .imp-app-shell {
+    max-width: none;
+    padding: 0;
+  }
+
+  .map-screen {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background: var(--map-bg);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .map-screen :is(input, textarea, select, .chat-messages, .chat-body ol, .interaction-surface) {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  .map-layout,
+  .map-stage,
+  .game-host,
+  .map-stage > div:first-child {
+    position: absolute;
+    inset: 0;
+  }
+
+  .game-host canvas,
+  .map-stage > div:first-child canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+    image-rendering: pixelated;
+  }
+
+  .game-host:has(canvas) .empty-room,
+  .map-stage > div:first-child:has(canvas) .empty-room {
+    display: none;
+  }
+
+  /* =========================================================================
+     MINIMAL FLOATING TOP BAR
+     Top-Left: unboxed stroked title + 2px status capsules
+     Top-Right: Focus/Zen mode pills + gap + unboxed floating system icons
+     ========================================================================= */
+  .map-topbar {
+    position: absolute;
+    z-index: var(--z-hud);
+    top: var(--space-4);
+    left: var(--space-4);
+    right: var(--space-4);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    pointer-events: none;
+  }
+
+  .map-topbar > * {
+    pointer-events: auto;
+  }
+
+  .imp-hud-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  /* Unboxed 8-direction stroked world title (clickable map navigation trigger) */
+  .imp-hud-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 4px 10px;
+    border: var(--border-control) solid transparent;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    box-shadow: none;
+    color: var(--hud-text);
+    font-size: 18px;
+    font-weight: 900;
+    letter-spacing: 0.015em;
+    text-shadow:
+      1.5px 0 0 var(--hud-stroke),
+      -1.5px 0 0 var(--hud-stroke),
+      0 1.5px 0 var(--hud-stroke),
+      0 -1.5px 0 var(--hud-stroke),
+      1.5px 1.5px 0 var(--hud-stroke),
+      -1.5px -1.5px 0 var(--hud-stroke),
+      1.5px -1.5px 0 var(--hud-stroke),
+      -1.5px 1.5px 0 var(--hud-stroke);
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  }
+
+  .imp-hud-title:hover:not(:disabled),
+  .imp-hud-title[aria-expanded="true"] {
+    background: var(--hud-glass);
+    border-color: var(--line);
+    box-shadow: var(--shadow-sm);
+    text-shadow: none;
+    color: var(--ink);
+  }
+
+  .imp-hud-title svg {
+    filter: drop-shadow(0 0 2px var(--hud-stroke));
+  }
+
+  .imp-hud-title:hover svg,
+  .imp-hud-title[aria-expanded="true"] svg {
+    filter: none;
+  }
+
+  /* Cute 2px outlined status capsules sitting right of the title */
+  .imp-hud-cap,
+  .hud-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 34px;
+    padding: 5px 12px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--hud-glass);
+    backdrop-filter: blur(8px);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .imp-hud-cap-secondary {
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+  }
+
+  .imp-pomodoro-cap {
+    font-family: var(--pixel), var(--sans);
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+    letter-spacing: 0.03em;
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+  }
+
+  .map-info {
+    flex: none;
+    flex-wrap: wrap;
+    max-width: calc(100% - 220px);
+  }
+
+  .imp-status-text,
+  .imp-voice-status {
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+
+  .imp-status-text:empty,
+  .imp-voice-status:empty {
+    display: none;
+  }
+
+  .map-indicators {
+    display: none;
+    flex: none;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .map-indicators:has(.map-state-icon:not([hidden])) {
+    display: flex;
+  }
+
+  .zone-entry-slot {
+    display: inline-flex;
+    flex: none;
+  }
+
+  .zone-entry-slot:has(> [hidden]) {
+    display: none;
+  }
+
+  .map-state-icon {
+    position: relative;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 4px 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--hud-glass);
+    backdrop-filter: blur(8px);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .map-state-icon img {
+    width: 24px;
+    height: 24px;
+    image-rendering: pixelated;
+    pointer-events: none;
+  }
+
+  .map-state-icon:hover:not(:disabled) {
+    background: var(--secondary-soft);
+    transform: translateY(-1px);
+  }
+
+  .map-action-status:empty {
+    display: none;
+  }
+
+  /* Top-Right: compact mode pills + clear separation + unboxed floating system icons */
+  .map-topbar .hud-buttons,
+  .imp-hud-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    flex: none;
+  }
+
+  .imp-mode-pill {
+    min-height: 34px;
+    padding: 5px 12px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--hud-glass);
+    backdrop-filter: blur(8px);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .imp-mode-pill[aria-pressed="true"] {
+    background: var(--secondary);
+    color: var(--secondary-ink);
+    border-color: var(--line);
+  }
+
+  .imp-hud-sys-group {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-left: var(--space-2);
+  }
+
+  /* Unboxed floating system icon buttons (Settings, Leave) */
+  .imp-hud-float-btn {
+    width: 38px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--hud-text);
+  }
+
+  .imp-hud-float-btn svg {
+    width: 20px;
+    height: 20px;
+    filter: drop-shadow(0 0 2px var(--hud-stroke)) drop-shadow(0 1px 0 var(--hud-stroke));
+  }
+
+  .imp-hud-float-btn:hover:not(:disabled),
+  .imp-hud-float-btn[aria-expanded="true"] {
+    background: var(--hud-glass);
+    border-color: var(--line);
+    box-shadow: var(--shadow-sm);
+    color: var(--ink);
+  }
+
+  .imp-hud-float-btn:hover:not(:disabled) svg,
+  .imp-hud-float-btn[aria-expanded="true"] svg {
+    filter: none;
+  }
+
+  .imp-hud-float-btn.imp-hud-leave:hover:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--danger-ink);
+    border-color: var(--danger);
+  }
+
+  /* Zen mode exit pill & hidden chrome */
+  .zen-exit {
+    display: none;
+    position: fixed;
+    z-index: var(--z-hud-floating);
+    top: var(--space-4);
+    right: var(--space-4);
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: var(--radius-pill);
+    font-size: 13px;
+    align-items: center;
+    gap: 6px;
+    background: var(--hud-glass);
+    backdrop-filter: blur(8px);
+  }
+
+  body.map-open.zen-mode .zen-exit {
+    display: inline-flex;
+  }
+
+  body.zen-mode .map-topbar,
+  body.zen-mode .positional-controls,
+  body.zen-mode .settings-panel,
+  body.zen-mode .map-navigation-panel,
+  body.zen-mode .chat-card,
+  body.zen-mode .touch-controls,
+  body.zen-mode .emote-picker,
+  body.zen-mode .emote-autocomplete,
+  body.zen-mode .world-prompts,
+  body.zen-mode .world-whisper,
+  body.zen-mode .interaction-window-host {
+    display: none !important;
+  }
+
+  /* Map Navigation popover anchored cleanly under Top-Left title */
+  .map-navigation-panel {
+    position: absolute;
+    z-index: var(--z-popover);
+    top: 62px;
+    left: var(--space-4);
+    width: min(300px, calc(100vw - 32px));
+    max-height: calc(100% - 88px);
+    overflow-y: auto;
+    padding: var(--space-4);
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-window);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .map-navigation-panel h2 {
+    font-size: 16px;
+  }
+
+  .map-navigation-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .map-navigation-list button {
+    justify-content: flex-start;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .map-navigation-feedback {
+    min-height: 1.4em;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+
+  .map-navigation-feedback:empty {
+    display: none;
+  }
+
+  /* Legacy dropdown settings panel fallback (before Wave 2 switches to Settings TV Modal) */
+  .settings-panel {
+    position: absolute;
+    z-index: var(--z-popover);
+    top: 64px;
+    right: var(--space-4);
+    width: 280px;
+    max-height: calc(100% - 88px);
+    overflow-y: auto;
+    padding: var(--space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .settings-panel h2 {
+    font-size: 15px;
+    color: var(--ink-2);
+  }
+
+  .settings-panel h2:not(:first-child) {
+    padding-top: var(--space-3);
+    border-top: var(--border-control) dashed var(--line-soft);
+  }
+
+  @media (max-width: 700px) {
+    .map-topbar {
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      gap: 6px;
+    }
+
+    .imp-hud-title {
+      font-size: 16px;
+      padding: 4px 8px;
+    }
+
+    .map-info {
+      max-width: calc(100vw - 20px);
+    }
+
+    .map-navigation-panel {
+      top: 56px;
+      left: 10px;
+    }
+
+    .settings-panel {
+      top: 56px;
+      right: 10px;
+    }
+
+    body.zen-mode .zen-exit {
+      top: 10px;
+      right: 10px;
+    }
+  }
+}

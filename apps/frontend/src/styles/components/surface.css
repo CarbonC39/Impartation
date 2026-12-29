@@ -1,0 +1,110 @@
+@layer components {
+  /* Major outlined surface card (3px outline + solid offset drop shadow) */
+  .panel,
+  .imp-card {
+    background: var(--surface);
+    border: var(--border-window) solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-window);
+    color: var(--ink);
+  }
+
+  /* Flat tinted interior block (anti-nesting: zero border inside cards/modals) */
+  .imp-card-flat {
+    background: var(--tint);
+    border: 0;
+    border-radius: var(--radius-md);
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .imp-divider {
+    border: 0;
+    border-top: var(--border-control) dashed var(--line-soft);
+    margin: var(--space-3) 0;
+  }
+
+  /* Rounded popover (2px crisp outline) */
+  .imp-popover {
+    background: var(--surface);
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-window);
+    color: var(--ink);
+  }
+
+  /* Capsule / Pill surface */
+  .imp-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 6px 12px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  /* Flat semantic badges */
+  .imp-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: var(--radius-pill);
+    background: var(--tint);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  .imp-badge-secondary {
+    background: var(--secondary);
+    color: var(--secondary-ink);
+  }
+
+  .imp-badge-secondary-soft {
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+  }
+
+  .imp-badge-tertiary {
+    background: var(--tertiary-soft);
+    color: var(--tertiary-ink);
+  }
+
+  .imp-badge-warn {
+    background: var(--warn-soft);
+    color: var(--warn-ink);
+  }
+
+  .imp-badge-danger {
+    background: var(--danger-soft);
+    color: var(--danger-ink);
+  }
+
+  /* Status indicator dot */
+  .imp-status-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--tertiary);
+    flex: none;
+  }
+
+  .imp-status-dot[data-tone="busy"] {
+    background: var(--secondary);
+  }
+
+  .imp-status-dot[data-tone="warn"] {
+    background: var(--warn);
+  }
+
+  .imp-status-dot[data-tone="offline"] {
+    background: var(--ink-3);
+  }
+}

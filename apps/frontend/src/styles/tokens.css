@@ -1,0 +1,98 @@
+@layer tokens {
+  :root {
+    /* Radii */
+    --radius-xs: 6px;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 18px;
+    --radius-tv: 24px;
+    --radius-pill: 999px;
+
+    /* Outlines & Offset Shadows (2-weight cozy craft) */
+    --border-window: 3px;
+    --border-control: 2px;
+    --shadow-window: 0 5px 0 var(--drop);
+    --shadow-control: 0 3px 0 var(--drop);
+    --shadow-sm: 0 2px 0 var(--drop);
+    --shadow-inset: inset 0 -2px 0 var(--drop);
+
+    /* Spacing Scale */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-8: 32px;
+
+    /* Typography */
+    --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", system-ui, sans-serif;
+    --pixel: "Pixelify Sans", ui-monospace, SFMono-Regular, monospace;
+
+    /* Z-Index Ladder */
+    --z-map: 1;
+    --z-backdrop: 3;
+    --z-hud: 5;
+    --z-hud-floating: 7;
+    --z-overlay: 8;
+    --z-surface: 10;
+    --z-popover: 16;
+    --z-tool: 20;
+    --z-stage: 22;
+    --z-autocomplete: 26;
+    --z-modal: 30;
+    --z-notice: 40;
+
+    /* Default Palette: Lilac (丁香果茶) */
+    --bg: #f6f1fa;
+    --bg-dot: #e4daf0;
+    --surface: #fffdf9;
+    --tint: #f1eaf8;
+    --tint-2: #e7ddf3;
+    --field: #ffffff;
+    --ink: #463a5c;
+    --ink-2: #6a5c85;
+    --ink-3: #8a7da3;
+    --line: #7e6e9c;
+    --line-soft: #c5b8dc;
+    --drop: #d5c9e8;
+    --primary: #826eb8;
+    --primary-hover: #725da8;
+    --primary-ink: #ffffff;
+    --primary-soft: #e6def8;
+    --primary-soft-ink: #463a5c;
+    --secondary: #e296b2;
+    --secondary-soft: #fbe6ee;
+    --secondary-ink: #4c2e3d;
+    --tertiary: #6ca699;
+    --tertiary-soft: #e0f2ed;
+    --tertiary-ink: #1e3a34;
+    --warn: #d99d4e;
+    --warn-soft: #fbf0d8;
+    --warn-ink: #543c1a;
+    --danger: #d97a7e;
+    --danger-soft: #fce5e6;
+    --danger-ink: #5a282b;
+    --map-bg: #e3ddf0;
+    --hud-glass: #fffdf9db;
+    --hud-text: #463a5c;
+    --hud-stroke: #fffdf9;
+    --backdrop: #2b233b66;
+
+    /* Legacy Plugin Compatibility Aliases */
+    --panel: var(--surface);
+    --ink2: var(--ink-2);
+    --soft: var(--tint);
+    --cell: var(--tint-2);
+    --sel: var(--secondary-soft);
+    --sel-ink: var(--secondary-ink);
+    --accent: var(--primary);
+    --accent-ink: var(--primary-ink);
+    --dot: var(--bg-dot);
+    --px: 0 0 0 3px var(--line), 0 6px 0 var(--drop);
+    --px-sm: 0 0 0 2px var(--line), 0 3px 0 var(--drop);
+    --px-flat: 0 0 0 2px var(--line);
+
+    color-scheme: light;
+  }
+}
