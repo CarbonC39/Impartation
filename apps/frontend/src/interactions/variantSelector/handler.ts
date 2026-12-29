@@ -4,6 +4,7 @@ import type { ModalControls } from '../../overlay/modalHost';
 import type { ToolWindow } from '../../overlay/toolWindow';
 import type { SurfaceHost } from '../../overlay/surfaceHost';
 import type { InteractionHandler } from '../dispatcher';
+import { claimedSelector } from '../targeting';
 
 // Display names for Tiled variant IDs; unknown IDs fall back to the raw name.
 const variantLabels: Record<string, string> = { computer: '电脑', book: '书本', 'drawing-board': '画板', empty: '空白' };
@@ -37,8 +38,7 @@ export class VariantSelectorInteraction implements InteractionHandler {
 
   private selector() {
     const player = this.room.state?.players.get(this.room.sessionId);
-    return player && this.world()?.selectors.find(item => item.id === player.actionTargetId && item.action === player.action &&
-      this.room.state.worldObjects.get(player.mapId)?.objects.get(item.id)?.occupiedBy === this.room.sessionId);
+    return player && claimedSelector(this.world(), player, this.room.state.worldObjects.get(player.mapId), this.room.sessionId);
   }
 
   private openPanel(): void {
@@ -167,7 +167,7 @@ export class VariantSelectorInteraction implements InteractionHandler {
   refreshContext(): void { this.render(); }
 
   activate(): boolean {
-    if (!this.contextKey || !this.connected || this.disposed) return false;
+    if (!this.contextKey || !this.connected || this.disposed || this.toolWindow?.isOpen() || !this.selector()) return false;
     if (!this.surfaceHost.close('variant-selector')) this.openPanel();
     return true;
   }

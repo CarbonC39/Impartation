@@ -1,20 +1,20 @@
 import Phaser from 'phaser';
 import type { Room } from '@colyseus/sdk';
-import { APPEARANCE_ASSETS, APPEARANCE_LAYERS, ATTACHMENTS, TICK_MS, TILE_SIZE, attachmentSource, attachmentSourceKey, contains, type Point, type AttachmentId, type SpaceProtocol, type RegisteredMap, type MovementInput, type Zone } from '@impartation/shared';
+import { APPEARANCE_ASSETS, APPEARANCE_LAYERS, ATTACHMENTS, TICK_MS, TILE_SIZE, attachmentSourceKey, contains, type Point, type AttachmentId, type SpaceProtocol, type RegisteredMap, type MovementInput, type Zone } from '@impartation/shared';
 import { avatarDefinition, characterAppearance, characterFacing, characterFrame, jumpSample, layerAssetIds, layerAssets, tintNumber } from './characters';
 import { WorldObjectVisuals } from './worldObjectVisuals';
 import { CharacterStatus, preloadStatusTextures, prepareStatusTextures } from './characterStatus';
 import { cameraZoom } from './cameraZoom';
 import { tiledLayerLayout } from './tiledLayerLayout';
 import { YSortedTiles } from './ySortedTiles';
-import { createTargets, variantVisualKey, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
+import { claimedSelector, createTargets, isZoneVisualAvailable, pointerCandidate, variantVisualKey, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
 import { isEditableTarget } from './overlay/inputRouter';
 
 type PlayerVisual = { sprite: Phaser.GameObjects.Sprite; cameraAnchor: Phaser.GameObjects.Zone; layers: Phaser.GameObjects.Sprite[]; attachment: Phaser.GameObjects.Sprite; status: CharacterStatus;
   groundX: number; groundY: number; animation: string; elapsed: number };
 type ZoneSprite = {
   image: Phaser.GameObjects.Image; tileset: Phaser.Tilemaps.Tileset;
-  baseGid: number; displayedGid: number; animated: boolean; hidesWhenHeld: boolean;
+  baseGid: number; displayedGid: number; animated: boolean; zone: Zone;
 };
 type PulseStyle = 'hop' | 'tap';
 type VisualPulse = {
@@ -29,8 +29,9 @@ export type SceneHooks = {
   zoneChanged(id: string): void;
   activate(): void;
   onTargetClick?(target: TargetCandidate): void;
-  canUsePointer?(): boolean;
+  canInteract?(): boolean;
   canTarget?(target: TargetCandidate): boolean;
+  selectedTargetKey?(): string | undefined;
   virtualInput(): MovementInput;
   /** Local display preference; read every frame so toggling needs no scene restart. */
   namesVisible(): boolean;
@@ -60,7 +61,7 @@ export class SpaceScene extends Phaser.Scene {
   private objectVisuals?: WorldObjectVisuals;
   private sortedTiles?: YSortedTiles;
   private zoneVisuals = new Map<string, ZoneSprite>();
-  readonly targets: TargetCandidate[];
+  private readonly targets: TargetCandidate[];
   private hover?: TargetCandidate;
   private pointer?: Point;
   private pulses = new Map<string, VisualPulse>();
@@ -179,8 +180,7 @@ export class SpaceScene extends Phaser.Scene {
         .setDepth(y + height + 0.5);
       const data: unknown = tileset.getTileData(gid);
       const animated = Boolean(data && typeof data === 'object' && 'animation' in data);
-      const hidesWhenHeld = zone.kind === 'attachment' && attachmentSource(zone).mode === 'single-unique';
-      this.zoneVisuals.set(zone.id, { image, tileset, baseGid: gid, displayedGid: gid, animated, hidesWhenHeld });
+      this.zoneVisuals.set(zone.id, { image, tileset, baseGid: gid, displayedGid: gid, animated, zone });
     }
     this.motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.pingGraphics = this.add.graphics().setDepth(this.mapEntry.world.height + 2).setVisible(false);
@@ -198,7 +198,7 @@ export class SpaceScene extends Phaser.Scene {
     const onActivateKeyDown = (_key: Phaser.Input.Keyboard.Key, event: KeyboardEvent) => {
       if (this.tornDown || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
           isEditableTarget(event.target)) return;
-      if (this.readKeyboardGate()) this.pendingActivate = true;
+      if (this.canInteract()) this.pendingActivate = true;
     };
     this.keys.E!.on(Phaser.Input.Keyboard.Events.DOWN, onActivateKeyDown);
     const canvas = this.game.canvas;
@@ -206,23 +206,30 @@ export class SpaceScene extends Phaser.Scene {
     canvas.dataset.mapId = this.mapEntry.id;
     const pointerListeners = new AbortController();
     const pointerOptions = { signal: pointerListeners.signal };
-    let press: { id: number; point: Point } | undefined;
+    let press: { id: number; point: Point; target: TargetCandidate } | undefined;
     const updatePointer = (event: PointerEvent) => {
       this.pointer = { x: event.clientX, y: event.clientY };
-      if (press && Math.hypot(press.point.x - event.clientX, press.point.y - event.clientY) > 5) press = undefined;
+      if (press?.id === event.pointerId && Math.hypot(press.point.x - event.clientX, press.point.y - event.clientY) > 5) {
+        press = undefined;
+      }
       this.syncPointerHover();
     };
     canvas.addEventListener('pointermove', updatePointer, pointerOptions);
     canvas.addEventListener('pointerdown', event => {
-      updatePointer(event);
-      if (event.button === 0 && this.canUsePointer() && this.pointer) press = { id: event.pointerId, point: this.pointer };
       canvas.focus();
+      updatePointer(event);
+      if (!press && event.button === 0 && this.hover && this.pointer) {
+        press = { id: event.pointerId, point: this.pointer, target: this.hover };
+      }
     }, pointerOptions);
     canvas.addEventListener('pointerup', event => {
       updatePointer(event);
-      const clicked = event.button === 0 && press?.id === event.pointerId ? this.hover : undefined;
-      press = undefined;
-      if (clicked && this.canUsePointer()) this.hooks.onTargetClick?.(clicked);
+      if (press?.id === event.pointerId) {
+        const clicked = event.button === 0 && press.target === this.hover ? this.hover : undefined;
+        press = undefined;
+        if (clicked) this.hooks.onTargetClick?.(clicked);
+      }
+      if (event.pointerType === 'touch') clearPointer();
     }, pointerOptions);
     const clearPointer = () => {
       press = undefined;
@@ -282,6 +289,8 @@ export class SpaceScene extends Phaser.Scene {
       if (this.privateAreaMaskTexture && this.textures?.exists(this.privateAreaMaskTexture)) this.textures.remove(this.privateAreaMaskTexture);
       this.canvasTiles = [];
       pointerListeners.abort();
+      this.pointer = undefined;
+      this.hover = undefined;
       canvas.style.cursor = '';
       window.removeEventListener('blur', stop);
       document.removeEventListener('visibilitychange', visibility);
@@ -336,8 +345,8 @@ export class SpaceScene extends Phaser.Scene {
     } else if (placed && this.animationElapsed >= placed.expires) {
       this.placedPulse = undefined;
     }
-    for (const [sourceId, visual] of this.zoneVisuals) {
-      const visible = !visual.hidesWhenHeld || !this.room.state.attachmentSources.get(attachmentSourceKey(this.mapEntry.id, sourceId))?.holder;
+    for (const visual of this.zoneVisuals.values()) {
+      const visible = this.isZoneAvailable(visual.zone);
       visual.image.setVisible(visible);
       if (!visible || !visual.animated) continue;
       const gid = visual.tileset.getAnimatedTileId(visual.baseGid, this.animationElapsed) ?? visual.baseGid;
@@ -450,7 +459,7 @@ export class SpaceScene extends Phaser.Scene {
       this.input.keyboard?.resetKeys();
     } else {
       let keyboard = this.readKeyboardGate();
-      if (keyboard && activatePressed) {
+      if (keyboard && activatePressed && this.canInteract()) {
         this.hooks.activate();
         keyboard = this.readKeyboardGate();
       }
@@ -553,15 +562,27 @@ export class SpaceScene extends Phaser.Scene {
     graphics.setVisible(this.pingDots.length > 0);
   }
 
-  private canUsePointer(): boolean {
-    return this.hooks.connected() && this.room.connection.isOpen && (this.hooks.canUsePointer?.() ?? this.readKeyboardGate());
+  isZoneAvailable(zone: Zone): boolean {
+    const holder = zone.kind === 'attachment'
+      ? this.room.state?.attachmentSources.get(attachmentSourceKey(this.mapEntry.id, zone.id))?.holder
+      : undefined;
+    return isZoneVisualAvailable(zone, holder);
+  }
+
+  availableTargets(): TargetCandidate[] {
+    return this.targets.filter(target => (target.kind === 'seat' || this.isZoneAvailable(target.zone)) &&
+      (this.hooks.canTarget?.(target) ?? true));
+  }
+
+  private canInteract(): boolean {
+    return this.hooks.connected() && this.room.connection.isOpen && (this.hooks.canInteract?.() ?? this.readKeyboardGate());
   }
 
   private syncPointerHover(): void {
     const canvas = this.game.canvas;
     const rect = this.pointer && canvas.getBoundingClientRect();
     let hit: TargetCandidate | undefined;
-    if (this.pointer && rect && rect.width > 0 && rect.height > 0 && this.canUsePointer()) {
+    if (this.pointer && rect && rect.width > 0 && rect.height > 0 && this.canInteract()) {
       const camera = this.cameras.main;
       const point = camera.getWorldPoint(
         (this.pointer.x - rect.left) * camera.width / rect.width,
@@ -575,26 +596,17 @@ export class SpaceScene extends Phaser.Scene {
   }
 
   private hitTarget(point: Point): TargetCandidate | undefined {
-    let zoneHit: TargetCandidate | undefined;
-    let areaHit: TargetCandidate | undefined;
-    let seatHit: TargetCandidate | undefined;
-    let zoneDepth = -Infinity;
-    for (const target of this.targets) {
-      if (this.hooks.canTarget && !this.hooks.canTarget(target)) continue;
-      if (target.kind === 'seat') {
-        if (!seatHit && contains(target.tile, point.x, point.y)) seatHit = target;
-        continue;
-      }
-      if (contains(target.zone, point.x, point.y) &&
-          (!areaHit || target.tier < areaHit.tier || (target.tier === areaHit.tier && target.key < areaHit.key))) areaHit = target;
-      const image = target.visualKey && this.targetImage(target.visualKey);
-      if (!image || !image.visible || !image.getBounds().contains(point.x, point.y)) continue;
-      if (image.depth > zoneDepth) {
-        zoneHit = target;
-        zoneDepth = image.depth;
-      }
-    }
-    return zoneHit ?? seatHit ?? areaHit;
+    const player = this.room.state?.players.get(this.room.sessionId);
+    if (!player?.connected || player.mapId !== this.mapEntry.id) return;
+    const selector = claimedSelector(this.mapEntry.world, player, this.room.state.worldObjects.get(player.mapId), this.room.sessionId);
+    return pointerCandidate(this.availableTargets(), player, this.tileWidth, point, {
+      selectedKey: this.hooks.selectedTargetKey?.(),
+      claimedSelectorId: selector?.id,
+      boundsFor: target => {
+        const image = this.targetImage(target.key);
+        return image?.visible ? image.getBounds() : undefined;
+      },
+    });
   }
 
   private readKeyboardGate(): boolean {

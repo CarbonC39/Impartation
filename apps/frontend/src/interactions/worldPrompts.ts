@@ -1,7 +1,7 @@
 import type { WorldOverlayHost } from '../overlay/worldOverlayHost';
 import { zoneLabels } from './labels';
 import type { TargetCandidate } from './targeting';
-import type { Point, Zone } from '@impartation/shared';
+import type { Zone } from '@impartation/shared';
 
 const namedProps: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   attachment: {
@@ -26,6 +26,7 @@ export class WorldPrompts {
   private readonly captionLabel: HTMLElement;
   private readonly whisper: HTMLElement;
   private target?: TargetCandidate;
+  private whisperTarget?: TargetCandidate;
   private whisperTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
@@ -64,19 +65,29 @@ export class WorldPrompts {
     if (this.captionLabel.textContent !== label) this.captionLabel.textContent = label;
   }
 
-  showWhisper(anchor: Point, message: string, duration: number): void {
+  showWhisper(target: TargetCandidate, message: string, duration: number): void {
     clearTimeout(this.whisperTimer);
+    this.whisperTarget = target;
     this.whisper.textContent = message;
     this.overlays.setAnchor(this.whisper.id, {
-      element: this.whisper, worldX: anchor.x, worldY: anchor.y, offsetY: -8, clampToViewport: true,
+      element: this.whisper, worldX: target.center.x, worldY: target.anchorBox.y, offsetY: -8, clampToViewport: true,
     });
     this.overlays.sync();
-    this.whisperTimer = setTimeout(() => this.overlays.removeAnchor(this.whisper.id), duration);
+    this.whisperTimer = setTimeout(() => this.clearWhisper(), duration);
+  }
+
+  retainWhisper(targets: readonly TargetCandidate[]): void {
+    if (this.whisperTarget && !targets.includes(this.whisperTarget)) this.clearWhisper();
+  }
+
+  clearWhisper(): void {
+    this.whisperTarget = undefined;
+    clearTimeout(this.whisperTimer);
+    this.overlays.removeAnchor(this.whisper.id);
   }
 
   clear(): void {
     this.render();
-    clearTimeout(this.whisperTimer);
-    this.overlays.removeAnchor(this.whisper.id);
+    this.clearWhisper();
   }
 }

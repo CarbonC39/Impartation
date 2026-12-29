@@ -5,7 +5,7 @@ import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
 import { drawAppearancePreview } from './appearancePreview';
 import { createInteractions } from './interactions';
-import { FocusTracker, distanceToArea, isTargetReachable, isZoneEligible, LEAVE_PADDING_TILES, zoneAnchorBox, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
+import { FocusTracker, claimedSelector, distanceToArea, isTargetReachable, isZoneEligible, LEAVE_PADDING_TILES, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
 import { WorldPrompts } from './interactions/worldPrompts';
 import type { InteractionDispatcher } from './interactions/dispatcher';
 import { loadProfile, saveProfile, type Profile } from './identity';
@@ -825,7 +825,8 @@ function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined
     interactions?.setZones([]);
     return;
   }
-  const zones = currentZones(entry.world, player);
+  const zones = currentZones(entry.world, player).filter(zone =>
+    zone.kind === 'Portal' || zone.kind === 'privateArea' || scene.isZoneAvailable(zone));
   if (zenMode) {
     interactions?.setZones(zones.filter(zone => zone.kind === 'Portal'));
     return;
@@ -848,20 +849,24 @@ function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined
   interactions?.setZones(surfaceZones, zones);
 
   if (!connected || !player.connected || travelPending) return;
-  const targets = scene.targets.filter(target => target.kind === 'seat' || interactions?.supportsZone(target.zone));
+  const targets = scene.availableTargets();
+  worldPrompts.retainWhisper(targets);
   const focus = focusTracker.update(targets, player, entry.world.tileSize, performance.now());
   primaryTarget = focus.primaryTarget;
   const approached = focus.shouldBounceTarget;
-  if (approached && !(approached.visualKey && scene.pulseTarget(approached.visualKey, 'hop'))) {
-    scene.triggerPingDot(approached.center);
+  if (approached && !toolWindow.isOpen()) {
+    if (approached.kind === 'zone') scene.pulseTarget(approached.key, 'hop');
+    else scene.triggerPingDot(approached.center);
   }
 }
 
 function cycleTarget(): boolean {
   const player = room?.state?.players.get(room.sessionId);
   const entry = worldRegistry?.maps.find(map => map.id === sceneHost.currentMapId);
-  if (zenMode || travelPending || !connected || !player?.connected || !entry || toolWindow.isOpen() ||
-      !inputRouter.canReceiveMapInput() || !focusTracker.cycle()) return false;
+  if (zenMode || travelPending || !connected || !player?.connected || !entry || player.mapId !== entry.id ||
+      !inputRouter.canInteractWithMap()) return false;
+  syncInteractionTargets(entry, player);
+  if (!focusTracker.cycle()) return false;
   syncInteractionTargets(entry, player);
   syncWorldPromptVisibility();
   return true;
@@ -871,13 +876,16 @@ function activateTarget(target: TargetCandidate, whisperIfDistant = true): boole
   const activeRoom = room;
   const player = activeRoom?.state?.players.get(activeRoom.sessionId);
   const entry = worldRegistry?.maps.find(map => map.id === sceneHost.currentMapId);
+  const scene = sceneHost.activeScene;
   if (zenMode || !connected || travelPending || !activeRoom?.connection.isOpen || !player?.connected || !entry ||
-      player.mapId !== entry.id || !inputRouter.canReceiveMapInput() || !sceneHost.activeScene?.targets.includes(target)) return false;
-  if (target.kind === 'seat' && player.action === 'sit' && player.actionTargetId === target.seat.id && target.seat.kind === 'variantSelector') {
+      player.mapId !== entry.id || !inputRouter.canInteractWithMap() || !scene?.availableTargets().includes(target)) return false;
+  if (target.kind === 'zone' && !isZoneEligible(target.zone, player.privateAreaId)) return false;
+  if (target.kind === 'seat' && target.desk &&
+      claimedSelector(entry.world, player, activeRoom.state.worldObjects.get(player.mapId), activeRoom.sessionId)?.id === target.seat.id) {
     return interactions?.activateContext('variantSelector') ?? false;
   }
   if (!isTargetReachable(target, player, entry.world.tileSize)) {
-    if (whisperIfDistant) worldPrompts.showWhisper({ x: target.center.x, y: target.anchorBox.y }, '再走近一点', 1400);
+    if (whisperIfDistant) worldPrompts.showWhisper(target, '再走近一点', 1400);
     return false;
   }
   if (target.kind === 'seat') {
@@ -891,6 +899,7 @@ const toolWindow = new ToolWindow({
   onOpen: () => {
     emotePicker.close();
     emoteAutocomplete.close();
+    worldPrompts.clearWhisper();
     syncWorldPromptVisibility();
   },
   onClose: () => {
@@ -901,7 +910,7 @@ const surfaceHost = new SurfaceHost(element('interaction-window-host'), document
   closeInteractionPanels();
   const player = room?.state?.players.get(room.sessionId);
   surfaceAudience = player && { mapId: player.mapId, areaId: player.privateAreaId };
-}, zone => zoneAnchorBox(zone, worldRegistry?.maps.find(map => map.id === sceneHost.currentMapId)?.world.tileSize ?? TILE_SIZE));
+});
 const emoteBubbles = new EmoteBubbleManager({
   overlayHost: worldOverlayHost,
   isPlayerOnCurrentMap: sessionId => {
@@ -950,6 +959,7 @@ setZenMode(zenMode);
 const inputRouter = new InputRouter({
   isMapOpen,
   isModalOpen: () => surfaceHost.isBlockingMapInput(),
+  isMapInteractionBlocked: () => toolWindow.isOpen(),
   closeToolWindow: () => toolWindow.close(),
   closeSurface: () => surfaceHost.close(),
   closeAuxiliaryLayers: () => {
@@ -1257,8 +1267,8 @@ async function enterWorld(plan: VoicePlan, retry = false) {
           sceneHost.activeScene?.pulseTarget(zoneVisualKey(zone.id), 'tap');
         },
         whisper: (zone, message) => {
-          const box = surfaceHost.anchorForZone(zone);
-          worldPrompts.showWhisper({ x: box.x + box.width / 2, y: box.y }, message, 1600);
+          const target = sceneHost.activeScene?.availableTargets().find(target => target.kind === 'zone' && target.zone === zone);
+          if (target && !toolWindow.isOpen()) worldPrompts.showWhisper(target, message, 1600);
         },
       },
       pluginAudio: pluginId => musicController.pluginControls(pluginId),
@@ -1451,9 +1461,9 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       canReceiveKeyboardInput: () => inputRouter.canReceiveMapInput(),
       virtualInput: () => touchPad.read(),
       activate: () => inputRouter.handlePrimaryInteract(),
-      canUsePointer: () => !zenMode && inputRouter.canReceiveMapInput() && !toolWindow.isOpen(),
-      canTarget: target => !zenMode && (target.kind === 'seat' || (Boolean(interactions?.supportsZone(target.zone)) &&
-        isZoneEligible(target.zone, activeRoom.state.players.get(activeRoom.sessionId)?.privateAreaId ?? ''))),
+      canInteract: () => !zenMode && inputRouter.canInteractWithMap(),
+      canTarget: target => target.kind === 'seat' || Boolean(interactions?.supportsZone(target.zone)),
+      selectedTargetKey: () => focusTracker.selectionKey,
       onTargetClick: target => { activateTarget(target); },
       connected: () => connected && !travelPending && !sceneHost.isRendering && sceneHost.currentMapId === activeRoom.state.players.get(activeRoom.sessionId)?.mapId,
       zoneChanged: () => {

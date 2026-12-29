@@ -24,6 +24,7 @@ export interface InputRouterDocument {
 export interface InputRouterOptions {
   isMapOpen: () => boolean;
   isModalOpen: () => boolean;
+  isMapInteractionBlocked?: () => boolean;
   closeToolWindow?: () => boolean;
   closeModal?: () => boolean;
   closeSurface?: () => boolean;
@@ -107,8 +108,12 @@ export class InputRouter {
     return true;
   }
 
+  canInteractWithMap(): boolean {
+    return this.canReceiveMapInput() && !this.options.isMapInteractionBlocked?.();
+  }
+
   handlePrimaryInteract(): void {
-    if (!this.canReceiveMapInput()) return;
+    if (!this.canInteractWithMap()) return;
     if (this.options.activatePrimaryEntry()) return;
     this.options.activateFallbackAction();
   }

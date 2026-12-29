@@ -31,8 +31,12 @@ export class SurfaceHost {
     private host: HTMLElement,
     private topbar: HTMLElement,
     private beforeOpen: () => void,
-    readonly anchorForZone: (zone: Zone) => Rect,
   ) {}
+
+  anchorForZone(zone: Zone): Rect {
+    if (!zone.visual) throw new Error(`Missing visual for interaction ${zone.id}`);
+    return zone.visual;
+  }
 
   open(options: SurfaceOpenOptions): void {
     const previous = this.active;
