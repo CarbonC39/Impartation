@@ -26,12 +26,14 @@ world/
 ├── covers/           # Space 封面图片（由后端按白名单托管）
 ├── audio/            # 可选：服主自备地图背景音乐（.mp3/.ogg/.wav/.m4a/.webm）
 ├── emotes/           # 可选：自定义表情包目录（按子目录分包，支持可选 pack.json）
+├── custom.css        # 可选：站点外部样式覆写（由后端在 /api/custom.css 提供）
 └── plugins/          # 可选：外置 TS 插件及配置（如 plugins/web/config.json）
 ```
 
 > 所有对外资源均经启动期安全资源解析器校验：限定在世界目录根内、禁止越界软链接、仅允许普通文件，不通过静态目录整包暴露。
 
 - `WORLD_DIR`：指向世界目录路径，后端会读取其中的 `registry.json`；未设置时使用镜像内置默认世界。
+- `<WORLD_DIR>/custom.css`（可选）：放置自定义 CSS 后由后端在 `/api/custom.css` 提供，前端以未分层样式加载，可直接覆写 CSS 变量或组件类而无需 `!important`；未配置时返回空样式（`200`）。可用令牌与样式契约见 [前端维护规范](frontend.md)。
 
 registry 包含 `maps` 和有序的 `spaces` 数组，可选 `project`（指向 Tiled 项目文件）和 `emotes`（如 `{ "includeDefault": true }`）。
 

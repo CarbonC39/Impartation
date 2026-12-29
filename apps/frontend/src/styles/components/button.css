@@ -173,6 +173,8 @@
   .imp-switch {
     display: inline-flex;
     align-items: center;
+    justify-content: flex-start;
+    align-self: flex-start;
     gap: 10px;
     min-height: 36px;
     padding: 4px 2px;

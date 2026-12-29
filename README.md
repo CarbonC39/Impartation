@@ -21,6 +21,7 @@ Open <http://localhost:5173>. Registration is open by default; configure `REGIST
 | Command | Purpose |
 | --- | --- |
 | `npm run check` | Type checks, Node tests, and production builds |
+| `npm run check:css` | Statically lint frontend layered CSS tokens, selectors, gradients, and z-index rules |
 | `npm run validate:world -- --world <dir>` | Statically validate a world directory, maps, BGM, emotes, and plugin manifests without executing plugin code |
 | `npm run test:e2e` | Chromium browser tests |
 | `npm run check:all` | Runs `check` and `test:e2e` |
@@ -44,6 +45,7 @@ Tiled JSON defines map geometry and interactions. See [map authoring](docs/tiled
 | [Hosting guide](docs/hosting.en.md) | Unified `WORLD_DIR`, Spaces, map BGM, Docker, updates, and troubleshooting |
 | [Plugins & extensions (zh-CN)](docs/plugins.md) | External TS plugins (`club-poll`, `jukebox`) and custom emote packs |
 | [Architecture](docs/architecture.en.md) | Modules, state ownership, and feature boundaries |
+| [Frontend guide](docs/frontend.md) | Layered CSS tokens, external `custom.css` overrides, TV modals, HUD rules, and icons |
 | [Accounts](docs/account-system.en.md) | Registration, sessions, saved outfits, and administrator actions |
 | [Tiled maps](docs/tiled.en.md) | Map authoring and validation contract |
 | [Integrations](docs/integrations.en.md) | Built-in interactions and external service boundaries |

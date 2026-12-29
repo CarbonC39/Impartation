@@ -17,7 +17,7 @@ Board posts are stored by `(Space ID, resourceId)`. Keep Space IDs unchanged to 
 
 ## Configure Spaces and maps
 
-`WORLD_DIR` points to the unified world directory containing `registry.json` (plus optional `maps/`, `covers/`, `audio/`, `emotes/`, and `plugins/`). When unset, the backend uses the bundled default world. The registry has `maps` and an ordered `spaces` array, and may include `project` pointing to a Tiled project file and `emotes` (`{ "includeDefault": true }`).
+`WORLD_DIR` points to the unified world directory containing `registry.json` (plus optional `maps/`, `covers/`, `audio/`, `emotes/`, `custom.css`, and `plugins/`). When unset, the backend uses the bundled default world. If `<WORLD_DIR>/custom.css` exists, the backend serves it at `/api/custom.css` as an unlayered stylesheet so self-hosted deployments can override theme tokens and UI classes without `!important` (see the [frontend maintenance guide](frontend.md)). The registry has `maps` and an ordered `spaces` array, and may include `project` pointing to a Tiled project file and `emotes` (`{ "includeDefault": true }`).
 
 | Field | Description |
 | --- | --- |
