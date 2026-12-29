@@ -118,7 +118,8 @@
   }
 
   .picker-hex {
-    font-family: var(--pixel);
-    font-size: 13px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    line-height: 1.2;
   }
 }

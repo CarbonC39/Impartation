@@ -48,7 +48,7 @@
     z-index: var(--z-surface);
     display: flex;
     flex-direction: column;
-    max-height: min(380px, 46dvh);
+    max-height: min(420px, 52dvh);
     overflow: visible;
     background: var(--surface);
     color: var(--ink);
@@ -175,7 +175,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 8px 10px 8px 14px;
+    padding: 6px 10px 6px 14px;
     border-radius: calc(var(--radius-lg) - 3px) calc(var(--radius-lg) - 3px) 0 0;
     background: var(--tint);
     border-bottom: var(--border-control) solid var(--line-soft);
@@ -206,15 +206,18 @@
 
   .interaction-surface-window > header small {
     flex: none;
+    display: inline-flex;
+    align-items: center;
     margin-left: 2px;
-    padding: 1px 8px;
+    padding: 2px 8px;
     border-radius: var(--radius-pill);
     background: var(--secondary-soft);
     color: var(--sel-ink);
-    font-family: var(--pixel), var(--sans);
-    font-size: 11px;
+    font-family: var(--sans);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
     font-weight: 700;
-    line-height: 1.3;
+    line-height: 1.2;
   }
 
   .interaction-surface-close {
@@ -255,17 +258,18 @@
   }
 
   .interaction-surface-window .interaction-surface-body {
-    padding: 12px 14px 14px;
+    padding: 8px 12px 10px;
+    gap: 6px;
   }
 
   .interaction-surface-window > .interaction-surface-status {
     flex: none;
-    padding: 8px 14px 10px;
+    padding: 5px 12px 7px;
     border-top: var(--border-control) dashed var(--line-soft);
     font-size: 12px;
     font-weight: 700;
     color: var(--ink-2);
-    line-height: 1.4;
+    line-height: 1.35;
   }
 
   .interaction-surface > p,
@@ -297,8 +301,8 @@
     padding: 8px 10px;
     line-height: 1.5;
     resize: vertical;
-    min-height: calc(3lh + 16px);
-    max-height: 180px;
+    min-height: 54px;
+    max-height: 140px;
   }
 
   .interaction-surface-window .interaction-surface-body button {
@@ -312,7 +316,7 @@
   .interaction-surface-body > div:has(> ol) {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
+    gap: var(--space-2);
   }
 
   .imp-board-notes,
@@ -320,18 +324,18 @@
     list-style: none;
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-    max-height: min(38dvh, 240px);
+    gap: 6px;
+    max-height: 150px;
     overflow-y: auto;
   }
 
   .imp-board-notes li,
   .interaction-surface-body ol li {
-    padding: 9px 11px;
+    padding: 6px 10px;
     border-radius: var(--radius-md);
     background: var(--tint);
     font-size: 13px;
-    line-height: 1.45;
+    line-height: 1.38;
   }
 
   .imp-board-notes li small,
@@ -344,9 +348,9 @@
 
   .imp-board-notes li p,
   .interaction-surface-body ol li p {
-    margin-top: 4px;
-    font-size: 13.5px;
-    line-height: 1.5;
+    margin-top: 2px;
+    font-size: 13px;
+    line-height: 1.45;
   }
 
   .note-row {
@@ -361,12 +365,13 @@
     overflow-wrap: anywhere;
   }
 
+  .interaction-surface-window .interaction-surface-body .note-delete,
   .note-delete {
     flex: none;
-    width: 28px;
-    min-width: 28px;
-    height: 28px;
-    min-height: 28px;
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    min-height: 30px;
     padding: 0;
     border: 0;
     border-radius: var(--radius-pill);
@@ -378,6 +383,7 @@
     box-shadow: none;
   }
 
+  .interaction-surface-window .interaction-surface-body .note-delete:hover:not(:disabled),
   .note-delete:hover:not(:disabled) {
     background: var(--danger-soft);
     color: var(--danger-ink);
@@ -388,13 +394,24 @@
   .note-delete svg {
     width: 16px;
     height: 16px;
+    flex: none;
   }
 
   .imp-board-form,
   .interaction-surface-body > div:has(> ol) form {
-    gap: var(--space-2);
-    padding-top: 10px;
+    gap: 5px;
+    padding-top: 6px;
     border-top: var(--border-control) dashed var(--line-soft);
+  }
+
+  .imp-board-form label,
+  .interaction-surface-body > div:has(> ol) form label {
+    gap: 4px;
+  }
+
+  .imp-board-text {
+    height: 54px;
+    min-height: 54px;
   }
 
   .imp-board-post,

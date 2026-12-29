@@ -1,5 +1,5 @@
 @layer layout {
-  /* Bottom-Right Pony Town style horizontal action bar */
+  /* Bottom-Right Pony Town style unified horizontal action bar */
   .positional-controls,
   .imp-action-bar {
     position: fixed;
@@ -8,21 +8,24 @@
     bottom: var(--space-4);
     max-width: calc(100vw - 32px);
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    align-items: center;
     gap: 6px;
-    padding: 8px 10px;
+    padding: 6px 8px;
     border: var(--border-control) solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--hud-glass);
     backdrop-filter: blur(10px);
     box-shadow: var(--shadow-control);
+    transition: opacity 0.14s ease;
   }
 
   .action-heading {
+    order: 2;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-2);
+    gap: 6px;
   }
 
   .action-heading strong {
@@ -30,12 +33,20 @@
     font-weight: 800;
     color: var(--ink-2);
     letter-spacing: 0.03em;
+    padding-left: 4px;
+  }
+
+  .imp-action-bar:not(.collapsed) .action-heading strong {
+    display: none;
   }
 
   .panel-toggle {
     flex: none;
-    min-height: 26px;
-    padding: 2px 8px;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
     border: 0;
     border-radius: var(--radius-pill);
     background: transparent;
@@ -53,9 +64,10 @@
   }
 
   .action-panel-body {
+    order: 1;
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 8px;
   }
 
   .action-panel-body[hidden] {
@@ -66,32 +78,49 @@
     display: flex;
     flex: 1;
     flex-wrap: nowrap;
-    gap: 6px;
+    gap: 4px;
   }
 
-  .action-list button {
+  .action-list button,
+  .action-list .action-option {
     position: relative;
-    min-width: 68px;
-    min-height: 60px;
-    padding: 5px 6px;
+    min-width: 64px;
+    min-height: 58px;
+    padding: 4px 6px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 2px;
     border-radius: var(--radius-md);
-    border: var(--border-control) solid var(--line);
-    background: var(--surface);
+    border: var(--border-control) solid transparent;
+    background: transparent;
     color: var(--ink);
-    box-shadow: var(--shadow-sm);
+    box-shadow: none;
     font-size: 11px;
     font-weight: 700;
   }
 
-  .action-list button[aria-pressed="true"] {
-    background: var(--secondary);
-    color: var(--secondary-ink);
+  .action-list button:hover:not(:disabled),
+  .action-list .action-option:hover:not(:disabled) {
+    transform: translateY(-1px);
+    background: var(--tint);
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  .action-list button:active:not(:disabled),
+  .action-list .action-option:active:not(:disabled) {
+    transform: translateY(1px);
+    box-shadow: none;
+  }
+
+  .action-list button[aria-pressed="true"],
+  .action-list .action-option[aria-pressed="true"] {
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
     border-color: var(--line);
+    box-shadow: none;
   }
 
   .action-preview {
@@ -107,24 +136,37 @@
   .facing-controls {
     display: grid;
     flex: none;
-    grid-template-columns: repeat(2, 30px);
+    grid-template-columns: repeat(2, 28px);
     gap: 4px;
+    padding-left: 8px;
+    border-left: var(--border-control) solid var(--line-soft);
   }
 
   .facing-controls button {
-    min-width: 30px;
-    min-height: 30px;
+    min-width: 28px;
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
     padding: 0;
     border-radius: var(--radius-sm);
-    border: var(--border-control) solid var(--line);
-    background: var(--surface);
+    border: var(--border-control) solid transparent;
+    background: var(--tint);
+    color: var(--ink);
     box-shadow: none;
     font-size: 13px;
   }
 
+  .facing-controls button:hover:not(:disabled) {
+    transform: none;
+    background: var(--tint-2);
+    border-color: transparent;
+    box-shadow: none;
+  }
+
   .facing-controls button[aria-pressed="true"] {
     background: var(--secondary);
-    color: var(--secondary-ink);
+    color: var(--surface);
+    border-color: transparent;
   }
 
   /* Keybind corner pill badge on action buttons */
@@ -169,24 +211,49 @@
     .positional-controls,
     .imp-action-bar {
       right: 10px;
-      bottom: calc(20px + min(24vh, 190px));
-      width: min(250px, calc(100vw - 20px));
+      bottom: calc(116px + min(14vh, 104px));
+      width: min(244px, calc(100vw - 20px));
       max-width: calc(100vw - 20px);
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+      padding: 6px 8px;
+    }
+
+    .action-heading {
+      order: 0;
+    }
+
+    .imp-action-bar:not(.collapsed) .action-heading strong {
+      display: inline;
+    }
+
+    .action-panel-body {
+      order: 1;
+      gap: 6px;
     }
 
     .action-list {
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
     }
 
-    .action-list button {
-      min-width: 56px;
-      min-height: 52px;
-      padding: 4px;
+    .action-list button,
+    .action-list .action-option {
+      min-width: 0;
+      min-height: 48px;
+      padding: 3px 4px;
+      font-size: 10.5px;
     }
 
     .action-preview {
       width: 24px;
-      height: 36px;
+      height: 34px;
+    }
+
+    .facing-controls {
+      padding-left: 6px;
     }
 
     .imp-object-feedback,

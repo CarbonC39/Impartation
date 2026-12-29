@@ -28,7 +28,24 @@
     transform: translate(calc(-50% + var(--drag-x)), calc(-50% + var(--drag-y)));
   }
 
-  /* Slim pastel TV bezel top bar with secondary channel dot + tertiary power LED */
+  /* Cute tabletop TV top handle matching Settings TV motif (solid secondary, zero gradient) */
+  .tv-window::before,
+  .imp-tool-tv::before {
+    content: '';
+    position: absolute;
+    top: -11px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 112px;
+    height: 11px;
+    border: var(--border-window) solid var(--line);
+    border-bottom: 0;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    background: var(--secondary);
+    pointer-events: none;
+  }
+
+  /* Slim pastel TV bezel top bar with secondary channel dot + glowing tertiary power LED */
   .tv-bar {
     width: 100%;
     display: flex;
@@ -47,12 +64,26 @@
 
   .tv-bar::before {
     content: '';
+    order: -2;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    margin-right: -4px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--secondary);
+  }
+
+  .tv-bar::after {
+    content: '';
+    order: -1;
     flex: none;
     width: 10px;
     height: 10px;
     border-radius: var(--radius-pill);
     border: var(--border-control) solid var(--line);
-    background: var(--secondary);
+    background: var(--tertiary);
+    box-shadow: 0 0 0 3px var(--tertiary-soft);
   }
 
   .tv-window.dragging .tv-bar,
@@ -194,12 +225,12 @@
     background: var(--tertiary);
   }
 
-  /* Cute curved tabletop TV feet */
+  /* Subtle cute tabletop TV feet matching Settings TV */
   .tv-stand {
-    width: 56%;
-    height: 9px;
-    border-left: 26px solid var(--line);
-    border-right: 26px solid var(--line);
+    width: calc(100% - 88px);
+    height: 8px;
+    border-left: 28px solid var(--line);
+    border-right: 28px solid var(--line);
     border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   }
 
@@ -378,6 +409,12 @@
     z-index: var(--z-stage);
   }
 
+  body.tool-open .positional-controls,
+  body.tool-open .imp-action-bar {
+    opacity: 0;
+    pointer-events: none;
+  }
+
   body.tool-open .map-dock,
   body.tool-open .imp-voice-pill {
     z-index: var(--z-stage);
@@ -417,6 +454,13 @@
     .tv-window,
     .imp-tool-tv {
       width: calc(100vw - 16px);
+    }
+
+    .tv-window::before,
+    .imp-tool-tv::before {
+      width: 84px;
+      height: 8px;
+      top: -8px;
     }
 
     .tv-resize,

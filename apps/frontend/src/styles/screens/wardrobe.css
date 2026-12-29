@@ -93,8 +93,21 @@
 
   .appearance-actions {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-2);
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.78fr) minmax(0, 1.15fr);
+    gap: 6px;
+  }
+
+  .appearance-actions button {
+    min-height: 36px;
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 12.5px;
+  }
+
+  .appearance-actions button svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
   }
 
   .wardrobe {
@@ -396,7 +409,7 @@
       max-width: 1380px;
       margin-inline: auto;
       display: grid;
-      grid-template-columns: clamp(240px, 22vw, 320px) minmax(0, 1fr);
+      grid-template-columns: clamp(276px, 24vw, 336px) minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr) auto;
       align-items: stretch;
       gap: clamp(16px, 4vh, 36px) clamp(18px, 2vw, 32px);
@@ -444,11 +457,17 @@
       padding: 6px 10px;
     }
 
-    .mirror-controls button,
+    .mirror-controls button {
+      min-height: 36px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+
     .appearance-actions button {
       min-height: 36px;
-      padding: 6px 8px;
-      font-size: 13px;
+      padding: 0 8px;
+      gap: 4px;
+      font-size: 12.5px;
     }
 
     .wardrobe {
@@ -563,8 +582,10 @@
 
     .picker-column .picker-fields input {
       min-height: 32px;
-      padding: 4px 2px;
+      height: 32px;
+      padding: 0 4px;
       font-size: 12px;
+      line-height: 1.2;
     }
   }
 

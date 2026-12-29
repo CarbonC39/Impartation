@@ -231,9 +231,10 @@
     text-shadow: none;
   }
 
-  .emote-compose-btn {
+  .compose .emote-compose-btn {
     width: 38px;
     min-width: 38px;
+    height: 38px;
     min-height: 38px;
     padding: 0;
     flex: none;
@@ -243,7 +244,13 @@
     text-shadow: none;
   }
 
-  .emote-compose-btn[aria-expanded="true"] {
+  .compose .emote-compose-btn svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+  }
+
+  .compose .emote-compose-btn[aria-expanded="true"] {
     background: var(--secondary);
     color: var(--secondary-ink);
   }
@@ -674,16 +681,32 @@
       left: auto;
       right: 10px;
       bottom: 10px;
-      width: var(--chat-width, min(244px, 60vw));
+      width: var(--chat-width, min(210px, calc(100vw - 180px)));
+      padding: 6px 10px;
     }
 
     .chat-messages,
     .chat-body > ol {
-      height: var(--chat-height, min(20vh, 150px));
+      margin: 4px 0;
+      height: var(--chat-height, min(14vh, 104px));
+    }
+
+    .compose {
+      gap: 4px;
     }
 
     .compose input {
+      min-width: 0;
+      flex: 1;
+      padding: 6px 10px;
       font-size: 16px;
+    }
+
+    .compose .emote-compose-btn {
+      width: 36px;
+      min-width: 36px;
+      height: 36px;
+      min-height: 36px;
     }
 
     .compose .imp-send-label {
@@ -691,7 +714,9 @@
     }
 
     .compose button[type="submit"] {
-      padding: 0 12px;
+      min-width: 36px;
+      min-height: 36px;
+      padding: 0 10px;
     }
   }
 }
