@@ -11,7 +11,7 @@
   .interaction-panels {
     position: fixed;
     z-index: var(--z-hud-floating);
-    top: 68px;
+    top: 112px;
     left: 50%;
     transform: translateX(-50%);
     display: flex;

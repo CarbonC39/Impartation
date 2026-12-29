@@ -17,7 +17,9 @@
     background-image: radial-gradient(var(--bg-dot) 1.6px, transparent 1.6px);
     background-size: 20px 20px;
     color: var(--ink);
-    transition: opacity 0.2s ease;
+    opacity: 1;
+    will-change: opacity;
+    transition: opacity 0.22s ease-out;
   }
 
   .imp-boot-loader.is-leaving {

@@ -3,8 +3,80 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='9' fill='%23826eb8' stroke='%237e6e9c' stroke-width='2.5'/%3E%3Cpath d='M14.5 7.5 Q15.2 15.8 23.5 16.5 Q15.2 17.2 14.5 25.5 Q13.8 17.2 5.5 16.5 Q13.8 15.8 14.5 7.5 Z' fill='%23fffdf9'/%3E%3Cpath d='M23 5.5 Q23.4 8.6 26.5 9 Q23.4 9.4 23 12.5 Q22.6 9.4 19.5 9 Q22.6 8.6 23 5.5 Z' fill='%23e296b2'/%3E%3C/svg%3E" />
     <title>Impartation</title>
+    <script>
+      try {
+        var t = localStorage.getItem('virtual-workspace-theme');
+        if (t === 'lavender') t = 'lilac';
+        if (t === 'lilac' || t === 'mint' || t === 'night') {
+          document.documentElement.dataset.theme = t;
+        }
+      } catch {}
+    </script>
+    <style id="boot-critical">
+      #boot-loader {
+        position: fixed;
+        inset: 0;
+        z-index: var(--z-loader, 9999);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background-color: var(--bg, #f6f1fa);
+        color: var(--ink, #463a5c);
+        font-family: system-ui, sans-serif;
+        opacity: 1;
+        transition: opacity 0.22s ease-out;
+      }
+      [data-theme="mint"] #boot-loader {
+        background-color: var(--bg, #eff7f3);
+        color: var(--ink, #31483f);
+      }
+      [data-theme="night"] #boot-loader {
+        background-color: var(--bg, #1e1a29);
+        color: var(--ink, #f4effc);
+      }
+      #boot-loader[hidden] {
+        display: none !important;
+      }
+      #boot-loader.is-leaving {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .imp-boot-dots {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .imp-boot-dots span {
+        width: 14px;
+        height: 14px;
+        border-radius: 999px;
+        border: 2px solid var(--line, #7e6e9c);
+        background: var(--primary, #826eb8);
+        animation: imp-boot-bounce 0.9s ease-in-out infinite;
+      }
+      .imp-boot-dots span:nth-child(2) {
+        background: var(--secondary, #e296b2);
+        animation-delay: 0.14s;
+      }
+      .imp-boot-dots span:nth-child(3) {
+        background: var(--tertiary, #6ca699);
+        animation-delay: 0.28s;
+      }
+      .imp-boot-text {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+      }
+      @keyframes imp-boot-bounce {
+        0%, 100% { transform: translateY(0); }
+        45% { transform: translateY(-9px); }
+      }
+    </style>
     <link rel="stylesheet" href="/api/custom.css" />
   </head>
   <body class="login-route">
@@ -332,6 +404,8 @@
               <svg class="imp-icon icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
             </button>
           </div>
+          <section id="voice-volume-popover" class="imp-voice-popover" aria-label="快捷音量调节" hidden></section>
+          <section id="voice-mic-popover" class="imp-voice-popover" aria-label="快捷麦克风选择" hidden></section>
 
           <div id="map-layout" class="map-layout">
             <div class="map-stage">
@@ -461,6 +535,42 @@
 
     <dialog id="settings-panel" class="imp-tv-modal imp-settings-tv" aria-labelledby="settings-title">
       <div class="imp-tv-body">
+        <aside class="imp-tv-panel">
+          <div class="imp-tv-brand">
+            <span class="imp-tv-brand-label">设置</span>
+            <span class="imp-tv-led" aria-hidden="true"></span>
+          </div>
+          <div class="imp-tv-channels" role="tablist" aria-label="设置分类">
+            <button id="settings-tab-theme" class="imp-tv-channel" type="button" role="tab" aria-selected="true" aria-controls="settings-panel-theme" data-settings-tab="theme">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+              <span>外观主题</span>
+              <span class="imp-tv-channel-num">01</span>
+            </button>
+            <button id="settings-tab-display" class="imp-tv-channel" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-display" data-settings-tab="display">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+              <span>显示与界面</span>
+              <span class="imp-tv-channel-num">02</span>
+            </button>
+            <button id="settings-tab-audio" class="imp-tv-channel" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-audio" data-settings-tab="audio">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg>
+              <span>音频与语音</span>
+              <span class="imp-tv-channel-num">03</span>
+            </button>
+            <button id="settings-tab-alerts" class="imp-tv-channel" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-alerts" data-settings-tab="alerts">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+              <span>提醒与暂离</span>
+              <span class="imp-tv-channel-num">04</span>
+            </button>
+          </div>
+          <div class="imp-tv-speaker" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="imp-tv-panel-footer">
+            <button id="settings-close" class="imp-tv-power" type="button" aria-label="关闭设置">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              <span class="imp-tv-power-label">关闭</span>
+            </button>
+          </div>
+        </aside>
+
         <div class="imp-tv-screen">
           <div class="imp-tv-screen-head">
             <h2 id="settings-title">外观主题</h2>
@@ -574,45 +684,6 @@
             </section>
           </div>
         </div>
-
-        <aside class="imp-tv-panel">
-          <div class="imp-tv-brand">
-            <span class="imp-tv-brand-label">
-              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="15" x="2" y="7" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg>
-              <span>TV</span>
-            </span>
-            <span class="imp-tv-led" aria-hidden="true"></span>
-          </div>
-          <div class="imp-tv-channels" role="tablist" aria-label="设置分类">
-            <button id="settings-tab-theme" class="imp-tv-channel" type="button" role="tab" aria-selected="true" aria-controls="settings-panel-theme" data-settings-tab="theme">
-              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-              <span>外观主题</span>
-              <span class="imp-tv-channel-num">01</span>
-            </button>
-            <button id="settings-tab-display" class="imp-tv-channel" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-display" data-settings-tab="display">
-              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
-              <span>显示与界面</span>
-              <span class="imp-tv-channel-num">02</span>
-            </button>
-            <button id="settings-tab-audio" class="imp-tv-channel" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-audio" data-settings-tab="audio">
-              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg>
-              <span>音频与语音</span>
-              <span class="imp-tv-channel-num">03</span>
-            </button>
-            <button id="settings-tab-alerts" class="imp-tv-channel" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-alerts" data-settings-tab="alerts">
-              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
-              <span>提醒与暂离</span>
-              <span class="imp-tv-channel-num">04</span>
-            </button>
-          </div>
-          <div class="imp-tv-speaker" aria-hidden="true"><span></span><span></span><span></span></div>
-          <div class="imp-tv-panel-footer">
-            <button id="settings-close" class="imp-tv-power" type="button" aria-label="关闭设置">
-              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-              <span class="imp-tv-power-label">关闭</span>
-            </button>
-          </div>
-        </aside>
       </div>
     </dialog>
 

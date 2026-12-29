@@ -17,17 +17,8 @@ export function hideBootLoader(loader: HTMLElement | null = document.getElementB
     return;
   }
 
-  const finish = () => {
-    loader.removeEventListener('transitionend', onTransitionEnd);
-    window.clearTimeout(timer);
-    loader.classList.remove('is-leaving');
-    loader.dataset.state = 'hidden';
-    loader.hidden = true;
-    loader.setAttribute('aria-hidden', 'true');
-  };
-
-  const onTransitionEnd = (event: TransitionEvent) => {
-    if (event.target === loader) finish();
+  const removeCriticalStyle = () => {
+    document.getElementById('boot-critical')?.remove();
   };
 
   if (prefersReducedMotion()) {
@@ -35,14 +26,42 @@ export function hideBootLoader(loader: HTMLElement | null = document.getElementB
     loader.dataset.state = 'hidden';
     loader.hidden = true;
     loader.setAttribute('aria-hidden', 'true');
+    removeCriticalStyle();
     return;
   }
 
   loader.dataset.state = 'hiding';
   loader.setAttribute('aria-hidden', 'true');
-  loader.classList.add('is-leaving');
-  loader.addEventListener('transitionend', onTransitionEnd);
-  const timer = window.setTimeout(finish, FADE_DURATION_MS);
+
+  let timer: number | undefined;
+
+  const finish = () => {
+    loader.removeEventListener('transitionend', onTransitionEnd);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timer = undefined;
+    }
+    loader.classList.remove('is-leaving');
+    loader.dataset.state = 'hidden';
+    loader.hidden = true;
+    loader.setAttribute('aria-hidden', 'true');
+    removeCriticalStyle();
+  };
+
+  const onTransitionEnd = (event: TransitionEvent) => {
+    if (event.target === loader && event.propertyName === 'opacity') finish();
+  };
+
+  const startFade = () => {
+    if (loader.dataset.state !== 'hiding') return;
+    loader.addEventListener('transitionend', onTransitionEnd);
+    loader.classList.add('is-leaving');
+    timer = window.setTimeout(finish, FADE_DURATION_MS + 60);
+  };
+
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(startFade);
+  });
 }
 
 /**

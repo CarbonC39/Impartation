@@ -26,12 +26,13 @@ import { ProximityVoice } from './voice';
 import { TouchPad } from './touchPad';
 import { LayoutEditor } from './layoutEditor';
 import { ChatLayout } from './chatLayout';
-import { fillMicrophoneSelect, preferredMicrophone } from './microphone';
+import { fillMicrophoneSelect, preferredMicrophone, setPreferredMicrophone } from './microphone';
 import { createIcon } from './ui/icons';
 import { createMapLoader, hideBootLoader, renderSpaceSkeletons } from './ui/loadingOverlay';
 import { mountSettingsModal } from './ui/settingsModal';
 import { mountLobbyVoice, type VoicePlan } from './ui/lobbyVoice';
 import { mountQuickOutfits } from './ui/quickOutfits';
+import { mountVoiceQuickMenus } from './ui/voiceQuickMenu';
 import { automaticCameraZoom, CAMERA_ZOOM_STEP, cameraZoomPreference, formatCameraZoom, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, setCameraZoomPreference } from './cameraZoom';
 import { setRangeFill } from './range';
 import { leaveConnection, watchConnection, type ConnectionState } from './connection';
@@ -116,7 +117,7 @@ function renderAudioControls(state: AudioMixerState) {
   const label = on ? '关闭声音' : '开启声音';
   soundToggle.setAttribute('aria-pressed', String(on));
   soundToggle.setAttribute('aria-label', label);
-  soundToggle.title = label;
+  soundToggle.title = `${label}（右键或长按调音量）`;
   syncVolumeSlider(volumeMasterInput, volumeMasterValue, state.master);
   syncVolumeSlider(volumeVoiceInput, volumeVoiceValue, state.voice);
   syncVolumeSlider(volumeMusicInput, volumeMusicValue, state.music);
@@ -169,6 +170,7 @@ function setZenMode(enabled: boolean) {
     resetTargeting();
     emotePicker.close();
     emoteAutocomplete.close();
+    voiceQuickMenus.close();
     settingsModal.close();
     mapNavigationPanel.hidden = true;
     mapNavigationToggle.setAttribute('aria-expanded', 'false');
@@ -199,6 +201,7 @@ const lobbyVoice = mountLobbyVoice({
 });
 function refreshVoiceDevices() {
   void fillMicrophoneSelect(voiceDevice, voice?.deviceId || preferredMicrophone());
+  voiceQuickMenus.refresh();
   if (!isMapOpen() && !spaceEnterPending && connectionState !== 'connecting' && !pendingJoinStream) lobbyVoice.sync();
 }
 navigator.mediaDevices?.addEventListener?.('devicechange', refreshVoiceDevices);
@@ -407,6 +410,7 @@ const settingsModal = mountSettingsModal({
   onOpen: () => {
     emotePicker.close();
     emoteAutocomplete.close();
+    voiceQuickMenus.close();
     mapNavigationPanel.hidden = true;
     mapNavigationToggle.setAttribute('aria-expanded', 'false');
     lobbyVoice.stopPreview();
@@ -465,6 +469,7 @@ function showScreen(id: string) {
     closeInteractionSurfaces();
     emotePicker.close();
     emoteAutocomplete.close();
+    voiceQuickMenus.close();
     emoteBubbles.clearAll();
     toolWindow.close();
     toolStage.hide();
@@ -1086,6 +1091,7 @@ const toolWindow = new ToolWindow({
   onOpen: () => {
     emotePicker.close();
     emoteAutocomplete.close();
+    voiceQuickMenus.close();
     worldPrompts.clearWhisper();
     syncWorldPromptVisibility();
   },
@@ -1095,6 +1101,7 @@ const toolWindow = new ToolWindow({
 });
 const surfaceHost = new SurfaceHost(element('interaction-window-host'), document.querySelector<HTMLElement>('.map-topbar')!, () => {
   closeInteractionPanels();
+  voiceQuickMenus.close();
   const player = room?.state?.players.get(room.sessionId);
   surfaceAudience = player && { mapId: player.mapId, areaId: player.privateAreaId };
 });
@@ -1129,6 +1136,7 @@ const emotePicker = new EmotePickerController({
   },
   onOpen: () => {
     emoteAutocomplete.close();
+    voiceQuickMenus.close();
     mapNavigationPanel.hidden = true;
     mapNavigationToggle.setAttribute('aria-expanded', 'false');
   },
@@ -1138,6 +1146,32 @@ const emotePicker = new EmotePickerController({
   focusInput: () => {
     if (!messageInput.disabled) messageInput.focus();
     else sceneHost.getCanvas()?.focus();
+  },
+});
+const voiceQuickMenus = mountVoiceQuickMenus({
+  soundToggle,
+  voiceMic,
+  volumePopover: element('voice-volume-popover'),
+  micPopover: element('voice-mic-popover'),
+  audioMixer,
+  getCurrentDeviceId: () => voice?.deviceId || preferredMicrophone(),
+  isVoiceActive: () => Boolean(voice && !voiceDisconnect.hidden),
+  onSelectDevice: async deviceId => {
+    if (voice) await voice.setDevice(deviceId);
+    else setPreferredMicrophone(deviceId);
+    refreshVoiceDevices();
+  },
+  onDisconnect: () => {
+    voice?.disable();
+  },
+  onOpenAudioSettings: () => {
+    settingsModal.open('audio');
+  },
+  onOpen: () => {
+    emotePicker.close();
+    emoteAutocomplete.close();
+    mapNavigationPanel.hidden = true;
+    mapNavigationToggle.setAttribute('aria-expanded', 'false');
   },
 });
 setZenMode(zenMode);
@@ -1155,6 +1189,7 @@ const inputRouter = new InputRouter({
   closeAuxiliaryLayers: () => {
     if (emoteAutocomplete.close()) return true;
     if (emotePicker.close()) return true;
+    if (voiceQuickMenus.close()) return true;
     let closed = closeInteractionPanels();
     if (!closed && zenMode) {
       setZenMode(false);
@@ -1178,6 +1213,7 @@ mapNavigationToggle.addEventListener('click', () => {
   mapNavigationToggle.setAttribute('aria-expanded', String(!mapNavigationPanel.hidden));
   if (!mapNavigationPanel.hidden) {
     emotePicker.close();
+    voiceQuickMenus.close();
     renderMapNavigation();
   }
   mapNavigationToggle.blur();
@@ -1201,6 +1237,7 @@ function setConnectionState(value: ConnectionState, message: string, notify = fa
     mapLoader.hide();
     emotePicker.close();
     emoteAutocomplete.close();
+    voiceQuickMenus.close();
     toolWindow.close();
     toolStage.hide();
   }
@@ -1263,6 +1300,7 @@ function cleanup() {
   presenceFeed = undefined;
   emotePicker.close();
   emoteAutocomplete.close();
+  voiceQuickMenus.close();
   emoteBubbles.clearAll();
   toolWindow.close();
   toolStage.detachRoom();
