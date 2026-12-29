@@ -1,0 +1,416 @@
+import type Database from 'better-sqlite3';
+import {
+  areasOverlap, canReceive, currentZones, PLUGIN_MAX_EVENT_BYTES, PLUGIN_MAX_REQUEST_BYTES, pluginRequestSchema,
+  type Player, type PluginEventMessage, type PluginRequest, type PluginRequestContext, type PluginResponse,
+  type PluginStageParticipant, type PluginTimerHandle, type RegisteredMap, type ServerPluginInstance, type SpaceState,
+  type WorldMap, type Zone,
+} from '@impartation/shared';
+import type { activeProfile } from '../identity.js';
+import type { SpaceClient } from '../interactions/context.js';
+import { createPluginKvStore, PluginKvError } from './kv.js';
+import type { LoadedPluginRegistry } from './loader.js';
+
+type RoomHostOptions = {
+  spaceId: string;
+  maps: Map<string, RegisteredMap>;
+  state: SpaceState;
+  clock: {
+    setTimeout(fn: () => void, ms: number): PluginTimerHandle;
+    setInterval(fn: () => void, ms: number): PluginTimerHandle;
+  };
+  database: Database.Database;
+  plugins: LoadedPluginRegistry;
+  authorize: (client: SpaceClient) => ReturnType<typeof activeProfile>;
+  getClient: (sessionId: string) => SpaceClient | undefined;
+  getConnectionGeneration: (sessionId: string) => number;
+};
+
+type CloseContext = Omit<PluginRequestContext, 'assertStillValid'>;
+type Subscription = {
+  pluginId: string;
+  mapId: string;
+  zoneId: string;
+  resourceId: string;
+  privateAreaId: string;
+  connectionGen: number;
+  subscribedAt: number;
+  closeContext?: CloseContext;
+};
+type AudienceScope = Pick<Subscription, 'pluginId' | 'mapId' | 'resourceId' | 'privateAreaId'>;
+type CachedCommand = { response: Promise<PluginResponse>; expiresAt: number };
+type RevisionScope = { spaceId: string; pluginId: string; resourceId: string };
+
+const COMMAND_TTL_MS = 60_000;
+const MAX_CACHED_COMMANDS = 64;
+const COMMANDS_PER_SECOND = 5;
+const fail = (code: string, message: string): PluginResponse => ({ ok: false, code, message });
+const staleContext = () => fail('STALE_CONTEXT', '状态已变更，请重试');
+const rateLimited = () => fail('RATE_LIMITED', '操作过快，请稍后重试');
+const staleWrite = () => new PluginKvError('STALE_WRITE', '操作已过期：角色已离开区域或连接状态已变化');
+
+function zonePrivateAreaId(world: WorldMap, zone: Zone): string {
+  return world.zones.find(area => area.kind === 'privateArea' && areasOverlap(area, zone))?.id ?? '';
+}
+
+function jsonWithinLimit(value: unknown, maxBytes: number): boolean {
+  try {
+    const json = JSON.stringify(value);
+    return json !== undefined && Buffer.byteLength(json, 'utf8') <= maxBytes;
+  } catch {
+    return false;
+  }
+}
+
+function safelyRun(callback: () => void | Promise<void>) {
+  try {
+    void Promise.resolve(callback()).catch(() => {});
+  } catch {
+    // Plugin lifecycle callbacks must leave the rest of the room running.
+  }
+}
+
+export class PluginRoomHost {
+  private readonly instances = new Map<string, ServerPluginInstance>();
+  private readonly timers = new Set<PluginTimerHandle>();
+  private readonly subscriptions = new Map<string, Map<string, Subscription>>();
+  private readonly revisions = new Map<string, number>();
+  private readonly commands = new Map<string, Map<string, CachedCommand>>();
+  private readonly commandTimes = new Map<string, number[]>();
+  private readonly readRevision;
+  private readonly saveRevision;
+  private readonly readRole;
+  private disposed = false;
+
+  constructor(private readonly options: RoomHostOptions) {
+    this.readRole = options.database.prepare<[string], { role: Player['role'] }>('SELECT role FROM profiles WHERE user_id = ?');
+    this.readRevision = options.database.prepare<RevisionScope, { revision: number }>(`
+      SELECT max(
+        coalesce((SELECT max(revision) FROM plugin_kv
+          WHERE space_id = @spaceId AND plugin_id = @pluginId AND resource_id = @resourceId), 0),
+        coalesce((SELECT revision FROM plugin_resource_revisions
+          WHERE space_id = @spaceId AND plugin_id = @pluginId AND resource_id = @resourceId), 0)
+      ) AS revision
+    `);
+    this.saveRevision = options.database.prepare<RevisionScope & { revision: number }>(`
+      INSERT INTO plugin_resource_revisions (space_id, plugin_id, resource_id, revision)
+      VALUES (@spaceId, @pluginId, @resourceId, @revision)
+      ON CONFLICT (space_id, plugin_id, resource_id) DO UPDATE SET revision = excluded.revision
+    `);
+  }
+
+  initialize() {
+    const { spaceId, plugins, database } = this.options;
+    try {
+      for (const [pluginId, plugin] of plugins.plugins) {
+        if (!plugin.server) continue;
+        const kv = createPluginKvStore(database, { spaceId, pluginId, beforeWrite: () => {
+          if (this.disposed) throw staleWrite();
+        } });
+        this.instances.set(pluginId, plugin.server.create({
+          spaceId, pluginId, kv, config: plugin.config,
+          setTimeout: (fn, ms) => this.addTimer('setTimeout', fn, ms),
+          setInterval: (fn, ms) => this.addTimer('setInterval', fn, ms),
+        }));
+      }
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  private addTimer(kind: 'setTimeout' | 'setInterval', callback: () => void, ms: number): PluginTimerHandle {
+    if (this.disposed) return { clear() {} };
+    const timer = this.options.clock[kind](() => {
+      if (this.disposed) return;
+      if (kind === 'setTimeout') this.timers.delete(handle);
+      safelyRun(callback);
+    }, ms);
+    const handle = { clear: () => { this.timers.delete(handle); timer.clear(); } };
+    this.timers.add(handle);
+    return handle;
+  }
+
+  private revision(pluginId: string, resourceId: string, advance = false): number {
+    const id = resourceId.trim();
+    if (!id || id.length > 128) throw new PluginKvError('INVALID_KEY', 'Resource ID must have 1 to 128 characters after trimming');
+    const key = JSON.stringify([pluginId, id]);
+    const scope = { spaceId: this.options.spaceId, pluginId, resourceId: id };
+    const revision = this.revisions.get(key) ?? this.readRevision.get(scope)!.revision;
+    if (advance) this.saveRevision.run({ ...scope, revision: revision + 1 });
+    const current = advance ? revision + 1 : revision;
+    this.revisions.set(key, current);
+    return current;
+  }
+
+  private isSubscriptionActive(sessionId: string, sub: Subscription, player: Player | undefined): player is Player {
+    const { getConnectionGeneration, maps, plugins } = this.options;
+    if (!player?.connected || getConnectionGeneration(sessionId) !== sub.connectionGen ||
+        player.mapId !== sub.mapId || player.privateAreaId !== sub.privateAreaId) return false;
+    const map = maps.get(sub.mapId);
+    return map !== undefined && currentZones(map.world, player).some(zone =>
+      zone.id === sub.zoneId && zone.resourceId === sub.resourceId &&
+      plugins.zoneKindToPlugin.get(zone.kind)?.manifest.id === sub.pluginId);
+  }
+
+  syncPlayerSubscriptions(sessionId: string) {
+    const subscriptions = this.subscriptions.get(sessionId);
+    if (!subscriptions) return;
+    const player = this.options.state.players.get(sessionId);
+    for (const [key, sub] of subscriptions) {
+      if (!this.isSubscriptionActive(sessionId, sub, player)) this.closeSubscription(sessionId, key);
+    }
+  }
+
+  private closeSubscription(sessionId: string, key: string) {
+    const subscriptions = this.subscriptions.get(sessionId);
+    const sub = subscriptions?.get(key);
+    if (!sub || !subscriptions) return;
+    subscriptions.delete(key);
+    if (!subscriptions.size) this.subscriptions.delete(sessionId);
+    const context = sub.closeContext;
+    if (context) safelyRun(() => this.instances.get(sub.pluginId)?.onClose?.(context));
+  }
+
+  releasePlayer(sessionId: string) {
+    for (const key of this.subscriptions.get(sessionId)?.keys() ?? []) this.closeSubscription(sessionId, key);
+    this.commands.delete(sessionId);
+    this.commandTimes.delete(sessionId);
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const sessionId of this.subscriptions.keys()) this.releasePlayer(sessionId);
+    for (const timer of this.timers) safelyRun(() => timer.clear());
+    for (const instance of this.instances.values()) safelyRun(() => instance.dispose?.());
+    this.instances.clear();
+    this.commands.clear();
+    this.commandTimes.clear();
+    this.revisions.clear();
+  }
+
+  private *audience(scope: AudienceScope) {
+    for (const [sessionId, subscriptions] of this.subscriptions) {
+      const listener = this.options.state.players.get(sessionId);
+      if (!listener || !canReceive(scope, listener)) continue;
+      const client = this.options.getClient(sessionId);
+      if (!client) continue;
+      for (const sub of subscriptions.values()) {
+        if (sub.pluginId !== scope.pluginId || sub.mapId !== scope.mapId || sub.resourceId !== scope.resourceId ||
+            sub.privateAreaId !== scope.privateAreaId ||
+            !this.isSubscriptionActive(sessionId, sub, listener)) continue;
+        yield { sessionId, client, sub };
+      }
+    }
+  }
+
+  private participants(scope: AudienceScope): PluginStageParticipant[] {
+    const joined = new Map<string, number>();
+    for (const { sessionId, sub } of this.audience(scope)) {
+      joined.set(sessionId, Math.min(joined.get(sessionId) ?? sub.subscribedAt, sub.subscribedAt));
+    }
+    return [...joined].map(([sessionId, joinedAt]) => ({ sessionId, joinedAt }))
+      .sort((a, b) => a.joinedAt - b.joinedAt || a.sessionId.localeCompare(b.sessionId));
+  }
+
+  private broadcast(scope: AudienceScope, event: string, payload: unknown, revision: number) {
+    if (this.disposed) return;
+    for (const { client, sub } of this.audience(scope)) {
+      const message: PluginEventMessage = {
+        pluginId: sub.pluginId, mapId: sub.mapId, resourceId: sub.resourceId, zoneId: sub.zoneId, event, payload, revision,
+      };
+      if (jsonWithinLimit(message, PLUGIN_MAX_EVENT_BYTES)) client.send('plugin:event', message);
+    }
+  }
+
+  private broadcastMap(privateAreaId: string, message: PluginEventMessage) {
+    if (!jsonWithinLimit(message, PLUGIN_MAX_EVENT_BYTES)) return;
+    const { mapId } = message;
+    for (const [sessionId, listener] of this.options.state.players) {
+      if (listener.connected && listener.mapId === mapId && canReceive({ mapId, privateAreaId }, listener)) {
+        this.options.getClient(sessionId)?.send('plugin:event', message);
+      }
+    }
+  }
+
+  async handleRequest(client: SpaceClient, raw: unknown): Promise<PluginResponse> {
+    if (!jsonWithinLimit(raw, PLUGIN_MAX_REQUEST_BYTES)) return fail('PAYLOAD_TOO_LARGE', '请求体积超过 2 KiB 限制');
+    const parsed = pluginRequestSchema.safeParse(raw);
+    if (!parsed.success) return fail('BAD_REQUEST', '插件请求参数无效');
+
+    const req = parsed.data;
+    const { sessionId } = client;
+    const { authorize, getConnectionGeneration, maps, plugins, state } = this.options;
+    const plugin = plugins.plugins.get(req.pluginId);
+    const instance = this.instances.get(req.pluginId);
+    if (!plugin?.server || !instance) return fail('UNKNOWN_PLUGIN', '插件未启用或不支持服务端请求');
+
+    const expectedGen = getConnectionGeneration(sessionId);
+    const profile = await authorize(client).catch(() => undefined);
+    if (!profile || this.disposed || getConnectionGeneration(sessionId) !== expectedGen) {
+      return fail('UNAUTHORIZED', '登录状态已失效');
+    }
+
+    const player = state.players.get(sessionId);
+    const map = player && maps.get(player.mapId);
+    const isOriginalConnection = () => !this.disposed &&
+      getConnectionGeneration(sessionId) === expectedGen && state.players.get(sessionId) === player;
+    if (req.op === 'mapState') {
+      if (!player?.connected || !map) return staleContext();
+      const { id: mapId, world } = map;
+      const { privateAreaId } = player;
+      const { role } = profile;
+      const zones = world.zones.filter(zone => plugin.manifest.zoneKinds.includes(zone.kind) &&
+        canReceive({ mapId, privateAreaId: zonePrivateAreaId(world, zone) }, player));
+      const kv = createPluginKvStore(this.options.database, {
+        spaceId: this.options.spaceId, pluginId: req.pluginId,
+        beforeWrite: () => { throw new PluginKvError('READ_ONLY', '地图状态请求只能读取数据'); },
+      });
+      try {
+        const data = await instance.onMapState?.({
+          spaceId: this.options.spaceId, pluginId: req.pluginId, mapId, zones, kv,
+          actor: { sessionId, userId: profile.id, name: profile.name, role, mapId, privateAreaId },
+        });
+        if (!isOriginalConnection() || !player.connected || player.mapId !== mapId ||
+            player.privateAreaId !== privateAreaId || player.role !== role ||
+            this.readRole.get(player.userId)?.role !== role) return staleContext();
+        return { ok: true, mapId, data };
+      } catch (error) {
+        return error instanceof PluginKvError
+          ? fail(error.code, error.message)
+          : fail('PLUGIN_ERROR', '插件执行失败');
+      }
+    }
+
+    const subKey = (mapId: string) => `${req.pluginId}\0${mapId}\0${req.zoneId}`;
+    if (req.op === 'close') {
+      const subscriptions = this.subscriptions.get(sessionId);
+      const currentKey = player && subKey(player.mapId);
+      const key = currentKey && subscriptions?.has(currentKey) ? currentKey :
+        [...(subscriptions?.entries() ?? [])].find(([, sub]) => sub.pluginId === req.pluginId && sub.zoneId === req.zoneId)?.[0];
+      if (key) this.closeSubscription(sessionId, key);
+      return { ok: true };
+    }
+
+    const zone = map && currentZones(map.world, player).find(zone =>
+      zone.id === req.zoneId && plugin.manifest.zoneKinds.includes(zone.kind));
+    if (!player?.connected || !map || !zone) return fail('OUT_OF_ZONE', '请先走进对应功能区');
+
+    this.syncPlayerSubscriptions(sessionId);
+    const metadata = { mapId: map.id, zoneId: zone.id, resourceId: zone.resourceId };
+    if (req.op === 'command' && !instance.onCommand) {
+      return { ...fail('UNSUPPORTED_COMMAND', '插件不支持此操作'), ...metadata };
+    }
+    const key = subKey(map.id);
+    const scope = { pluginId: req.pluginId, mapId: map.id, resourceId: zone.resourceId };
+    const zoneAreaId = zonePrivateAreaId(map.world, zone);
+    const initialPrivateAreaId = player.privateAreaId;
+    const audience = { ...scope, privateAreaId: initialPrivateAreaId };
+    const dispatch = async (): Promise<PluginResponse> => {
+      if (!isOriginalConnection()) return staleContext();
+      const subscriptions = this.subscriptions.get(sessionId) ?? new Map<string, Subscription>();
+      const sub = subscriptions.get(key) ?? {
+        ...audience, zoneId: zone.id, connectionGen: expectedGen, subscribedAt: Date.now(),
+      };
+      subscriptions.set(key, sub);
+      this.subscriptions.set(sessionId, subscriptions);
+
+      const initialRole = profile.role;
+      let authorizationInvalidated = false;
+      const isStillValidSync = () => isOriginalConnection() && !authorizationInvalidated &&
+        this.subscriptions.get(sessionId)?.get(key) === sub &&
+        player.privateAreaId === initialPrivateAreaId && player.role === initialRole &&
+        this.isSubscriptionActive(sessionId, sub, player) &&
+        this.readRole.get(player.userId)?.role === initialRole;
+      const beforeWrite = () => { if (!isStillValidSync()) throw staleWrite(); };
+      const kv = createPluginKvStore(this.options.database, { spaceId: this.options.spaceId, pluginId: req.pluginId, beforeWrite });
+      const closeContext: CloseContext = {
+        ...scope, spaceId: this.options.spaceId, zone, kv,
+        actor: { sessionId, userId: profile.id, name: profile.name, role: initialRole, mapId: map.id, privateAreaId: sub.privateAreaId },
+        participants: () => this.participants(audience),
+        broadcast: (event, payload, revision) => this.broadcast(audience, event, payload, revision),
+        nextRevision: resourceId => { beforeWrite(); return this.revision(req.pluginId, resourceId, true); },
+      };
+      sub.closeContext = closeContext;
+      const closeCurrentSubscription = () => {
+        if (sub.closeContext === closeContext && this.subscriptions.get(sessionId)?.get(key) === sub) {
+          this.closeSubscription(sessionId, key);
+        }
+      };
+      const context: PluginRequestContext = {
+        ...closeContext,
+        broadcast: (event, payload, revision) => {
+          if (isStillValidSync()) closeContext.broadcast(event, payload, revision);
+        },
+        broadcastMap: (event, payload, revision) => {
+          if (isStillValidSync()) this.broadcastMap(zoneAreaId, { ...scope, zoneId: zone.id, event, payload, revision });
+        },
+        assertStillValid: async () => {
+          if (!isStillValidSync()) {
+            authorizationInvalidated = true;
+            return false;
+          }
+          const latest = await authorize(client).catch(() => undefined);
+          const valid = latest?.role === initialRole && isStillValidSync();
+          if (!valid) authorizationInvalidated = true;
+          return valid;
+        },
+      };
+
+      try {
+        if (!isStillValidSync()) {
+          closeCurrentSubscription();
+          return staleContext();
+        }
+        if (req.op === 'command') {
+          const result = await instance.onCommand?.(context, req.command!, req.payload, req.operationId);
+          return { ...(result ?? fail('UNSUPPORTED_COMMAND', '插件不支持此操作')), ...metadata };
+        }
+        const snapshot = req.op === 'resync'
+          ? await (instance.onResync ?? instance.onOpen)?.call(instance, context, req.sinceRevision)
+          : await instance.onOpen?.(context);
+        if (!isStillValidSync()) {
+          closeCurrentSubscription();
+          return staleContext();
+        }
+        const { revision, data } = snapshot ?? { revision: this.revision(req.pluginId, zone.resourceId), data: null };
+        return { ok: true, ...metadata, revision, data };
+      } catch (error) {
+        if (req.op !== 'command') closeCurrentSubscription();
+        return error instanceof PluginKvError
+          ? fail(error.code, error.message)
+          : fail('PLUGIN_ERROR', '插件执行失败');
+      }
+    };
+
+    return req.op === 'command' ? this.runCommand(sessionId, req, map.id, zone.resourceId, dispatch) : dispatch();
+  }
+
+  private runCommand(sessionId: string, req: PluginRequest, mapId: string, resourceId: string, dispatch: () => Promise<PluginResponse>) {
+    const now = performance.now();
+    const key = req.operationId && JSON.stringify([req.pluginId, mapId, resourceId, req.operationId]);
+    const cache = this.commands.get(sessionId) ?? new Map<string, CachedCommand>();
+    if (key) {
+      for (const [id, entry] of cache) if (entry.expiresAt <= now) cache.delete(id);
+      const cached = cache.get(key);
+      if (cached) return cached.response;
+    }
+    const recent = (this.commandTimes.get(sessionId) ?? []).filter(time => now - time < 1000);
+    if (recent.length >= COMMANDS_PER_SECOND) return rateLimited();
+    if (key && cache.size >= MAX_CACHED_COMMANDS) {
+      const completed = [...cache].find(([, entry]) => Number.isFinite(entry.expiresAt));
+      if (!completed) return rateLimited();
+      cache.delete(completed[0]);
+    }
+    this.commandTimes.set(sessionId, [...recent, now]);
+    if (!key) return dispatch();
+
+    // Share the same in-flight response as well as its completed result.
+    const entry: CachedCommand = { response: Promise.resolve().then(dispatch), expiresAt: Infinity };
+    cache.set(key, entry);
+    this.commands.set(sessionId, cache);
+    const completed = () => { entry.expiresAt = performance.now() + COMMAND_TTL_MS; };
+    void entry.response.then(completed, completed);
+    return entry.response;
+  }
+}

@@ -2,6 +2,10 @@
 
 Map interactions fall into two groups: built-in interactions whose state and rules are managed by Impartation, and `web` interactions that open an external webpage managed by its own service. This document explains their responsibilities and data scope. See [Tiled map authoring](tiled.en.md) and [external tool configuration](external-tools.en.md).
 
+When several targets overlap, press `Tab` on the map or use the cycle button to select one. Press `E` or click the caption to activate it. In chat, `Tab` returns focus to the map. Selecting a specific chair turns the character to its authored direction after the server checks reach, occupancy and the path to the seat. Generic sit actions still require matching the chair's direction to claim it.
+
+Built-in area panels can stay visible for 1.5 tiles after exit. The server still checks the exact interaction area on each request. Plugin sessions close immediately on exit. Entering Zen mode closes the active panel and disables interaction prompts.
+
 ## Built-in interactions
 
 | Interaction | Map type | Purpose | State scope |
@@ -9,7 +13,7 @@ Map interactions fall into two groups: built-in interactions whose state and rul
 | Board | `board` | Post and delete messages in a map area | Stored by Space and `resourceId`; maps in a Space can share it |
 | Shared Pomodoro | `pomodoro` | Shared 25-minute focus and 5-minute break timer | Shared by Space and `resourceId`; resets when the Space room is recreated |
 | Portal | `Portal` | Move between maps in one Space | Server validates destination map, spawn, and private-area access |
-| Private area | `privateArea` | Temporarily invite members and lock entry | Temporary within the Space room; not an account ACL |
+| Private area | `privateArea`, `privateAreaControl` | Active occupants invite members and lock or unlock entry from a matching control | Temporary within the Space room |
 | Wardrobe | `wardrobe` | Open the character appearance editor | Appearance is saved in the account profile |
 | Action and furniture selector | `action`, `variantSelector` | Perform a character action or switch linked furniture tiles | Current action and selection belong to map state in the room |
 | Attachment source | `attachment` | Let a character take an attachment from the map | Current attachment and unique-source occupancy belong to room state |
@@ -22,7 +26,7 @@ Board and Pomodoro operations require a valid account connection and presence in
 
 ## External services
 
-A map `web` interaction provides an external webpage entry. Each area maps its `resourceId` to a URL in `EXTERNAL_TOOLS`. Entering the area displays an entry; the page opens only after the player clicks it.
+A map `web` interaction is handled by the official `web` plugin (`plugins/web/`). Each area maps its `resourceId` to a URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area displays an in-world entry; the link card or embedded window opens only after the player triggers it. External TS plugins can extend additional zone kinds when explicitly listed in `ENABLED_PLUGINS` (see [plugins & extensions (zh-CN)](plugins.md)).
 
 | Example map resource ID | Example purpose | Service status |
 | --- | --- | --- |

@@ -1,13 +1,14 @@
 import Phaser from 'phaser';
 
 /**
- * Canvas-drawn text and status around a character: the nickname under the feet, and above the
- * head a speech bubble, typing dots and the speaking microphone. They are drawn in the same frame
- * as the character, so they never trail behind it while walking.
+ * Canvas-drawn text and status around a character: the nickname and optional away/focus badge
+ * under the feet, and above the head a speech bubble, typing dots and the speaking microphone.
+ * They are drawn in the same frame as the character, so they never trail behind it while walking.
  *
- * The status group is scaled by 1/zoom, so its children are laid out in screen pixels.
+ * The status groups are scaled by 1/zoom, so their children are laid out in screen pixels.
  */
 export const MIC_TEXTURE = 'speaking-mic';
+
 // Material Symbols "mic" (filled), Apache License 2.0, https://fonts.google.com/icons
 const MIC_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path fill="#ffffff" fill-opacity="0.85" d="M480-400q-50 0-85-35t-35-85v-240q0-50 35-85t85-35q50 0 85 35t35 85v240q0 50-35 85t-85 35Zm-40 280v-123q-104-14-172-93t-68-184h80q0 83 58.5 141.5T480-320q83 0 141.5-58.5T680-520h80q0 105-68 184t-172 93v123h-80Z"/></svg>';
 
@@ -24,9 +25,10 @@ const TYPING_HEIGHT = 16;
 const GAP = 4;
 
 export function preloadStatusTextures(scene: Phaser.Scene) {
-  // Rasterised large and filtered smoothly, so the icon stays clean when scaled down.
+  // Rasterised large and filtered smoothly, so the mic stays clean when scaled down.
   scene.load.svg(MIC_TEXTURE, `data:image/svg+xml;base64,${btoa(MIC_SVG)}`, { width: 64, height: 64 });
 }
+
 export function prepareStatusTextures(scene: Phaser.Scene) {
   scene.textures.get(MIC_TEXTURE).setFilter(Phaser.Textures.FilterMode.LINEAR);
 }
@@ -34,6 +36,7 @@ export function prepareStatusTextures(scene: Phaser.Scene) {
 export type StatusState = {
   name: string; nameVisible: boolean; connected: boolean;
   bubble?: string; typing: boolean; speaking: boolean;
+  away?: boolean; focus?: boolean;
 };
 
 export class CharacterStatus {
@@ -68,7 +71,9 @@ export class CharacterStatus {
 
   /** `x`/`footY`/`headY` are world coordinates; `time` drives the small animations. */
   update(x: number, footY: number, headY: number, state: StatusState, time: number, depth: number) {
-    if (this.label.text !== state.name) this.label.setText(state.name);
+    const badge = state.connected ? (state.focus ? '🔕 ' : state.away ? '🌙 ' : '') : '';
+    const text = `${badge}${state.name}`;
+    if (this.label.text !== text) this.label.setText(text);
     this.label.setVisible(state.nameVisible).setAlpha(state.connected ? 1 : 0.5).setPosition(x, footY).setDepth(depth);
 
     const bubble = state.bubble ?? '';

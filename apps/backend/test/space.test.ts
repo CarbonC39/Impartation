@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { before, after, beforeEach, describe, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
@@ -7,22 +8,43 @@ import { Client, type Room } from '@colyseus/sdk';
 import { matchMaker } from '@colyseus/core';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRoomWorldFixture } from './world-fixture.js';
-import { CHARACTER_ACTION_NAMES, DEFAULT_APPEARANCE, type Zone } from '@impartation/shared';
+import { CHARACTER_ACTION_NAMES, CHAT_COOLDOWN_MS, DEFAULT_APPEARANCE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, occupancySchema, type PluginEventMessage } from '@impartation/shared';
 
 process.env.DATABASE_PATH = ':memory:';
-const fixture = createRoomWorldFixture();
-process.env.MAP_REGISTRY_PATH = fixture.registryPath;
-process.env.EXTERNAL_TOOLS = JSON.stringify({
-  'shared-canvas': { url: 'https://board.example/boards/workspace' },
+const fixture = createRoomWorldFixture({
+  otherMaxClients: 1,
+  extraZones: [
+    { id: 12, name: 'timer-default-reference', class: 'pomodoro', x: 580, y: 330, width: 40, height: 40,
+      properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' }] },
+    { id: 13, name: 'timer-focus', class: 'pomodoro', x: 624, y: 330, width: 40, height: 40,
+      properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' },
+        { name: 'focusMinutes', type: 'float', value: 12 }] },
+    { id: 14, name: 'timer-break', class: 'pomodoro', x: 668, y: 330, width: 40, height: 40,
+      properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' },
+        { name: 'focusMinutes', type: 'float', value: 15 }, { name: 'breakMinutes', type: 'float', value: 3 }] },
+    { id: 15, name: 'private-room', class: 'privateArea', x: 580, y: 410, width: 80, height: 60 },
+  ],
 });
+process.env.WORLD_DIR = fixture.directory;
+process.env.SPACE_MAX_CLIENTS = '32';
+process.env.RECONNECTION_SECONDS = '25';
+process.env.PRIVATE_AREA_IDLE_SECONDS = '12';
+process.env.AWAY_BLUR_DELAY_MS = '5000';
+process.env.AWAY_IDLE_SECONDS = '0';
+const webConfigDir = join(fixture.directory, 'plugins', 'web');
+mkdirSync(webConfigDir, { recursive: true });
+writeFileSync(join(webConfigDir, 'config.json'), JSON.stringify({
+  'shared-canvas': { url: 'https://board.example/boards/workspace', mode: 'embed' },
+}));
 process.env.VOICE_MAX_PEERS = '1';
 process.env.VOICE_TURN_URLS = 'turn:turn.example.test:3478,turns:turn.example.test:5349';
 process.env.VOICE_TURN_SHARED_SECRET = 'test-turn-shared-secret-with-at-least-32-chars';
 const { server } = await import('../src/app.config.js');
 const { db } = await import('../src/db.js');
 const { setRole } = await import('../src/identity.js');
+const { worlds } = await import('../src/world.js');
 const endpoint = 'http://127.0.0.1:2568';
 async function createIdentity() {
   const response = await fetch(endpoint + '/api/register', { method: 'POST', headers: { Origin: endpoint, 'Content-Type': 'application/json' },
@@ -77,6 +99,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     }
     const room = await sdk(identityCookie).joinOrCreate('space', { name, avatar, spaceId });
     room.onMessage('chat', () => {});
+    room.onMessage('plugin:event', () => {});
     room.onError(() => {});
     room.reconnection.minUptime = 0;
     connections.push(room);
@@ -89,7 +112,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(response.headers.getSetCookie(), []);
     assert.deepEqual(await response.json(), [
-      { resourceId: 'shared-canvas', url: 'https://board.example/boards/workspace' },
+      { resourceId: 'shared-canvas', url: 'https://board.example/boards/workspace', mode: 'embed' },
     ]);
   });
   test('voice config is public and includes bounded proximity and ICE settings', async () => {
@@ -98,6 +121,12 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await response.json(), { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
       connectRadius: 320, disconnectRadius: 384, maxPeers: 1, scanIntervalMs: 1000 });
+  });
+  test('client config publishes the configured away defaults and shared chat cooldown', async () => {
+    const response = await fetch(endpoint + '/api/client-config');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), { away: { blurDelayMs: 5000, idleMs: 0 }, chat: { cooldownMs: CHAT_COOLDOWN_MS } });
   });
   test('TURN credentials require an active login and are short-lived coturn REST credentials', async () => {
     const unauthenticated = await fetch(endpoint + '/api/voice-credentials');
@@ -358,7 +387,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     assert.equal((await alice.request('activateAction', { action: 'sit', animated: false })).ok, false);
     assert.equal(player.action, 'none');
     assert.equal(authoritative.state.worldObjects.get('lobby')?.objects.get('lobby-seat-1')?.occupiedBy, '');
-    assert.equal(await left, 4003);
+    assert.equal(await left, SPACE_IDENTITY_EXPIRED_CLOSE_CODE);
   });
   test('chat is broadcast as text with server identity, bounded length, and rate limiting', async () => {
     const alice = await join('Alice');
@@ -367,13 +396,12 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     bob.onMessage('chat', message => {
       received.push(message.text); assert.equal(message.name, 'Alice'); assert.equal(message.sessionId, alice.sessionId);
     });
-    alice.send('chat', { text: ' <b>hello</b> ' });
+    assert.deepEqual(await alice.request('chat', { text: ' <b>hello</b> ' }), { ok: true, message: '' });
     await until(() => received.length === 1);
     assert.equal(received[0], '<b>hello</b>');
-    alice.send('chat', { text: 'too fast' });
-    await delay(100);
+    assert.deepEqual(await alice.request('chat', { text: 'too fast' }), { ok: false, message: '发送太快了，请稍后再试' });
     assert.equal(received.length, 1);
-    await delay(500);
+    await delay(CHAT_COOLDOWN_MS);
     alice.send('chat', { text: 'after cooldown' });
     await until(() => received.length === 2);
     assert.equal(received[1], 'after cooldown');
@@ -402,28 +430,27 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const bob = await join('Bob');
     const authoritative = harness.getRoomById<SpaceRoom>(alice.roomId);
     const player = authoritative.state.players.get(alice.sessionId)!;
-    const seen = () => bob.state.players.get(alice.sessionId)?.webToolZone;
-    alice.send('webTool', { open: true });
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(seen(), '', 'outside a web zone the request is ignored');
-    const zone = (authoritative as unknown as { maps: Map<string, { world: { zones: Zone[] } }> })
-      .maps.get(player.mapId)!.world.zones.find(item => item.kind === 'web')!;
-    player.x = zone.x + zone.width / 2; player.y = zone.y + zone.height / 2; player.zoneId = zone.id;
-    alice.send('webTool', { open: true });
-    await until(() => seen() === zone.id);
-    const openedAt = bob.state.players.get(alice.sessionId)!.webToolAt;
-    assert.ok(openedAt > 0);
-    alice.send('webTool', { open: true });
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(bob.state.players.get(alice.sessionId)!.webToolAt, openedAt, 'repeating open keeps the opening time');
-    alice.send('webTool', { open: false });
-    await until(() => seen() === '');
-    alice.send('webTool', { open: true });
-    await until(() => seen() === zone.id);
-    // Leaving the zone by any path clears it on the room's 1s clock.
-    player.x = -1000; player.zoneId = '';
-    await until(() => seen() === '', 2500);
-    assert.equal(bob.state.players.get(alice.sessionId)!.webToolAt, 0);
+    const zone = worlds.get(player.mapId)!.world.zones.find(item => item.resourceId === 'shared-canvas')!;
+    const request = { pluginId: 'web', zoneId: zone.id };
+    assert.equal((await alice.request('plugin:request', { ...request, op: 'open' })).code, 'OUT_OF_ZONE');
+    for (const viewer of [player, authoritative.state.players.get(bob.sessionId)!]) {
+      viewer.x = zone.x + zone.width / 2;
+      viewer.y = zone.y + zone.height / 2;
+    }
+    const bobSnapshot = await bob.request('plugin:request', { ...request, op: 'open' });
+    const events: PluginEventMessage[] = [];
+    bob.onMessage('plugin:event', event => events.push(event));
+    const opened = await alice.request('plugin:request', { ...request, op: 'open' });
+    assert.equal(opened.ok, true);
+    await until(() => events.length === 1);
+    assert.equal(events[0].event, 'participants');
+    assert.equal(events[0].revision, opened.revision);
+
+    // An out-of-band position change is cleaned up by the room's safety tick.
+    player.x = -1000;
+    await until(() => events.length === 2, 2500);
+    assert.equal(events[1].event, 'participants');
+    assert.deepEqual(events[1].payload, { participants: (bobSnapshot.data as { participants: unknown }).participants });
   });
   test('unexpected disconnect reconnects with the same identity and position', async () => {
     const alice = await join('Alice');
@@ -595,6 +622,40 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     assert.equal(bob.state.pomodoros.get('focus-corner')?.status, 'idle');
   });
 
+  test('pomodoro shares configured minutes across zones with the first explicit override per mode', async () => {
+    const alice = await join('CustomTimer');
+    const authoritative = harness.getRoomById<SpaceRoom>(alice.roomId);
+    const timer = authoritative.state.pomodoros.get('custom-timer')!;
+    assert.equal(timer.remainingMs, 12 * 60_000);
+    place(alice, 600, 350);
+    assert.equal((await alice.request('pomodoro', { resourceId: 'custom-timer', action: 'start', mode: 'break' })).ok, true);
+    assert.equal(timer.remainingMs, 3 * 60_000);
+    await delay(550);
+    place(alice, 688, 350);
+    assert.equal((await alice.request('pomodoro', { resourceId: 'custom-timer', action: 'reset', mode: 'focus' })).ok, true);
+    assert.equal(timer.remainingMs, 12 * 60_000);
+  });
+
+  test('private area invitations expire at the configured timeout after the last player leaves', async () => {
+    const alice = await join('PrivateHost');
+    const bob = await join('PrivateGuest');
+    const authoritative = harness.getRoomById<SpaceRoom>(alice.roomId);
+    const access = authoritative['interactions'].access;
+    const area = authoritative.state.privateAreas.get('lobby')!.areas.get('15')!;
+    place(alice, 620, 450);
+    assert.equal((await alice.request('privateArea', { areaId: '15', operation: 'addMember', playerId: bob.sessionId })).ok, true);
+    const player = place(alice, 352, 384);
+    access.syncPlayer(alice.sessionId, player);
+    const now = Date.now();
+    access.tick(now);
+    assert.equal(area.resetAt, now + 12_000);
+    access.tick(now + 11_999);
+    assert.equal(area.members.get(bob.sessionId), false);
+    access.tick(now + 12_000);
+    assert.equal(area.members.has(bob.sessionId), false);
+    assert.equal(area.resetAt, 0);
+  });
+
   test('malformed feature requests reject without mutations or disconnecting the guest', async () => {
     const alice = await join('Alice');
     place(alice, 500, 350);
@@ -716,7 +777,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const result = await alice.request('boardPost', { resourceId: 'message-wall', text: 'revoked' });
     assert.equal(result.ok, false);
     assert.deepEqual(db.prepare('SELECT count(*) AS count FROM board_notes').get(), { count: 0 });
-    assert.equal(await left, 4003);
+    assert.equal(await left, SPACE_IDENTITY_EXPIRED_CLOSE_CODE);
     assert.equal((await fetch(endpoint + '/api/me', { headers: { Cookie: cookie } })).status, 401);
     await assert.rejects(sdk(cookie).joinOrCreate('space', { name: 'revoked', avatar: 'mint', spaceId: 'main' }));
   });
@@ -739,8 +800,8 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const kicked = await fetch(`${endpoint}/api/admin/users/${encodeURIComponent(userId)}/kick`, { method: 'POST',
       headers: { Cookie: adminCookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }) });
     assert.equal(kicked.status, 200, await kicked.clone().text());
-    assert.equal(await mainLeft, 4011);
-    assert.equal(await otherLeft, 4011);
+    assert.equal(await mainLeft, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
+    assert.equal(await otherLeft, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
     await assert.rejects(sdk(userCookie).reconnect(mainToken));
     await assert.rejects(sdk(userCookie).reconnect(otherToken));
     const fresh = await join('跨空间访客', 'mint', userCookie);
@@ -759,8 +820,8 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const otherLeft = new Promise<number>(resolve => other.onLeave.once(resolve));
     // A separate CLI process only writes this shared SQLite queue; it cannot emit server events.
     db.prepare('INSERT INTO moderation_commands (user_id, created_at) VALUES (?, ?)').run(account.id, Date.now());
-    assert.equal(await mainLeft, 4011);
-    assert.equal(await otherLeft, 4011);
+    assert.equal(await mainLeft, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
+    assert.equal(await otherLeft, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
     assert.equal((await me(cookie)).id, account.id);
     const fresh = await join('CLI target', 'mint', cookie);
     await delay(1100);
@@ -779,7 +840,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     const suspended = await fetch(`${endpoint}/api/admin/users/${encodeURIComponent(userId)}/suspend`, { method: 'POST',
       headers: { Cookie: adminCookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }) });
     assert.equal(suspended.status, 200, await suspended.clone().text());
-    assert.equal(await left, 4011);
+    assert.equal(await left, SPACE_ACCOUNT_CLOSED_CLOSE_CODE);
     await assert.rejects(sdk(userCookie).joinOrCreate('space', { name: 'Paused', avatar: 'mint', spaceId: 'main' }));
     const unsuspended = await fetch(`${endpoint}/api/admin/users/${encodeURIComponent(userId)}/unsuspend`, { method: 'POST',
       headers: { Cookie: adminCookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }) });
@@ -823,6 +884,18 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     db.prepare('UPDATE auth_session SET expiresAt = ? WHERE userId = ?').run(new Date(Date.now() - 1000).toISOString(), owner.id);
     assert.equal((await fetch(endpoint + '/api/me', { headers: { Cookie: cookie } })).status, 401);
     await assert.rejects(sdk(cookie).joinOrCreate('space', { name: 'Expired', avatar: 'mint', spaceId: 'main' }));
+  });
+
+  test('Space capacity overrides apply before a room exists and when admitting players', async () => {
+    const capacities = async () => occupancySchema.parse(await (await fetch(endpoint + '/api/occupancy')).json()).spaces
+      .map(space => [space.id, space.online, space.capacity]);
+    assert.deepEqual(await capacities(), [['main', 0, 32], ['other', 0, 1]]);
+    const alice = await join('Capacity', 'mint', undefined, 'other');
+    const authoritative = harness.getRoomById<SpaceRoom>(alice.roomId);
+    assert.equal(authoritative.maxClients, 1);
+    assert.equal(authoritative.reconnectionSeconds, 25);
+    assert.deepEqual(await capacities(), [['main', 0, 32], ['other', 1, 1]]);
+    await assert.rejects(join('CapacityOverflow', 'mint', undefined, 'other'), /Space is full/);
   });
 
   test('Space directory and runtime isolate players, chat, voice, boards and timers', async () => {
@@ -911,7 +984,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     second.onMessage('chat', () => {}); second.onError(() => {});
     await second.waitForInitialState();
     assert.notEqual(first.sessionId, second.sessionId);
-    assert.equal(await firstLeft, 4012);
+    assert.equal(await firstLeft, SPACE_REPLACED_CLOSE_CODE);
     await assert.rejects(sdk(cookie).reconnect(firstToken));
     await until(() => authoritative.state.players.size === 1 && authoritative.state.players.has(second.sessionId));
     assert.equal(otherSpace.connection.isOpen, true);
@@ -922,7 +995,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     connections.push(third);
     third.onMessage('chat', () => {}); third.onError(() => {});
     await third.waitForInitialState();
-    assert.equal(await secondLeft, 4012);
+    assert.equal(await secondLeft, SPACE_REPLACED_CLOSE_CODE);
     await until(() => authoritative.state.players.size === 1 && authoritative.state.players.has(third.sessionId));
     assert.equal(third.state.players.size, 1);
     assert.equal(otherSpace.connection.isOpen, true);
@@ -980,7 +1053,7 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
       connections.push(ownerReplacement);
       ownerReplacement.onMessage('chat', () => {}); ownerReplacement.onError(() => {});
       await ownerReplacement.waitForInitialState();
-      assert.equal(await aliceLeft, 4012);
+      assert.equal(await aliceLeft, SPACE_REPLACED_CLOSE_CODE);
       await until(() => authoritative.state.players.size === 1 && authoritative.state.players.has(ownerReplacement.sessionId));
       assert.equal(ownerReplacement.roomId, alice.roomId);
       await assert.rejects(join('Charlie'), /Space is full/);

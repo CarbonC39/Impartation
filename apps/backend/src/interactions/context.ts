@@ -1,14 +1,9 @@
 import type { Client } from '@colyseus/core';
-import type { ChatMessage, SpaceState, WorldMap, Zone, VoiceAnswer, VoiceEnd, VoiceIceCandidate, VoiceOffer, VoiceSignal } from '@impartation/shared';
+import type { SpaceProtocol, SpaceState, WorldMap, Zone } from '@impartation/shared';
 import type { activeProfile } from '../identity.js';
 
-export type SpaceClient = Client<{ messages: {
-  chat: ChatMessage;
-  voiceOffer: VoiceSignal<VoiceOffer>;
-  voiceAnswer: VoiceSignal<VoiceAnswer>;
-  voiceIceCandidate: VoiceSignal<VoiceIceCandidate>;
-  voiceEnd: VoiceSignal<VoiceEnd>;
-} }>;
+export type SpaceClient = Client<{ messages: SpaceProtocol['~client']['~messages'] }>;
+export type PlayfulInteraction = 'takeAttachment' | 'activateAction' | 'selectVariant';
 export type InteractionContext = {
   state: SpaceState;
   worlds: WorldMap[];

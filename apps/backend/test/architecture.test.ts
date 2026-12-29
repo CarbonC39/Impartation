@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { z } from 'zod';
 import { InteractionRegistry, type SpaceProtocol, type Zone } from '@impartation/shared';
 import { InteractionDispatcher, type InteractionHandler } from '../../frontend/src/interactions/dispatcher.js';
-import { PresentationRegistry } from '../../frontend/src/interactions/web/presentations.js';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 
 // Compile-time check: moving the public contract must not let wire payloads drift.
@@ -13,13 +12,15 @@ type Payload<T> = T extends { format: infer F extends z.ZodType } ? z.input<F> :
 type Result<T> = T extends { handler: (...args: never[]) => infer R } ? Awaited<R> : T extends (...args: never[]) => infer R ? Awaited<R> : never;
 type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
 const protocolMatches: { [K in keyof SpaceProtocol['messages']]: Same<Payload<SpaceProtocol['messages'][K]>, Payload<SpaceRoom['messages'][K]>> } = {
-  selectVariant: true, privateArea: true, cancelAction: true, input: true, face: true, chat: true, typing: true, webTool: true, boardPost: true, boardDelete: true, pomodoro: true, portal: true, activateAction: true,
+  selectVariant: true, privateArea: true, cancelAction: true, input: true, face: true, chat: true, typing: true, status: true, boardPost: true, boardDelete: true, pomodoro: true, portal: true, activateAction: true,
   takeAttachment: true, clearAttachment: true, quickTravel: true,
   voiceEnabled: true, voiceOffer: true, voiceAnswer: true, voiceIceCandidate: true, voiceEnd: true,
+  'plugin:request': true,
 };
-const responseMatches: { [K in 'boardPost' | 'boardDelete' | 'pomodoro' | 'portal' | 'quickTravel' | 'activateAction' | 'selectVariant' | 'privateArea' | 'cancelAction' | 'takeAttachment' | 'clearAttachment']: Same<Result<SpaceProtocol['messages'][K]>, Result<SpaceRoom['messages'][K]>> } = {
-  selectVariant: true, privateArea: true, cancelAction: true, boardPost: true, boardDelete: true, pomodoro: true, portal: true, activateAction: true,
+const responseMatches: { [K in 'chat' | 'boardPost' | 'boardDelete' | 'pomodoro' | 'portal' | 'quickTravel' | 'activateAction' | 'selectVariant' | 'privateArea' | 'cancelAction' | 'takeAttachment' | 'clearAttachment' | 'plugin:request']: Same<Result<SpaceProtocol['messages'][K]>, Result<SpaceRoom['messages'][K]>> } = {
+  chat: true, selectVariant: true, privateArea: true, cancelAction: true, boardPost: true, boardDelete: true, pomodoro: true, portal: true, activateAction: true,
   takeAttachment: true, clearAttachment: true, quickTravel: true,
+  'plugin:request': true,
 };
 
 test('shared protocol agrees with the server and frontend depends only on shared contracts', () => {
@@ -70,25 +71,6 @@ test('overlapping kinds stay active and exiting one preserves the other context'
   dispatcher.setZones([]);
   assert.deepEqual(events, ['web:tool', 'board:notes', 'web:exit', 'board:exit']);
   dispatcher.dispose();
-});
-
-test('web presentation dispatch selects embed or external by resource configuration and cleans up', () => {
-  const events: string[] = [];
-  const host = {} as HTMLElement;
-  const registry = new PresentationRegistry().register('external', tool => {
-    events.push(`external:${tool.resourceId}`); return () => events.push('cleanup:external');
-  }).register('embed', tool => {
-    events.push(`embed:${tool.resourceId}`); return () => events.push('cleanup:embed');
-  });
-  const base = { resourceId: 'resource', url: 'https://tools.example/' };
-  registry.open(base, host, host)();
-  registry.open({ ...base, mode: 'embed' }, host, host)();
-  registry.open({ ...base, resourceId: 'another-resource', mode: 'external' }, host, host)();
-  assert.deepEqual(events, ['external:resource', 'cleanup:external', 'embed:resource', 'cleanup:embed',
-    'external:another-resource', 'cleanup:external']);
-  const fallback = new PresentationRegistry().register('external', () => () => {});
-  assert.throws(() => fallback.open({ ...base, mode: 'embed' }, host, host));
-  assert.throws(() => fallback.open({ ...base, mode: 'embed', fallback: 'external' }, host, host));
 });
 
 test('server interactions compose new kinds and reject ambiguous message names', async () => {

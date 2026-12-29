@@ -11,7 +11,7 @@
       "id": "main",
       "name": "阳光大厅",
       "description": "大厅与交互试验场",
-      "cover": "/maps/tiles.png",
+      "cover": "tiles.png",
       "initialMap": "lobby",
       "maps": [
         "lobby"

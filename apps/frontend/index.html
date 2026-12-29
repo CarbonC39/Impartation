@@ -129,20 +129,31 @@
         <section class="flow-screen map-screen" id="map-screen" aria-label="全屏世界地图" hidden>
           <div class="map-topbar">
             <div class="hud-chip map-info"><strong id="map-world-name">阳光大厅</strong><span id="status" role="status" aria-live="polite">连接中…</span><span id="voice-status" role="status" aria-live="polite">语音已关闭</span></div>
-            <div id="map-indicators" class="map-indicators" aria-label="当前状态"><div id="zone-entries" class="zone-entries" aria-label="互动入口"></div><span class="zone-entry-slot"><button id="attachment-clear" class="map-state-icon" type="button" aria-label="清除当前附着" title="清除当前附着" hidden disabled></button></span></div>
+            <div id="map-indicators" class="map-indicators" aria-label="当前状态"><span class="zone-entry-slot"><button id="attachment-clear" class="map-state-icon" type="button" aria-label="清除当前附着" title="清除当前附着" hidden disabled></button></span></div>
+            <output id="pomodoro-pinned-hud" class="hud-chip" aria-label="固定番茄钟" aria-live="off" hidden></output>
             <div class="hud-buttons">
+              <button id="focus-toggle" class="secondary" type="button" aria-pressed="false" title="专注免打扰">专注</button>
+              <button id="zen-toggle" class="secondary" type="button" aria-pressed="false" title="极简挂机视角">挂机</button>
               <button id="map-navigation-toggle" class="secondary" type="button" aria-expanded="false" aria-controls="map-navigation-panel">地图</button>
               <button id="settings-toggle" class="secondary icon-button" type="button" aria-label="设置" aria-expanded="false" aria-controls="settings-panel"><svg viewBox="0 0 10 10" aria-hidden="true"><path fill="currentColor" d="M4 0h2v2h1V1h1v1h1v1H8v1h2v2H8v1h1v1H8v1H7V8H6v2H4V8H3v1H2V8H1V7h1V6H0V4h2V3H1V2h1V1h1v1h1zm0 4v2h2V4z"/></svg></button>
               <button id="leave" class="secondary" type="button">离开</button>
             </div>
           </div>
+          <button id="zen-exit" class="secondary zen-exit" type="button" aria-label="退出挂机视角">退出挂机</button>
           <section id="map-navigation-panel" class="panel map-navigation-panel" aria-label="地图导航" hidden>
             <h2>地图</h2>
             <p id="map-navigation-position" class="hint">当前位置：连接中…</p>
             <div id="map-navigation-list" class="map-navigation-list"></div>
             <p id="map-navigation-feedback" class="map-navigation-feedback" role="status" aria-live="polite"></p>
           </section>
-          <div class="map-dock" role="toolbar" aria-label="语音">
+          <section id="emote-picker" class="panel emote-picker" aria-label="表情选择" hidden></section>
+          <div id="emote-autocomplete" class="panel emote-autocomplete" role="listbox" aria-label="表情补全" hidden></div>
+          <div class="world-prompts">
+            <button id="world-caption" type="button" hidden><kbd>E</kbd> <span></span></button>
+            <button id="world-caption-cycle" type="button" aria-label="切换重叠目标" title="切换重叠目标 (Tab)" hidden></button>
+          </div>
+          <div id="interaction-window-host" hidden></div>
+          <div id="voice-dock" class="map-dock" role="toolbar" aria-label="语音">
             <!-- Speaker and mic icons: pixelarticons (MIT, © 2019 Gerrit Halfmann), https://github.com/halfmage/pixelarticons -->
             <button id="sound-toggle" class="secondary icon-button state-icon" type="button" aria-pressed="true" aria-label="关闭声音" title="关闭声音"><svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M11 22H9v-2H7v-2h2V6H7V4h2V2h2v20Zm8 0h-6v-2h6v2Zm2-2h-2v-2h2v2ZM7 18H5v-2h2v2Zm10 0h-4v-2h4v2Zm6 0h-2V6h2v12ZM5 10H3v4h2v2H1V8h4v2Zm14 6h-2V8h2v8Zm-4-2h-2v-4h2v4ZM7 8H5V6h2v2Zm10 0h-4V6h4v2Zm4-2h-2V4h2v2Zm-2-2h-6V2h6v2Z"/></svg><svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M13 22h-2v-2H9v-2h2V6H9V4h2V2h2v20Zm-4-4H7v-2h2v2Zm-2-8H5v4h2v2H3V8h4v2Zm10.001 5.224h-2v-2H17v-2h-1.999v-2h2v2H19v2h-1.999v2Zm3.999 0h-2v-2h2v2Zm0-4h-2v-2h2v2ZM9 8H7V6h2v2Z"/></svg></button>
             <button id="voice-mic" class="secondary icon-button state-icon" type="button" aria-pressed="false" aria-label="开启麦克风" title="开启麦克风" disabled><svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M10 2h4v2h-4zM8 4h2v10H8zm2 10h4v2h-4zm4-10h2v10h-2zM4 10h2v6H4zm2 6h2v2H6zm2 2h8v2H8zm8-2h2v2h-2zm2-6h2v6h-2zm-7 10h2v2h-2z"/></svg><svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M10 2h4v2h-4zM8 8h2v6H8zm2 6h4v2h-4zm4-10h2v6h-2zM4 10h2v6H4zm2 6h2v2H6zm2 2h8v2H8zm8-2h2v2h-2zm-2-2h2v2h-2zm-2-2h2v2h-2zm-2-2h2v2h-2zM8 8h2v2H8zM6 6h2v2H6zM4 4h2v2H4zM2 2h2v2H2zm16 16h2v2h-2zm2 2h2v2h-2zm-2-10h2v4h-2zm-7 10h2v2h-2z"/></svg></button>
@@ -151,12 +162,53 @@
             <h2>显示</h2>
             <div class="zoom-field">
               <div class="zoom-head"><label for="camera-zoom">地图缩放</label><output id="camera-zoom-value" for="camera-zoom">自动 · 3x</output></div>
-              <div class="zoom-row"><div class="zoom-track"><input id="camera-zoom" class="range" type="range" step="1" /><div id="camera-zoom-ticks" class="zoom-ticks" aria-hidden="true"></div></div><button id="camera-zoom-auto" class="secondary zoom-auto" type="button" aria-pressed="true">自动</button></div>
+              <div class="zoom-row"><div class="zoom-track"><input id="camera-zoom" class="range" type="range" step="0.25" /><div id="camera-zoom-ticks" class="zoom-ticks" aria-hidden="true"></div></div><button id="camera-zoom-auto" class="secondary zoom-auto" type="button" aria-pressed="true">自动</button></div>
             </div>
             <button id="names-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>显示昵称</button>
             <button id="typing-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>让别人看到我正在输入</button>
+            <h2>暂离状态</h2>
+            <button id="away-blur-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>切走窗口时标为暂离</button>
+            <label class="settings-field">切走后延迟
+              <select id="away-blur-delay">
+                <option value="default">跟随默认</option>
+                <option value="0">立即</option>
+                <option value="1500">1.5 秒</option>
+                <option value="5000">5 秒</option>
+                <option value="15000">15 秒</option>
+                <option value="30000">30 秒</option>
+              </select>
+            </label>
+            <label class="settings-field">无操作自动暂离
+              <select id="away-idle-timeout">
+                <option value="default">跟随默认</option>
+                <option value="60">1 分钟</option>
+                <option value="180">3 分钟</option>
+                <option value="300">5 分钟</option>
+                <option value="600">10 分钟</option>
+                <option value="0">关闭</option>
+              </select>
+            </label>
+            <h2>音量</h2>
+            <div class="zoom-field">
+              <div class="zoom-head"><label for="volume-master">总音量</label><output id="volume-master-value" for="volume-master">100%</output></div>
+              <div class="zoom-track"><input id="volume-master" class="range" type="range" min="0" max="100" step="1" value="100" /></div>
+            </div>
+            <div class="zoom-field">
+              <div class="zoom-head"><label for="volume-voice">附近语音</label><output id="volume-voice-value" for="volume-voice">100%</output></div>
+              <div class="zoom-track"><input id="volume-voice" class="range" type="range" min="0" max="100" step="1" value="100" /></div>
+            </div>
+            <div class="zoom-field">
+              <div class="zoom-head"><label for="volume-music">音乐与环境</label><output id="volume-music-value" for="volume-music">70%</output></div>
+              <div class="zoom-track"><input id="volume-music" class="range" type="range" min="0" max="100" step="1" value="70" /></div>
+            </div>
+            <div class="zoom-field">
+              <div class="zoom-head"><label for="volume-sfx">界面与提示音</label><output id="volume-sfx-value" for="volume-sfx">70%</output></div>
+              <div class="zoom-track"><input id="volume-sfx" class="range" type="range" min="0" max="100" step="1" value="70" /></div>
+            </div>
             <h2>消息提醒</h2>
             <button id="chat-sound-alert-switch" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>消息音效</button>
+            <button id="presence-sound-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>进离房提示音</button>
+            <button id="presence-feed-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>聊天栏显示进离房</button>
             <button id="chat-notification-switch" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>浏览器通知</button>
             <p id="chat-alert-status" class="hint" role="status" aria-live="polite" hidden></p>
             <div class="zoom-field"><div class="zoom-head"><label for="chat-opacity">聊天栏不透明度</label><output id="chat-opacity-value" for="chat-opacity">50%</output></div><div class="zoom-track"><input id="chat-opacity" class="range" type="range" min="0" max="100" step="1" /><div class="zoom-ticks" aria-hidden="true"><span style="--t: 0">0%</span><span style="--t: 0.5">50%</span><span style="--t: 1">100%</span></div></div></div>
@@ -166,8 +218,8 @@
             <button id="chat-reset" class="secondary" type="button">聊天框位置与大小复原</button>
             <button id="layout-edit" class="secondary touch-only" type="button">调整按键布局</button>
           </section>
-          <div id="map-layout"><div class="map-stage"><div id="game" aria-label="空间地图，使用 WASD 或方向键移动"><div class="empty-room"><p>加载地图中…</p></div></div></div>
-            <aside class="chat-card" id="chat-card" data-mode="half" aria-label="聊天"><span id="chat-resize" class="chat-resize" title="拖动调整大小" aria-hidden="true"></span><div class="chat-heading" id="chat-drag" title="拖动移动聊天框，双击复原"><h2>聊天</h2><span id="chat-unread" class="chat-unread" hidden></span><button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="true" aria-controls="chat-body" aria-label="折叠聊天">收起</button></div><div id="chat-body" class="chat-body"><ol id="messages" role="log" aria-live="polite" aria-label="聊天消息"></ol><form id="chat-form"><label for="message">消息</label><div class="compose"><input id="message" maxlength="500" autocomplete="off" placeholder="输入消息" required disabled /><button id="send" type="submit" class="primary" disabled>发送</button></div></form></div></aside>
+          <div id="map-layout"><div class="map-stage"><div id="game" aria-label="空间地图，使用 WASD 或方向键移动"><div class="empty-room"><p>加载地图中…</p></div></div><div id="world-overlay" class="world-overlay" aria-label="世界内提示"></div></div>
+            <aside class="chat-card" id="chat-card" data-mode="half" aria-label="聊天"><span id="chat-resize" class="chat-resize" title="拖动调整大小" aria-hidden="true"></span><div class="chat-heading" id="chat-drag" title="拖动移动聊天框，双击复原"><h2>聊天</h2><span id="chat-unread" class="chat-unread" hidden></span><button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="true" aria-controls="chat-body" aria-label="折叠聊天">收起</button></div><div id="chat-body" class="chat-body"><ol id="messages" role="log" aria-live="polite" aria-label="聊天消息"></ol><form id="chat-form"><label for="message">消息</label><div class="compose"><input id="message" maxlength="500" autocomplete="off" placeholder="输入消息，:搜表情" required disabled /><button id="emote-toggle" class="secondary emote-compose-btn" type="button" aria-expanded="false" aria-controls="emote-picker" aria-label="选择表情" title="表情" disabled>😊</button><button id="send" type="submit" class="primary" disabled>发送</button></div><p id="chat-feedback" class="chat-feedback" role="status" aria-live="polite" hidden></p></form></div></aside>
             <div id="touch-controls" class="touch-controls" aria-label="方向键：按住或滑动移动；拖动中间可移动，双击中间调整大小和布局"><span class="touch-key touch-up" data-move="up" role="img" aria-label="向上"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span><span class="touch-key touch-left" data-move="left" role="img" aria-label="向左"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span><span id="touch-grip" class="touch-key touch-center" title="拖动移动 · 双击调整布局" aria-label="拖动移动方向键，双击调整大小和布局"><svg viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" d="M1 1h2v2H1zM5 1h2v2H5zM1 5h2v2H1zM5 5h2v2H5z"/></svg></span><span class="touch-key touch-right" data-move="right" role="img" aria-label="向右"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span><span class="touch-key touch-down" data-move="down" role="img" aria-label="向下"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span></div>
           </div>
           <div id="touch-hint" class="touch-hint" role="status" hidden></div>
@@ -185,12 +237,6 @@
             <p id="object-feedback" role="status" aria-live="polite"></p>
           </div>
           <div id="interaction-panels">
-            <section id="variant-selector-panel" class="feature-panel" aria-labelledby="variant-heading" hidden><div class="panel-heading" title="拖动移动，双击复原"><h2 id="variant-heading">图块选择</h2><button type="button" class="panel-toggle" aria-expanded="true" aria-controls="variant-body">收起</button></div><div id="variant-body" class="panel-body"><div id="variant-choices" class="map-state-choices" role="group" aria-label="选择图块"></div><button id="variant-clear" class="secondary" type="button">清除</button><p id="variant-status" role="status" aria-live="polite"></p></div><span class="panel-resize" title="拖动调整大小" aria-hidden="true"></span></section>
-            <section id="attachment-panel" class="feature-panel" aria-labelledby="attachment-heading" hidden><div class="panel-heading" title="拖动移动，双击复原"><h2 id="attachment-heading">取用附件</h2><button type="button" class="panel-toggle" aria-expanded="true" aria-controls="attachment-body">收起</button></div><div id="attachment-body" class="panel-body"><p id="attachment-availability" role="status"></p><button id="attachment-take" type="button" class="secondary">取用</button><p id="attachment-feedback" role="status"></p></div><span class="panel-resize" title="拖动调整大小" aria-hidden="true"></span></section>
-            <section id="private-area-panel" class="feature-panel" aria-labelledby="private-area-heading" hidden><div class="panel-heading" title="拖动移动，双击复原"><h2 id="private-area-heading">私密区域</h2><button type="button" class="panel-toggle" aria-expanded="true" aria-controls="private-area-body">收起</button></div><div id="private-area-body" class="panel-body"><label>当前会话<select id="private-area-select"></select></label><p id="private-area-members"></p><div class="timer-controls"><button id="private-area-lock" type="button" class="secondary">锁定</button><label>邀请在线玩家<select id="private-area-player"></select></label><button id="private-area-add" type="button" class="secondary">添加成员</button></div><p id="private-area-status" role="status"></p></div><span class="panel-resize" title="拖动调整大小" aria-hidden="true"></span></section>
-            <section id="wardrobe-panel" class="feature-panel" aria-labelledby="wardrobe-entrance-heading" hidden><div class="panel-heading" title="拖动移动，双击复原"><h2 id="wardrobe-entrance-heading">更衣处</h2><button type="button" class="panel-toggle" aria-expanded="true" aria-controls="wardrobe-body">收起</button></div><div id="wardrobe-body" class="panel-body"><button id="wardrobe-open" type="button" class="secondary">打开衣橱</button></div><span class="panel-resize" title="拖动调整大小" aria-hidden="true"></span></section>
-            <section id="board-panel" class="feature-panel" aria-labelledby="board-heading" hidden><div class="panel-heading" title="拖动移动，双击复原"><h2 id="board-heading">留言板 <small id="board-count">0 / 100 条</small></h2><button type="button" class="panel-toggle" aria-expanded="true" aria-controls="board-body">收起</button></div><div id="board-body" class="panel-body"><ol id="board-notes" aria-label="已发布留言"></ol><form id="board-form"><label for="board-text">留言</label><textarea id="board-text" maxlength="500" rows="3" required></textarea><button id="board-post" class="primary" type="submit">发布</button></form></div><span class="panel-resize" title="拖动调整大小" aria-hidden="true"></span></section>
-            <section id="pomodoro-panel" class="feature-panel" aria-labelledby="pomodoro-heading" hidden><div class="panel-heading" title="拖动移动，双击复原"><h2 id="pomodoro-heading">共享计时</h2><button type="button" class="panel-toggle" aria-expanded="true" aria-controls="pomodoro-body">收起</button></div><div id="pomodoro-body" class="panel-body"><p id="pomodoro-status" role="status">准备开始</p><output id="pomodoro-time" aria-label="剩余时间">25:00</output><div class="timer-controls"><label>模式<select id="pomodoro-mode"><option value="focus">专注 · 25 分钟</option><option value="break">休息 · 5 分钟</option></select></label><button id="pomodoro-start" class="primary" type="button">开始</button><button id="pomodoro-pause" class="secondary" type="button" disabled>暂停</button><button id="pomodoro-resume" class="secondary" type="button" disabled>继续</button><button id="pomodoro-reset" class="secondary" type="button">重置</button></div></div><span class="panel-resize" title="拖动调整大小" aria-hidden="true"></span></section>
             <p id="feature-status" role="status" aria-live="polite"></p>
             <p id="tool-status" class="map-action-status" role="status" aria-live="polite"></p>
           </div>

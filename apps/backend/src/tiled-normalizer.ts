@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
+import {
+  WORLD_TILED_DATA_EXTENSIONS,
+  assertSafeWorldFile,
+  resolveSafeWorldPath,
+} from './world-assets.js';
+
+export const MAX_TEMPLATE_DEPTH = 16;
 
 type JsonObject = Record<string, unknown>;
 type TiledProperty = { name: string; type?: string; propertytype?: string; value?: unknown };
@@ -26,10 +33,15 @@ function readJson(path: string, kind: string): JsonObject {
   }
 }
 
-function resolveReference(baseFile: string, reference: string, kind: string): string {
+function resolveReference(baseFile: string, reference: string, kind: string, worldRoot?: string): string {
+  if (worldRoot !== undefined) {
+    return resolveSafeWorldPath(worldRoot, dirname(baseFile), reference, {
+      kind: `Tiled ${kind}`,
+      allowedExtensions: WORLD_TILED_DATA_EXTENSIONS,
+    });
+  }
   if (!reference.trim()) throw new Error(`Tiled ${kind} path must not be empty`);
-  const path = resolve(dirname(baseFile), reference);
-  return path;
+  return resolve(dirname(baseFile), reference);
 }
 
 function parseProperties(value: unknown, context: string): TiledProperty[] {
@@ -187,10 +199,16 @@ function normalizeProperties(host: JsonObject, inherited: TiledProperty[], class
 
 type TilesetLocation = { firstgid: number; source?: string; data: JsonObject; sourcePath?: string };
 
-function loadCustomClasses(projectPath?: string): Map<string, PropertyType> {
+function loadCustomClasses(projectPath?: string, worldRoot?: string): Map<string, PropertyType> {
   const classes = new Map<string, PropertyType>();
   if (!projectPath) return classes;
-  const project = readJson(projectPath, 'project');
+  const safeProjectPath = worldRoot !== undefined
+    ? assertSafeWorldFile(worldRoot, projectPath, {
+        kind: 'Tiled project',
+        allowedExtensions: WORLD_TILED_DATA_EXTENSIONS,
+      })
+    : projectPath;
+  const project = readJson(safeProjectPath, 'project');
   const projectTypes = z.array(z.object({ name: z.string(), type: z.string(), members: z.array(propertySchema).optional(), values: z.array(z.string()).optional(), storageType: z.string().optional() }).passthrough()).parse(project.propertyTypes ?? []);
   for (const type of projectTypes) classes.set(type.name, type);
   return classes;
@@ -213,14 +231,14 @@ function normalizeTilesetData(input: JsonObject, classes: Map<string, PropertyTy
 }
 
 /** Apply project defaults and type checks to an external or embedded Tiled JSON tileset. */
-export function normalizeTiledTileset(raw: unknown, sourcePath: string, projectPath?: string): JsonObject {
+export function normalizeTiledTileset(raw: unknown, sourcePath: string, projectPath?: string, worldRoot?: string): JsonObject {
   const data = record(raw, `Invalid Tiled tileset: ${sourcePath}`);
-  return normalizeTilesetData(data, loadCustomClasses(projectPath), sourcePath);
+  return normalizeTilesetData(data, loadCustomClasses(projectPath, worldRoot), sourcePath);
 }
 
-function parseMapTilesets(map: JsonObject, mapPath: string, classes: Map<string, PropertyType>): TilesetLocation[] {
+function parseMapTilesets(map: JsonObject, mapPath: string, classes: Map<string, PropertyType>, worldRoot?: string): TilesetLocation[] {
   return z.array(z.object({ firstgid: z.number().int().positive(), source: z.string().optional() }).passthrough()).parse(map.tilesets ?? []).map(reference => {
-    const sourcePath = reference.source ? resolveReference(mapPath, reference.source, 'tileset') : undefined;
+    const sourcePath = reference.source ? resolveReference(mapPath, reference.source, 'tileset', worldRoot) : undefined;
     const rawData = sourcePath ? readJson(sourcePath, 'tileset') : record(reference, 'Invalid embedded Tiled tileset');
     const data = normalizeTilesetData(rawData, classes, sourcePath ?? mapPath);
     if (typeof data.image === 'string') {
@@ -239,11 +257,11 @@ function parseMapTilesets(map: JsonObject, mapPath: string, classes: Map<string,
   });
 }
 
-function remapTemplateGid(gid: unknown, template: JsonObject, templatePath: string, mapTilesets: TilesetLocation[]): unknown {
+function remapTemplateGid(gid: unknown, template: JsonObject, templatePath: string, mapTilesets: TilesetLocation[], worldRoot?: string): unknown {
   if (typeof gid !== 'number' || gid === 0) return gid;
   const templateTileset = template.tileset === undefined ? undefined : record(template.tileset, `Invalid tileset in template ${templatePath}`);
   if (!templateTileset || typeof templateTileset.source !== 'string') throw new Error(`Template tile object ${templatePath} has a GID but no external tileset reference`);
-  const templateTilesetPath = resolveReference(templatePath, templateTileset.source, 'template tileset');
+  const templateTilesetPath = resolveReference(templatePath, templateTileset.source, 'template tileset', worldRoot);
   const templateFirstgid = typeof templateTileset.firstgid === 'number' ? templateTileset.firstgid : 1;
   const localGid = gid & 0x0fffffff;
   const tileId = localGid - templateFirstgid;
@@ -255,17 +273,28 @@ function remapTemplateGid(gid: unknown, template: JsonObject, templatePath: stri
   return flipFlags + mapped;
 }
 
-function expandTemplateObject(object: JsonObject, objectFile: string, mapTilesets: TilesetLocation[], classes: Map<string, PropertyType>, stack: string[], gidSpace?: JsonObject): JsonObject {
+function expandTemplateObject(
+  object: JsonObject,
+  objectFile: string,
+  mapTilesets: TilesetLocation[],
+  classes: Map<string, PropertyType>,
+  stack: string[],
+  gidSpace?: JsonObject,
+  worldRoot?: string,
+): JsonObject {
   let templateObject: JsonObject | undefined;
   let templatePath: string | undefined;
   if (typeof object.template === 'string') {
     if (object.template.toLowerCase().endsWith('.tx')) throw new Error(`XML Tiled templates are not supported: ${object.template}`);
-    templatePath = resolveReference(objectFile, object.template, 'template');
+    templatePath = resolveReference(objectFile, object.template, 'template', worldRoot);
     if (stack.includes(templatePath)) throw new Error(`Cyclic Tiled templates: ${[...stack, templatePath].join(' -> ')}`);
+    if (stack.length >= MAX_TEMPLATE_DEPTH) {
+      throw new Error(`Tiled template nesting depth exceeds maximum of ${MAX_TEMPLATE_DEPTH}: ${[...stack, templatePath].join(' -> ')}`);
+    }
     const template = readJson(templatePath, 'template');
     if (template.type !== 'template' || template.object === undefined) throw new Error(`Invalid JSON object template ${templatePath}`);
     templateObject = expandTemplateObject(record(template.object, `Invalid object in template ${templatePath}`), templatePath,
-      mapTilesets, classes, [...stack, templatePath], template);
+      mapTilesets, classes, [...stack, templatePath], template, worldRoot);
   }
   const instanceProperties = parseProperties(object.properties, `object ${String(object.id ?? object.name ?? '')}`);
   const templateProperties = templateObject ? parseProperties(templateObject.properties, `template ${templatePath ?? objectFile}`) : [];
@@ -283,7 +312,7 @@ function expandTemplateObject(object: JsonObject, objectFile: string, mapTileset
   }
   // A GID explicitly stored in a template file belongs to that template's tileset space.
   // A GID explicitly stored by a map instance already belongs to the map's GID space.
-  if (own(object, 'gid') && gidSpace) merged.gid = remapTemplateGid(object.gid, gidSpace, objectFile, mapTilesets);
+  if (own(object, 'gid') && gidSpace) merged.gid = remapTemplateGid(object.gid, gidSpace, objectFile, mapTilesets, worldRoot);
   return merged;
 }
 
@@ -295,11 +324,17 @@ function allObjects(layers: unknown[], visit: (object: JsonObject) => void): voi
   }
 }
 
-function normalizeLayerTree(layers: unknown[], mapPath: string, mapTilesets: TilesetLocation[], classes: Map<string, PropertyType>): unknown[] {
+function normalizeLayerTree(
+  layers: unknown[],
+  mapPath: string,
+  mapTilesets: TilesetLocation[],
+  classes: Map<string, PropertyType>,
+  worldRoot?: string,
+): unknown[] {
   return layers.map(rawLayer => {
     let layer = normalizeProperties(record(rawLayer, 'Invalid Tiled layer'), [], classes, `layer ${String(record(rawLayer, 'Invalid Tiled layer').name ?? '')}`);
     if (Array.isArray(layer.objects)) layer.objects = layer.objects.map(rawObject => {
-      let object = expandTemplateObject(record(rawObject, 'Invalid Tiled object'), mapPath, mapTilesets, classes, []);
+      let object = expandTemplateObject(record(rawObject, 'Invalid Tiled object'), mapPath, mapTilesets, classes, [], undefined, worldRoot);
       const gidResult = z.number().int().nonnegative().max(0xffffffff).safeParse(object.gid);
       if (object.gid !== undefined && !gidResult.success) throw new Error(`Invalid tile object GID on object ${String(object.id ?? object.name ?? '')}`);
       const gid = gidResult.success ? gidResult.data : 0;
@@ -316,7 +351,7 @@ function normalizeLayerTree(layers: unknown[], mapPath: string, mapTilesets: Til
       object = normalizeProperties(object, inherited, classes, `object ${String(object.id ?? object.name ?? '')}`);
       return object;
     });
-    if (Array.isArray(layer.layers)) layer.layers = normalizeLayerTree(layer.layers, mapPath, mapTilesets, classes);
+    if (Array.isArray(layer.layers)) layer.layers = normalizeLayerTree(layer.layers, mapPath, mapTilesets, classes, worldRoot);
     return layer;
   });
 }
@@ -373,13 +408,13 @@ function mapPropertyHosts(map: JsonObject): JsonObject[] {
 }
 
 /** Expand Tiled class defaults and JSON templates before the shared world semantic parser runs. */
-export function normalizeTiledMap(raw: unknown, mapPath: string, projectPath?: string): JsonObject {
+export function normalizeTiledMap(raw: unknown, mapPath: string, projectPath?: string, worldRoot?: string): JsonObject {
   const map = record(raw, `Invalid Tiled map: ${mapPath}`);
   if (!Array.isArray(map.layers)) throw new Error(`Tiled map ${mapPath} must contain a layers array`);
-  const classes = loadCustomClasses(projectPath);
-  const mapTilesets = parseMapTilesets(map, mapPath, classes);
+  const classes = loadCustomClasses(projectPath, worldRoot);
+  const mapTilesets = parseMapTilesets(map, mapPath, classes, worldRoot);
   map.tilesets = mapTilesets.map(tileset => ({ ...tileset.data, firstgid: tileset.firstgid, ...(tileset.source === undefined ? {} : { source: tileset.source }) }));
-  map.layers = normalizeLayerTree(map.layers, mapPath, mapTilesets, classes);
+  map.layers = normalizeLayerTree(map.layers, mapPath, mapTilesets, classes, worldRoot);
   const normalizedMap = normalizeProperties(map, [], classes, `map ${mapPath}`);
   Object.assign(map, normalizedMap);
   const hosts = mapPropertyHosts(map);
@@ -387,8 +422,15 @@ export function normalizeTiledMap(raw: unknown, mapPath: string, projectPath?: s
   return map;
 }
 
-export function resolveTiledProject(registryPath: string, project?: string): string | undefined {
+export function resolveTiledProject(registryPath: string, project?: string, worldRoot?: string): string | undefined {
   if (project === undefined) return undefined;
+  if (worldRoot !== undefined) {
+    return resolveSafeWorldPath(worldRoot, dirname(registryPath), project, {
+      kind: 'Tiled project',
+      allowedExtensions: WORLD_TILED_DATA_EXTENSIONS,
+    });
+  }
+  if (!project.trim()) throw new Error('Tiled project path must not be empty');
   if (isAbsolute(project)) throw new Error('Tiled project path must be relative to the map registry');
   return resolve(dirname(registryPath), project);
 }

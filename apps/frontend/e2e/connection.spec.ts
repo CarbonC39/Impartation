@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import { createWorldFixture } from './world-fixture';
@@ -17,7 +17,7 @@ test('a production backend can stop and restart without leaving the browser look
     backend = spawn(process.execPath, ['apps/backend/build/index.js'], {
       cwd: fileURLToPath(new URL('../../../', import.meta.url)),
       env: { ...process.env, NODE_ENV: 'production', PORT: '2571',
-        DATABASE_PATH: join(directory, 'restart.sqlite'), MAP_REGISTRY_PATH: registry,
+        DATABASE_PATH: join(directory, 'restart.sqlite'), WORLD_DIR: dirname(registry),
         FRONTEND_DIST_PATH: fileURLToPath(new URL('../dist/', import.meta.url)),
         IDENTITY_SECRET: 'restart-test-secret-with-more-than-thirty-two-characters',
         IDENTITY_BASE_URL: origin, IDENTITY_TRUSTED_ORIGINS: origin, REGISTRATION_MODE: 'open' },
@@ -61,6 +61,7 @@ test('a production backend can stop and restart without leaving the browser look
     await expect(page.locator('#messages')).toContainText('后端重启后已恢复');
   } finally {
     await stop();
+    rmSync(dirname(registry), { recursive: true, force: true });
     rmSync(directory, { recursive: true, force: true });
   }
 });

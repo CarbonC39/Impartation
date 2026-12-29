@@ -21,8 +21,9 @@ npm run dev
 | 命令 | 用途 |
 | --- | --- |
 | `npm run check` | 类型检查、Node 测试和生产构建 |
+| `npm run validate:world -- --world <目录>` | 静态校验世界目录、地图、BGM、表情包与插件配置（不执行插件代码） |
 | `npm run test:e2e` | Chromium 浏览器测试 |
-| `npm run check:all` | 执行以上两组检查 |
+| `npm run check:all` | 执行 `check` 与 `test:e2e` |
 | `npm run build` | 构建所有 workspace |
 | `npm start` | 启动已构建的后端 |
 
@@ -34,15 +35,17 @@ npm run dev
 
 [托管指南](docs/hosting.md)介绍 Space、地图、Docker 挂载、部署与回滚。仓库提供 [Docker Compose 示例](compose.example.yml) 和 [Docker 镜像](https://github.com/carbonc39/impartation/pkgs/container/virtualworkspace)。
 
-地图几何与互动由 Tiled JSON 定义，见[地图制作](docs/tiled.md)。[互动说明](docs/integrations.md)介绍内置功能和外部服务边界；配置 `EXTERNAL_TOOLS` 请参阅[外部工具入口配置](docs/external-tools.md)。
+地图几何与互动由 Tiled JSON 定义，见[地图制作](docs/tiled.md)。[互动说明](docs/integrations.md)介绍内置功能和外部服务边界；外置 TS 插件、自定义表情包与音频配置见[插件与世界扩展](docs/plugins.md)；配置外部网页入口见[外部工具入口配置](docs/external-tools.md)。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [托管指南](docs/hosting.md) | Space、地图部署、Docker、更新和排查 |
+| [托管指南](docs/hosting.md) | 统一世界目录（`WORLD_DIR`）、Space、地图 BGM、Docker 与排查 |
+| [插件与世界扩展](docs/plugins.md) | 外置 TS 插件、示范插件（投票/点唱机）与自定义表情包 |
 | [架构](docs/architecture.md) | 模块、状态归属和功能边界 |
 | [账号与权限](docs/account-system.md) | 注册、session、造型保存和管理员操作 |
 | [地图制作](docs/tiled.md) | 制图与地图验证契约 |
 | [集成说明](docs/integrations.md) | 内置互动与外部服务边界 |
+| [外部工具入口配置](docs/external-tools.md) | 官方 `web` 插件 URL 与沙盒规则 |
 | [测试](docs/testing.md) | 命令、覆盖范围和未覆盖项 |

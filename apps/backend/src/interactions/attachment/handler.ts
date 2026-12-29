@@ -13,7 +13,10 @@ export function clearPlayerAttachment(context: Pick<InteractionContext, 'state'>
   player.attachmentSource = '';
 }
 
-export function createAttachmentInteraction(context: InteractionContext & { maps: ReadonlyMap<string, RegisteredMap> }) {
+export function createAttachmentInteraction(context: InteractionContext & {
+  maps: ReadonlyMap<string, RegisteredMap>;
+  throttle(client: SpaceClient): string | undefined;
+}) {
   return {
     initialize() {
       for (const [mapId, map] of context.maps) for (const zone of map.world.zones) {
@@ -28,9 +31,9 @@ export function createAttachmentInteraction(context: InteractionContext & { maps
           const player = context.state.players.get(client.sessionId);
           const map = player && context.maps.get(player.mapId);
           const zone = player && map && currentZones(map.world, player).find(zone => zone.kind === 'attachment' && zone.id === sourceId);
-          if (!player?.connected || !zone || zone.id !== sourceId || zone.kind !== 'attachment')
+          if (!player?.connected || !zone)
             return { ok: false, message: '请先走进对应附件区' };
-          const error = context.check(client, 'attachment', zone.resourceId);
+          const error = context.throttle(client);
           if (error) return { ok: false, message: error };
           const source = attachmentSource(zone);
           const key = attachmentSourceKey(player.mapId, zone.id);

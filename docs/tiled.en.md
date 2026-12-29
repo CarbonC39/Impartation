@@ -4,7 +4,7 @@ This guide is for map authors. It describes the map layers and interaction objec
 
 ## Map requirements
 
-Maps must be finite, orthogonal, use 16×16 pixel tiles, and be saved as Tiled JSON (`.tmj`). The map registry assigns each map an ID, file, and default spawn, and assigns each Space an initial map and its available maps. A map ID may differ from its filename.
+Maps must be finite, orthogonal, use square integer tiles (`8×8` through `64×64` pixels, `tilewidth === tileheight`), and be saved as Tiled JSON (`.tmj`). Character speed, footprint, sprite scale, and proximity voice radii scale automatically in logical tiles. The map registry assigns each map an ID, file, default spawn, and optional `bgm`, and assigns each Space an initial map and its available maps. A map ID may differ from its filename.
 
 Each map must have exactly these three object layers. They may be nested in Tiled groups:
 
@@ -25,7 +25,7 @@ Example registry:
     {
       "id": "main",
       "name": "Main Hall",
-      "cover": "/covers/main.png",
+      "cover": "covers/main.png",
       "initialMap": "lobby",
       "maps": ["lobby"]
     }
@@ -39,21 +39,24 @@ Semantic objects in this project support only unrotated points, rectangles, and 
 
 ## Interaction objects
 
-Put interaction objects in the `interactions` layer and set their Tiled `class` to the interaction type. Legacy maps may use `type`. Every interaction object needs a non-empty name. `action`, `attachment`, `board`, `pomodoro`, `Portal`, and `web` use the name as their map-local ID, so these names must be unique. `variantSelector`, `privateArea`, and `wardrobe` use the numeric ID assigned by Tiled. Tiled object IDs must be unique within the map.
+Put interaction objects in the `interactions` layer and set their Tiled `class` to the interaction type. Legacy maps may use `type`. Every interaction object needs a non-empty name. `action`, `attachment`, `board`, `pomodoro`, `privateAreaControl`, `Portal`, and `web` use the name as their map-local ID, so these names must be unique. `variantSelector`, `privateArea`, and `wardrobe` use the numeric ID assigned by Tiled. Tiled object IDs must be unique within the map.
 
 | Type | Shape | Required properties | Purpose |
 | --- | --- | --- | --- |
 | `action` | Point | string `action`, currently `sit` | Character action anchor |
 | `variantSelector` | Point | string `action` (currently `sit`), numeric `targetObjectId`, comma-separated string `variants` | Select linked furniture tiles while sitting |
-| `privateArea` | Rectangle or polygon | None | Temporarily invite members and restrict entry |
+| `privateArea` | Rectangle or polygon | None | Define the private room boundary |
+| `privateAreaControl` | Rectangle or polygon | Optional object `areaObjectId` | Access the private room lock and invitations |
 | `wardrobe` | Rectangle or polygon | None | Open the character wardrobe |
+| `pomodoro` | Rectangle or polygon | non-empty string `resourceId` (optional int `focusMinutes`, `breakMinutes`) | Shared Pomodoro timer |
 | `Portal` | Rectangle or polygon | string `targetMap`, string `targetSpawn` | Travel to another map in the same Space |
 | `web` | Rectangle or polygon | non-empty string `resourceId` | Open an external webpage entry |
+| Plugin custom types | Rectangle or polygon | non-empty string `resourceId` (plus optional plugin properties) | Bound to `zoneKinds` declared by an enabled external plugin |
 | `attachment` | Rectangle or polygon | string `mode`, string `attachmentIds` | Take a character attachment |
 
 ### Action anchors and furniture selection
 
-An action anchor is an `action` point; currently only `sit` is supported. Optional `facing` can be `up`, `down`, `left`, or `right`. If the character is not facing the required direction, they still sit in place but do not align to or occupy the seat. `offsetX` and `offsetY` fine-tune the sitting position in map pixels.
+An action anchor is an `action` point; currently only `sit` is supported. Optional `facing` can be `up`, `down`, `left`, or `right`. Selecting a specific chair sends its `anchorId`. The server checks reach, occupancy and the path to the seat, then turns the character to the authored direction on a successful sit. A generic sit from the action menu still requires matching `facing` to claim the nearest seat. Otherwise the character sits in place. `offsetX` and `offsetY` fine-tune the sitting position in map pixels.
 
 ```json
 {
@@ -77,13 +80,17 @@ Each selector must have its own target object. Furniture backgrounds can remain 
 
 Private areas are open initially. Members inside can invite online players and lock or unlock entry. A member loses membership after leaving; re-entry after the area is locked requires a new invitation. Invitations for players who have not entered can remain for up to 60 seconds after the area becomes empty. Private areas do not replace walls or collision.
 
+For older maps, add a reachable `privateAreaControl` inside each room that needs an invitation or lock panel. Set the object property `areaObjectId` to an overlapping `privateArea` on the same map, or omit it if exactly one room overlaps. The resolved `resourceId` is the room's numeric object ID as a string. Only active occupants can operate the controls. Where controls exist, the server checks that the player is standing in one assigned to that room. Rooms without controls retain the membership check and have no panel entry.
+
 A `wardrobe` area opens the character appearance editor. Draw furniture separately on regular tile layers.
+
+A `pomodoro` area provides a shared Pomodoro timer with optional integer properties `focusMinutes` and `breakMinutes` (`1`–`180`, defaults `25` and `5`). If multiple zones in a Space share the same `resourceId`, the first authored value per mode in Space map order, then Tiled object order, wins.
 
 A Portal's `targetMap` must be available in the current Space, and `targetSpawn` must name a spawn in that map. If multiple Spaces share a map, every Portal on it must be valid for each Space.
 
 ### External tools
 
-A `web` area maps its `resourceId` to a webpage URL in `EXTERNAL_TOOLS`. Entering the area only displays the entry; the player must click to open it. The external service manages its own login and permissions. See [external tool entry configuration](external-tools.en.md).
+A `web` area is handled by the official `web` plugin and maps its `resourceId` to a webpage URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area only displays the entry; the player must trigger it to open the link card or sandboxed embed. External plugins may declare additional zone kinds in their `manifest.json`. See [external tool entry configuration](external-tools.en.md).
 
 ### Character attachments
 
@@ -99,11 +106,11 @@ Attachments must use IDs registered by the project. For a tile that disappears w
 
 1. Insert a tile on a decorative object layer such as `attachment-visuals`, then drag it into position.
 2. Add an **object** property named `visualObjectId` to the attachment source area and select that tile object with Tiled's object picker.
-3. Use an upright, unflipped 16×16 atlas tile. Positions need not align to the grid; group and object-layer offsets are supported. Each visual belongs to one source and cannot also be a variant target.
+3. Use an upright, unflipped atlas tile (matching the map's `tileSize` or tileset size) placed inside the map bounds. Positions need not align to the grid; group and object-layer offsets are supported. Each visual belongs to one source and cannot also be a variant target.
 
 Do not also provide manual GID/X/Y properties or duplicate the visual on a static tile layer. Tiled supplies the global GID and bottom-left position; the project converts that position for rendering. Move the referenced tile object to reposition the source visual.
 
-Legacy maps may continue using manual properties. To hide a map tile while a unique attachment is taken, set integer properties `visualGid`, `visualX`, and `visualY` on the source object and remove the corresponding tile from the static tile layer. X/Y are map pixel coordinates aligned to the 16-pixel grid; all three properties are required together. Coordinates identify the top-left corner starting at `(0, 0)`; column 6, row 4 is `(80, 48)`. `visualGid` is the map-global GID, calculated as `tileset.firstgid + Tiled local tile ID`, rather than the local ID. Each tileset has its own `firstgid`.
+Legacy maps may continue using manual properties. To hide a map tile while a unique attachment is taken, set integer properties `visualGid`, `visualX`, and `visualY` (optional `visualWidth`, `visualHeight`, defaulting to the map's `tileSize`) on the source object and remove the corresponding tile from the static tile layer. X/Y are map pixel coordinates aligned to the map's `tileSize` grid; all three properties are required together. Coordinates identify the top-left corner starting at `(0, 0)` (for example, on a `16×16` map column 6, row 4 is `(80, 48)`). `visualGid` is the map-global GID, calculated as `tileset.firstgid + Tiled local tile ID`, rather than the local ID. Each tileset has its own `firstgid`.
 
 ## Rendering and validation
 
@@ -115,7 +122,7 @@ Optional boolean tile-layer properties:
 | `ySort = true` | Sort world-space horizontal band bottoms against player feet; preserve Tiled layer order within each band |
 | `abovePlayers = true` | Always above players; do not also enable `ySort` |
 
-Y-sorted content is drawn in world-space horizontal bands, each 16 pixels high. Tiles crossing a band boundary are cropped into separate fragments. Each band retains Tiled layer order, so shifted wall decorations cannot lose half their pixels behind an adjacent row from another layer. Positive, negative, fractional, and multi-tile X/Y offsets and nested group offsets are supported, along with tile flips, rotations, opacity, and animation. Tile-layer `x` and `y` use tile units; group `x` and `y` and all `offsetx` and `offsety` values use pixels. X does not contribute to Y depth.
+Y-sorted content is drawn in world-space horizontal bands, each one map `tileSize` high. Tiles crossing a band boundary are cropped into separate fragments. Each band retains Tiled layer order, so shifted wall decorations cannot lose half their pixels behind an adjacent row from another layer. Positive, negative, fractional, and multi-tile X/Y offsets and nested group offsets are supported, along with tile flips, rotations, opacity, and animation. Tile-layer `x` and `y` use tile units; group `x` and `y` and all `offsetx` and `offsety` values use pixels. X does not contribute to Y depth.
 
 A numeric `sortOffsetY` property (int or float, default `0`, in map pixels) deliberately changes depth: sorting Y = the world band's bottom Y + `sortOffsetY`. Positive values bring content forward; negative values move it backward, changing its overlap with other layers and players. Layer and group offsets need no reverse compensation. Multi-row objects still interleave with players by band, rather than sorting as a single object at a bottom anchor.
 

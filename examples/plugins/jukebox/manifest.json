@@ -1,0 +1,10 @@
+{
+  "id": "jukebox",
+  "name": "点唱机",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "zoneKinds": ["jukebox"],
+  "server": true,
+  "client": true,
+  "description": "空间范围共享点唱机，播放服主自备音频并与地图 BGM 平滑淡让"
+}

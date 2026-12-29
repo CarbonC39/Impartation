@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,8 @@ export function createWorldFixture(): string {
     layers: z.array(z.object({ name: z.string(), type: z.string(), objects: z.array(z.record(z.string(), z.unknown())).optional() }).passthrough()),
     tilesets: z.array(z.object({ name: z.string(), image: z.string() }).passthrough()),
   }).passthrough().parse(createTestMap());
-  const image = fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url));
+  copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(directory, 'tiles.png'));
+  const image = 'tiles.png';
   map.layers[0].name = 'floor';
   Object.assign(map.layers[0], { visible: true, opacity: 1, x: 0, y: 0 });
   map.layers.find(layer => layer.name === 'spawns')!.objects![0].name = 'entry';
@@ -27,11 +28,14 @@ export function createWorldFixture(): string {
     { id: 32, name: 'selector-web', class: 'web', x: 352, y: 448, width: 32, height: 32,
       properties: properties({ resourceId: 'shared-canvas' }) },
     { id: 30, name: 'quiet-room', class: 'privateArea', x: 256, y: 432, width: 128, height: 64 },
+    { id: 33, name: 'quiet-room-control', class: 'privateAreaControl', x: 320, y: 464, width: 64, height: 32,
+      properties: [{ name: 'areaObjectId', type: 'object', value: 30 }, { name: 'visualObjectId', type: 'object', value: 34 }] },
     { id: 31, name: 'mirror', class: 'wardrobe', x: 320, y: 432, width: 32, height: 32 },
     { id: 191, name: 'native-crown', class: 'attachment', x: 432, y: 352, width: 16, height: 16,
       properties: properties({ mode: 'single-unique', attachmentIds: 'party-crown', visualObjectId: 190 }) },
   );
   map.layers.push({ name: 'variant-decor', type: 'objectgroup', objects: [
+    { id: 34, name: 'quiet-room-control-visual', gid: 14, x: 368, y: 496, width: 16, height: 16 },
     { id: 190, name: 'source-visual', gid: 10, x: 432, y: 368, width: 16, height: 16 },
     { id: 90, name: 'sofa-item', gid: 8, x: 384, y: 448, width: 16, height: 16,
       properties: properties({ 'variant.computer': 6, 'variant.book': 18, 'variant.drawing-board': 31, 'variant.empty': -1 }) },
@@ -61,6 +65,12 @@ export function createWorldFixture(): string {
   const registryPath = join(directory, 'registry.json');
   writeFileSync(registryPath, JSON.stringify({ maps: [
     { id: 'workspace', file: 'entry.tmj', defaultSpawn: 'entry' }, { id: 'studio', file: 'studio.tmj', defaultSpawn: 'arrival' },
-  ], spaces: [{ id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'workspace', maps: ['workspace', 'studio'] }, { id: 'other', name: 'Other', cover: '/maps/tiles.png', initialMap: 'studio', maps: ['workspace', 'studio'] }] }));
+  ], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'workspace', maps: ['workspace', 'studio'] }, { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'studio', maps: ['workspace', 'studio'] }] }));
+  mkdirSync(join(directory, 'plugins', 'web'), { recursive: true });
+  writeFileSync(join(directory, 'plugins', 'web', 'config.json'), JSON.stringify({
+    'shared-document': { url: 'https://tools.example/resources/shared-document' },
+    'shared-canvas': { url: 'https://tools.example/resources/shared-canvas', mode: 'embed' },
+    'shared-drawing': { url: 'https://tools.example/resources/shared-drawing', mode: 'embed', manualExternalOpen: true },
+  }));
   return registryPath;
 }

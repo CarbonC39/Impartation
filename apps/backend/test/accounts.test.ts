@@ -8,7 +8,7 @@ import { createRoomWorldFixture } from './world-fixture.js';
 
 process.env.DATABASE_PATH = ':memory:';
 const fixture = createRoomWorldFixture();
-process.env.MAP_REGISTRY_PATH = fixture.registryPath;
+process.env.WORLD_DIR = fixture.directory;
 const { server } = await import('../src/app.config.js');
 const { db } = await import('../src/db.js');
 const { setRole } = await import('../src/identity.js');

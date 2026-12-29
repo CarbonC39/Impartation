@@ -1,10 +1,16 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 import { z } from 'zod';
-import { spaceIdSchema } from './world.js';
+import { POMODORO_DURATIONS, spaceIdSchema } from './world.js';
 
 export const ROOM_NAME = 'space';
+/** Terminal close: the account connection was closed by moderation or suspension. */
+export const SPACE_ACCOUNT_CLOSED_CLOSE_CODE = 4011;
 /** Terminal close: another connection has taken this account's seat in the Space. */
 export const SPACE_REPLACED_CLOSE_CODE = 4012;
+/** Terminal close: the account session expired or was revoked. */
+export const SPACE_IDENTITY_EXPIRED_CLOSE_CODE = 4013;
+/** Terminal close: no accessible spawn point remained on reconnect. */
+export const SPACE_NO_SPAWN_CLOSE_CODE = 4014;
 export const AVATARS = ['mint', 'amber', 'violet'] as const;
 export const avatarSchema = z.enum(AVATARS);
 import { APPEARANCE_ASSETS } from './appearanceAssets.generated.js';
@@ -36,16 +42,31 @@ export const inputSchema = z.object({
   y: z.number().int().min(-1).max(1),
 });
 export const chatSchema = z.object({ text: z.string().trim().min(1).max(500) });
+export const CHAT_COOLDOWN_MS = 500;
+export const clientConfigSchema = z.strictObject({
+  away: z.strictObject({
+    blurDelayMs: z.number().int().min(0).max(60_000).default(1500),
+    idleMs: z.number().int().min(0).max(3_600_000).default(180_000),
+  }).prefault({}),
+  chat: z.strictObject({
+    cooldownMs: z.number().int().min(0).max(10_000).default(CHAT_COOLDOWN_MS),
+  }).prefault({}),
+});
+export type ClientConfig = z.infer<typeof clientConfigSchema>;
+export const DEFAULT_CLIENT_CONFIG = clientConfigSchema.parse({});
 /** Typing indicator: the client refreshes `true` while composing; the server clears it after this long without a refresh. */
 export const typingSchema = z.object({ typing: z.boolean() }).strict();
-/** Embedded web tool presence: the server records the sender's current web zone and when it was opened, and clears both when they leave. */
-export const webToolOpenSchema = z.object({ open: z.boolean(), zoneId: z.string().trim().min(1).max(128).optional() }).strict();
 export const TYPING_TIMEOUT_MS = 8000;
+export const playerStatusSchema = z.object({ away: z.boolean().optional(), focus: z.boolean().optional() })
+  .strict().refine(value => value.away !== undefined || value.focus !== undefined, 'At least one status field is required');
+export type PlayerStatusInput = z.infer<typeof playerStatusSchema>;
 export type MovementInput = z.infer<typeof inputSchema>;
 export type JoinOptions = z.infer<typeof joinSchema>;
 /** `sessionId` is set by the server from the sending connection. */
 /** `privateAreaId` is the sender's private area ('' in public); only players in the same audience receive it. */
 export type ChatMessage = { id: string; sessionId: string; name: string; text: string; sentAt: number; privateAreaId: string };
+export type PresenceEventKind = 'join' | 'leave';
+export type PresenceEvent = { id: string; kind: PresenceEventKind; userId: string; name: string; sentAt: number };
 
 const resourceIdSchema = z.string().trim().min(1).max(128);
 export const boardPostSchema = z.object({ resourceId: resourceIdSchema, text: chatSchema.shape.text });
@@ -62,7 +83,6 @@ export type BoardDeleteInput = z.infer<typeof boardDeleteSchema>;
 export type PomodoroActionInput = z.infer<typeof pomodoroActionSchema>;
 export type InteractionResult = { ok: boolean; message: string };
 export const BOARD_LIMIT = 100;
-export const POMODORO_DURATIONS = { focus: 25 * 60_000, break: 5 * 60_000 } as const;
 export const BoardNote = schema({
   resourceId: t.string(), authorSessionId: t.string(), authorUserId: t.string(), name: t.string(), text: t.string(), createdAt: t.number(),
 }, 'BoardNote');
@@ -77,9 +97,10 @@ export const Player = schema({
   name: t.string(), avatar: t.string(), appearance: t.string().default('{}'), x: t.number(), y: t.number(),
   attachmentId: t.string().default(''), attachmentSource: t.string().default(''),
   userId: t.string(), role: t.string().default('member'),
-  mapId: t.string(), connected: t.boolean().default(true), voiceEnabled: t.boolean().default(false), typing: t.boolean().default(false), zoneId: t.string().default(''), webToolZone: t.string().default(''), webToolAt: t.number().default(0), privateAreaId: t.string().default(''),
+  mapId: t.string(), connected: t.boolean().default(true), voiceEnabled: t.boolean().default(false), typing: t.boolean().default(false), zoneId: t.string().default(''), privateAreaId: t.string().default(''),
   facing: t.string().default('down'), motion: t.string().default('idle'),
   action: t.string().default('none'), actionAnimated: t.boolean().default(false), actionTargetId: t.string().default(''),
+  away: t.boolean().default(false), focus: t.boolean().default(false),
 }, 'Player');
 export type Player = SchemaType<typeof Player>;
 // Authored object IDs are scoped by map. Visual variants contain no tile indices.
@@ -125,8 +146,6 @@ export const webToolConfigSchema = z.object({
   url: webToolUrlSchema,
   allowSameOrigin: z.boolean().optional(),
   manualExternalOpen: z.boolean().optional(),
-  // Legacy alias for manualExternalOpen; this never detects iframe failure.
-  fallback: z.literal('external').optional(),
 }).strict();
 export const webToolsConfigSchema = z.record(resourceIdSchema, webToolConfigSchema);
 export const webToolSchema = webToolConfigSchema.safeExtend({ resourceId: resourceIdSchema });
@@ -141,4 +160,6 @@ export * from './accounts.js';
 export * from './color.js';
 export * from './voice.js';
 export * from './navigation.js';
+export * from './plugins.js';
+export * from './emotes.js';
 export type { SpaceProtocol } from './protocol.js';

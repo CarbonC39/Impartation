@@ -1,8 +1,31 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AVATARS, DEFAULT_APPEARANCE, joinSchema, spaceJoinSchema, inputSchema, chatSchema, typingSchema, webToolOpenSchema, boardPostSchema,
+import { AVATARS, DEFAULT_APPEARANCE, joinSchema, spaceJoinSchema, inputSchema, chatSchema, typingSchema, playerStatusSchema, boardPostSchema,
   boardDeleteSchema, pomodoroActionSchema, activateActionSchema, CHARACTER_ACTION_NAMES,
-  selectVariantSchema, canHear, canConnectVoice, voiceOfferSchema, voiceIceCandidateSchema, voiceConfigSchema, voiceCredentialsSchema } from '@impartation/shared';
+  selectVariantSchema, canHear, canConnectVoice, voiceOfferSchema, voiceIceCandidateSchema, voiceConfigSchema, voiceCredentialsSchema,
+  createBaseInteractionDefinitions, pomodoroDurationsFor, pomodoroPropertiesSchema, spaceDefinitionSchema, type Zone } from '@impartation/shared';
+
+test('authored Pomodoro zones validate resource IDs and bounded integer durations', () => {
+  const definition = createBaseInteractionDefinitions().get('pomodoro')!;
+  const zone: Zone = { id: 'desk', kind: 'pomodoro', resourceId: 'timer', properties: { focusMinutes: 1, breakMinutes: 180 },
+    x: 0, y: 0, width: 16, height: 16 };
+  definition.validate(zone);
+  assert.deepEqual(pomodoroDurationsFor(zone), { focus: 60_000, break: 10_800_000 });
+  assert.deepEqual(pomodoroDurationsFor(), { focus: 1_500_000, break: 300_000 });
+  assert.deepEqual(pomodoroDurationsFor({ properties: { focusMinutes: 8 } }), { focus: 480_000, break: 300_000 });
+  assert.throws(() => definition.validate({ ...zone, resourceId: '' }));
+  for (const value of [{ focusMinutes: 0 }, { breakMinutes: 181 }, { focusMinutes: 1.5 }, { breakMinutes: '5' }]) {
+    assert.equal(pomodoroPropertiesSchema.safeParse(value).success, false);
+    assert.throws(() => definition.validate({ ...zone, properties: value }));
+  }
+});
+
+test('authored Space capacity accepts optional bounded integers', () => {
+  const space = { id: 'room', name: 'Room', maps: ['map'], initialMap: 'map', cover: 'cover.png' };
+  assert.equal(spaceDefinitionSchema.parse(space).maxClients, undefined);
+  for (const maxClients of [1, 65535]) assert.equal(spaceDefinitionSchema.parse({ ...space, maxClients }).maxClients, maxClients);
+  for (const maxClients of [0, 1.5, 65536, '16']) assert.equal(spaceDefinitionSchema.safeParse({ ...space, maxClients }).success, false);
+});
 
 test('voice payloads bound signaling size and reject malformed targets and ICE configuration', () => {
   const connectionId = '550e8400-e29b-41d4-a716-446655440000';
@@ -57,6 +80,17 @@ test('all nine direction inputs are allowed and extra fields cannot set authorit
   assert.deepEqual(inputSchema.parse({ x: 0, y: 1, sessionId: 'other-player', position: { x: 9000 } }), { x: 0, y: 1 });
 });
 
+test('player status accepts either or both booleans and requires a strict nonempty patch', () => {
+  for (const value of [{ away: false }, { focus: false }, { away: true, focus: false }, { away: false, focus: true }]) {
+    assert.deepEqual(playerStatusSchema.parse(value), value);
+  }
+  for (const value of [null, {}, { away: undefined, focus: undefined }, { away: 'true' }, { focus: 1 },
+    { away: true, focus: null }, { away: true, userId: 'other' }, { focus: true, sessionId: 'other' }, { focus: true, extra: false }]) {
+    assert.equal(playerStatusSchema.safeParse(value).success, false);
+  }
+  assert.throws(() => playerStatusSchema.parse({}), /At least one status field is required/);
+});
+
 test('character action requests accept only catalog actions and strip client authority', () => {
   assert.deepEqual(activateActionSchema.parse({ action: ' sit ', animated: true,
     objectId: 'seat-1', sessionId: 'other', x: 100, y: 200, facing: 'up', variant: 'occupied' }),
@@ -100,10 +134,6 @@ test('chat trims whitespace, allows 500 characters and keeps markup as plain tex
   assert.deepEqual(typingSchema.parse({ typing: true }), { typing: true });
   assert.equal(typingSchema.safeParse({ typing: 1 }).success, false);
   assert.equal(typingSchema.safeParse({ typing: true, sessionId: 'forged' }).success, false);
-  assert.deepEqual(webToolOpenSchema.parse({ open: true }), { open: true });
-  assert.deepEqual(webToolOpenSchema.parse({ open: true, zoneId: 'second-tool' }), { open: true, zoneId: 'second-tool' });
-  assert.equal(webToolOpenSchema.safeParse({ open: true, zoneId: '' }).success, false);
-  assert.equal(webToolOpenSchema.safeParse({ open: true, sessionId: 'forged' }).success, false);
   assert.equal(chatSchema.parse({ text: 'x'.repeat(500) }).text.length, 500);
 });
 for (const [name, value] of [

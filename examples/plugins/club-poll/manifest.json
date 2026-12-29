@@ -1,0 +1,10 @@
+{
+  "id": "club-poll",
+  "name": "活动室投票",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "zoneKinds": ["clubPoll"],
+  "server": true,
+  "client": true,
+  "description": "社团活动室快速投票与选题表决（外置 TS 插件示例）"
+}

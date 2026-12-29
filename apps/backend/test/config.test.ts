@@ -2,8 +2,52 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { clientConfigSchema, DEFAULT_CLIENT_CONFIG } from '@impartation/shared';
+import { loadConfig } from '../src/config-schema.js';
 
 const cwd = fileURLToPath(new URL('../../../', import.meta.url));
+
+test('room and client timing settings have validated defaults and accept environment overrides', () => {
+  const defaults = loadConfig({});
+  assert.equal(defaults.config.RECONNECTION_SECONDS, 20);
+  assert.equal(defaults.config.PRIVATE_AREA_IDLE_SECONDS, 60);
+  assert.deepEqual(defaults.clientConfig, DEFAULT_CLIENT_CONFIG);
+  assert.deepEqual(defaults.clientConfig, { away: { blurDelayMs: 1500, idleMs: 180_000 }, chat: { cooldownMs: 500 } });
+
+  const override = loadConfig({
+    RECONNECTION_SECONDS: '90', PRIVATE_AREA_IDLE_SECONDS: '120', AWAY_BLUR_DELAY_MS: '0', AWAY_IDLE_SECONDS: '0',
+  });
+  assert.equal(override.config.RECONNECTION_SECONDS, 90);
+  assert.equal(override.config.PRIVATE_AREA_IDLE_SECONDS, 120);
+  assert.deepEqual(override.clientConfig, { away: { blurDelayMs: 0, idleMs: 0 }, chat: { cooldownMs: 500 } });
+  assert.equal(loadConfig({ AWAY_IDLE_SECONDS: '60' }).clientConfig.away.idleMs, 60_000);
+});
+
+test('timing environment fields accept their endpoints and reject values outside their integer bounds', () => {
+  for (const [key, min, max] of [
+    ['RECONNECTION_SECONDS', 5, 300],
+    ['PRIVATE_AREA_IDLE_SECONDS', 10, 3600],
+    ['AWAY_BLUR_DELAY_MS', 0, 60_000],
+    ['AWAY_IDLE_SECONDS', 0, 3600],
+  ] as const) {
+    for (const value of [min, max]) assert.equal(loadConfig({ [key]: String(value) }).config[key], value);
+    for (const value of [min - 1, max + 1, min + 0.5, 'invalid']) {
+      assert.throws(() => loadConfig({ [key]: String(value) }), new RegExp(key));
+    }
+  }
+});
+
+test('client config validates nested defaults, bounds and unknown fields', () => {
+  assert.deepEqual(clientConfigSchema.parse({ away: { idleMs: 0 } }),
+    { away: { blurDelayMs: 1500, idleMs: 0 }, chat: { cooldownMs: 500 } });
+  assert.deepEqual(clientConfigSchema.parse({ away: { blurDelayMs: 60_000, idleMs: 3_600_000 }, chat: { cooldownMs: 10_000 } }),
+    { away: { blurDelayMs: 60_000, idleMs: 3_600_000 }, chat: { cooldownMs: 10_000 } });
+  for (const value of [{ extra: true }, { away: { extra: true } }, { chat: { extra: true } },
+    { away: { blurDelayMs: -1 } }, { away: { idleMs: 3_600_001 } }, { chat: { cooldownMs: 10_001 } },
+    { chat: { cooldownMs: 0.5 } }, { chat: { cooldownMs: '500' } }]) {
+    assert.equal(clientConfigSchema.safeParse(value).success, false);
+  }
+});
 
 function loadMaxClients(value?: string, expected?: number) {
   const env = { ...process.env };
@@ -18,11 +62,11 @@ function loadMaxClients(value?: string, expected?: number) {
   return result;
 }
 
-function loadVoiceRadius(values: Partial<Record<'VOICE_CONNECT_RADIUS' | 'VOICE_DISCONNECT_RADIUS', string>>) {
+function loadVoiceRadius(values: NodeJS.ProcessEnv) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  delete env.VOICE_CONNECT_RADIUS;
-  delete env.VOICE_DISCONNECT_RADIUS;
+  delete env.VOICE_CONNECT_RADIUS_TILES;
+  delete env.VOICE_DISCONNECT_RADIUS_TILES;
   Object.assign(env, values);
   return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',
     "const { voiceConfig } = await import('./apps/backend/src/config.ts'); console.log(`${voiceConfig.connectRadius},${voiceConfig.disconnectRadius}`);"],
@@ -77,10 +121,10 @@ test('voice radii default wider and accept environment overrides', () => {
   const defaults = loadVoiceRadius({});
   assert.equal(defaults.status, 0, defaults.stderr);
   assert.match(defaults.stdout, /320,384/);
-  const override = loadVoiceRadius({ VOICE_CONNECT_RADIUS: '512', VOICE_DISCONNECT_RADIUS: '640' });
+  const override = loadVoiceRadius({ VOICE_CONNECT_RADIUS_TILES: '32', VOICE_DISCONNECT_RADIUS_TILES: '40' });
   assert.equal(override.status, 0, override.stderr);
   assert.match(override.stdout, /512,640/);
-  assert.notEqual(loadVoiceRadius({ VOICE_CONNECT_RADIUS: '400', VOICE_DISCONNECT_RADIUS: '300' }).status, 0);
+  assert.notEqual(loadVoiceRadius({ VOICE_CONNECT_RADIUS_TILES: '25', VOICE_DISCONNECT_RADIUS_TILES: '20' }).status, 0);
 });
 
 test('registration mode defaults to open and admin mode disables public registration', () => {

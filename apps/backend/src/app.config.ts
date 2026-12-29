@@ -1,19 +1,24 @@
 import { defineServer, defineRoom } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
-import { SpaceRoom } from './rooms/SpaceRoom.js';
-import { db } from './db.js';
 import express from 'express';
 import { toNodeHandler } from 'better-auth/node';
-import { auth } from './identity.js';
-import { accountRoutes } from './account-routes.js';
-import { config, voiceConfig } from './config.js';
-import { activeProfile, identityFromHeaders } from './identity.js';
+import { config, clientConfig, voiceConfig } from './config.js';
 import { issueVoiceCredentials } from './voice-credentials.js';
-import { worldRegistry, renderMaps, worldAssets } from './world.js';
-import { loadWebTools } from './interactions/web/config.js';
-import { spaceQueueRoutes } from './space-queue-routes.js';
+import { worldRegistry, renderMaps, worldAssets, worldCovers, worldBgms } from './world.js';
+import { loadWebToolsConfig, validateWebTools } from './interactions/web/config.js';
+import { loadedPlugins } from './plugins/index.js';
+import { loadedEmotes } from './emotes/index.js';
 
-const webTools = loadWebTools(config.EXTERNAL_TOOLS, worldRegistry.maps.map(map => map.world));
+// Wait for plugin and world validation before evaluating modules that open the database.
+const webTools = loadWebToolsConfig(config.WORLD_ROOT, new URL(config.IDENTITY_BASE_URL).origin);
+validateWebTools(webTools, worldRegistry.maps.map(map => map.world));
+for (const warning of loadedEmotes.warnings) console.warn(warning);
+if (config.officialPlugins.includes('web')) loadedPlugins.plugins.get('web')!.config = { tools: webTools };
+const { db } = await import('./db.js');
+const { SpaceRoom } = await import('./rooms/SpaceRoom.js');
+const { auth, activeProfile, identityFromHeaders } = await import('./identity.js');
+const { accountRoutes } = await import('./account-routes.js');
+const { spaceQueueRoutes } = await import('./space-queue-routes.js');
 
 export const server = defineServer({
   transport: new WebSocketTransport(),
@@ -33,9 +38,45 @@ export const server = defineServer({
       return handleAuth(req, res);
     });
     app.use('/api', express.json({ limit: '16kb', strict: false }));
+    app.get('/api/emotes/manifest', (_req, res) => { res.json(loadedEmotes.manifest); });
+    app.get('/api/emotes/:packId/:emoteId', (req, res) => {
+      const entry = loadedEmotes.byQualifiedId.get(`${req.params.packId}:${req.params.emoteId}`);
+      if (!entry) { res.sendStatus(404); return; }
+      res.setHeader('Content-Type', entry.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', req.query.v === entry.contentHash ? 'public, max-age=31536000, immutable' : 'no-store');
+      // The catalog already filters hidden entries. The configured world path can itself be hidden.
+      res.sendFile(entry.filePath, { dotfiles: 'allow' });
+    });
+    app.use('/api/emotes', (_req, res) => { res.sendStatus(404); });
+    app.get('/api/plugins/manifest', (_req, res) => { res.json(loadedPlugins.manifestResponse); });
+    app.get('/api/plugins/:id/client.js', (req, res) => {
+      const client = loadedPlugins.plugins.get(req.params.id)?.client;
+      if (!client) { res.sendStatus(404); return; }
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', req.query.v === client.hash ? 'public, max-age=31536000, immutable' : 'no-store');
+      res.send(client.code);
+    });
+    app.get('/api/plugins/:id/assets/*assetPath', (req, res) => {
+      const { id, assetPath } = req.params;
+      const key = Array.isArray(assetPath) ? assetPath.join('/') : String(assetPath ?? '');
+      const file = loadedPlugins.plugins.get(id)?.assets.get(key);
+      if (!file) { res.sendStatus(404); return; }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(file);
+    });
+    app.use('/api/plugins', (_req, res) => { res.sendStatus(404); });
     app.use('/api', spaceQueueRoutes);
     app.get('/api/world', (_req, res) => { res.json(worldRegistry); });
+    app.get('/api/world/covers/:spaceId', (req, res) => {
+      const file = worldCovers.get(req.params.spaceId);
+      if (!file) { res.sendStatus(404); return; }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(file);
+    });
     app.get('/api/occupancy', (_req, res) => { res.json(SpaceRoom.occupancy()); });
+    app.get('/api/client-config', (_req, res) => { res.json(clientConfig); });
     app.get('/api/voice-config', (_req, res) => { res.json(voiceConfig); });
     app.get('/api/voice-credentials', async (req, res) => {
       const headers = new Headers();
@@ -49,9 +90,16 @@ export const server = defineServer({
       if (!map) { res.sendStatus(404); return; }
       res.json(map);
     });
+    app.get('/api/maps/:id/bgm', (req, res) => {
+      const file = worldBgms.get(req.params.id);
+      if (!file) { res.sendStatus(404); return; }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(file, { dotfiles: 'allow' });
+    });
     app.get('/api/maps/:id/assets/:asset', (req, res) => {
       const file = worldAssets.get(`${req.params.id}/${req.params.asset}`);
       if (!file) { res.sendStatus(404); return; }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.sendFile(file);
     });
     app.get('/api/tools', (_req, res) => { res.json(webTools); });

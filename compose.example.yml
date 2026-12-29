@@ -16,25 +16,31 @@ services:
       REGISTRATION_CODE: ${REGISTRATION_CODE:-}
 
       SPACE_MAX_CLIENTS: ${SPACE_MAX_CLIENTS:-32}
-      VOICE_CONNECT_RADIUS: ${VOICE_CONNECT_RADIUS:-320}
-      VOICE_DISCONNECT_RADIUS: ${VOICE_DISCONNECT_RADIUS:-384}
+      RECONNECTION_SECONDS: ${RECONNECTION_SECONDS:-20}
+      PRIVATE_AREA_IDLE_SECONDS: ${PRIVATE_AREA_IDLE_SECONDS:-60}
+      AWAY_BLUR_DELAY_MS: ${AWAY_BLUR_DELAY_MS:-1500}
+      AWAY_IDLE_SECONDS: ${AWAY_IDLE_SECONDS:-180}
+      VOICE_CONNECT_RADIUS_TILES: ${VOICE_CONNECT_RADIUS_TILES:-20}
+      VOICE_DISCONNECT_RADIUS_TILES: ${VOICE_DISCONNECT_RADIUS_TILES:-24}
+      VOICE_MAX_PEERS: ${VOICE_MAX_PEERS:-6}
+      VOICE_SCAN_INTERVAL_MS: ${VOICE_SCAN_INTERVAL_MS:-1000}
 
       # Want TURN for voice across restricted networks? Uncomment these and coturn.
       # VOICE_TURN_URLS: turn:${VW_HOST}:3478?transport=udp,turn:${VW_HOST}:3478?transport=tcp
       # VOICE_TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?Set TURN_SHARED_SECRET in compose.env}
       # VOICE_TURN_CREDENTIAL_TTL_SECONDS: ${TURN_CREDENTIAL_TTL:-3600}
 
-      # Want in-map links to Etherpad, WBO or Neko? Uncomment and keep only enabled tools.
-      # EXTERNAL_TOOLS: >-
-      #   {"shared-document":{"url":"https://${VW_HOST}/pad/p/workspace","mode":"embed","allowSameOrigin":true,"manualExternalOpen":true},"shared-canvas":{"url":"https://${VW_HOST}/board/boards/workspace","mode":"embed","allowSameOrigin":true,"manualExternalOpen":true},"nekobrowser":{"url":"https://${BROWSER_HOST}/"}}
-
-      # Want custom Tiled maps? Uncomment this and the content mount below.
-      # MAP_REGISTRY_PATH: /app/content/registry.json
+      # Mount a custom world with registry.json, maps/, covers/, and plugins/.
+      # WORLD_DIR: /app/world
+      # Bundled plugin IDs. An empty value disables official plugins.
+      OFFICIAL_PLUGINS: ${OFFICIAL_PLUGINS-web}
+      # Comma-separated plugin IDs under WORLD_DIR/plugins/.
+      ENABLED_PLUGINS: ${ENABLED_PLUGINS:-}
 
     volumes:
       - vw_data:/app/data
-      # Mount the directory containing your custom map registry and assets.
-      # - ./content:/app/content:ro
+      # Mount the unified world directory containing registry.json and its referenced files.
+      # - ./world:/app/world:ro
 
     # Expose the app locally. Use your own HTTPS proxy or enable Caddy below.
     ports:
@@ -59,8 +65,6 @@ services:
   #   restart: unless-stopped
   #   environment:
   #     VW_HOST: ${VW_HOST}
-  #     # Want Neko too? Uncomment BROWSER_HOST and its Caddyfile route.
-  #     # BROWSER_HOST: ${BROWSER_HOST}
   #   ports:
   #     - "80:80"
   #     - "443:443"
@@ -94,78 +98,11 @@ services:
   #     - --no-multicast-peers
   #     - --log-file=stdout
 
-  # Want collaborative documents? Uncomment Etherpad, its database and volumes,
-  # the /pad Caddyfile route, Etherpad passwords and its EXTERNAL_TOOLS entry.
-  # etherpad:
-  #   image: ghcr.io/ether/etherpad:latest
-  #   restart: unless-stopped
-  #   user: "0:0"
-  #   environment:
-  #     NODE_ENV: production
-  #     DB_TYPE: postgres
-  #     DB_HOST: etherpad-db
-  #     DB_PORT: "5432"
-  #     DB_NAME: etherpad
-  #     DB_USER: etherpad
-  #     DB_PASS: ${ETHERPAD_DB_PASSWORD:?Set ETHERPAD_DB_PASSWORD in compose.env}
-  #     ADMIN_PASSWORD: ${ETHERPAD_ADMIN_PASSWORD:?Set ETHERPAD_ADMIN_PASSWORD in compose.env}
-  #     DEFAULT_PAD_TEXT: " "
-  #     DISABLE_IP_LOGGING: "true"
-  #     TRUST_PROXY: "true"
-  #   volumes:
-  #     - etherpad_var:/opt/etherpad-lite/var
-  #     - etherpad_plugins:/opt/etherpad-lite/src/plugin_packages
-  #   depends_on:
-  #     etherpad-db:
-  #       condition: service_healthy
-
-  # etherpad-db:
-  #   image: postgres:17-alpine
-  #   restart: unless-stopped
-  #   environment:
-  #     POSTGRES_DB: etherpad
-  #     POSTGRES_USER: etherpad
-  #     POSTGRES_PASSWORD: ${ETHERPAD_DB_PASSWORD:?Set ETHERPAD_DB_PASSWORD in compose.env}
-  #   volumes:
-  #     - etherpad_db:/var/lib/postgresql/data
-  #   healthcheck:
-  #     test: ["CMD-SHELL", "pg_isready -U etherpad -d etherpad"]
-  #     interval: 10s
-  #     timeout: 5s
-  #     retries: 5
-
-  # Want a whiteboard? Uncomment WBO, its volume, the /board Caddyfile route
-  # and its EXTERNAL_TOOLS entry.
-  # wbo:
-  #   image: lovasoa/wbo:latest
-  #   restart: unless-stopped
-  #   environment:
-  #     WBO_BASE_PATH: /board
-  #     WBO_IP_SOURCE: X-Forwarded-For
-  #   volumes:
-  #     - wbo_data:/opt/app/server-data
-
-  # Want a shared browser? Uncomment Neko, the Neko Caddyfile route,
-  # BROWSER_HOST, PUBLIC_IP and both NEKO_* passwords in compose.env.
-  # neko:
-  #   image: ghcr.io/m1k1o/neko/firefox:latest
-  #   restart: unless-stopped
-  #   shm_size: 2gb
-  #   environment:
-  #     NEKO_MEMBER_MULTIUSER_USER_PASSWORD: ${NEKO_USER_PASSWORD}
-  #     NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD: ${NEKO_ADMIN_PASSWORD}
-  #     NEKO_WEBRTC_EPR: 52000-52100
-  #     NEKO_WEBRTC_NAT1TO1: ${PUBLIC_IP}
-  #   ports:
-  #     - "52000-52100:52000-52100/udp"
+  # External web tools (whiteboard, docs, shared screen) are deployed separately
+  # and linked via WORLD_DIR/plugins/web/config.json. See docs/external-tools.md.
 
 volumes:
   vw_data:
 
   # caddy_data:
   # caddy_config:
-
-  # etherpad_var:
-  # etherpad_plugins:
-  # etherpad_db:
-  # wbo_data:

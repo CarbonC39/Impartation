@@ -1,30 +1,44 @@
 import { randomUUID } from 'node:crypto';
-import { Room, validate, CloseCode, ServerError, type AuthContext } from '@colyseus/core';
+import { Room, validate, ClientState, CloseCode, ServerError, type AuthContext } from '@colyseus/core';
 import { WebSocketClient } from '@colyseus/ws-transport';
-import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSchema, typingSchema, webToolOpenSchema, TYPING_TIMEOUT_MS, stepMovement, currentZone, currentZones,
-  TICK_MS, SPACE_REPLACED_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
+import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSchema, typingSchema, playerStatusSchema, TYPING_TIMEOUT_MS, stepMovement, currentZone, currentZones,
+  CHAT_COOLDOWN_MS, TILE_SIZE, TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
   voiceIceCandidateSchema, voiceEndSchema, type VoiceOffer, type VoiceAnswer, type VoiceIceCandidate, type VoiceEnd,
-  type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone } from '@impartation/shared';
+  type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone,
+  type PlayerStatusInput, type PluginRequest, type PluginResponse, type InteractionResult } from '@impartation/shared';
 import { worldRegistry, worlds as allMaps } from '../world.js';
 import { createInteractions } from '../interactions/index.js';
-import type { SpaceClient } from '../interactions/context.js';
+import type { PlayfulInteraction, SpaceClient } from '../interactions/context.js';
 import { activeProfile, ensureProfile, identityFromHeaders, identityEvents, type Identity } from '../identity.js';
 import { db } from '../db.js';
 import { config, voiceConfig } from '../config.js';
 import { cancelAction } from '../interactions/action/handler.js';
 import { VoiceSignaling } from './VoiceSignaling.js';
+import { PresenceTracker } from './PresenceTracker.js';
 import { clearPlayerAttachment } from '../interactions/attachment/handler.js';
 import { spaceQueue } from '../space-queue.js';
+import { loadedPlugins } from '../plugins/index.js';
+import { PluginRoomHost } from '../plugins/room-host.js';
+
+const STATUS_BURST = 10;
+const STATUS_REFILL_MS = 100;
+const INGRESS_BURST = 12;
+const INGRESS_REFILL_MS = 100;
+const PLAYFUL_BURST = 4;
+const PLAYFUL_REFILL_MS = 250;
+const INTERACTION_COOLDOWN_MS = 500;
+const INTERACTION_RATE_MESSAGE = '操作过快，请稍后重试';
+
+type TokenBuckets = Map<string, { tokens: number; updatedAt: number }>;
 
 export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; metadata: { spaceId: string } }> {
   state = new SpaceState();
-  maxClients = config.SPACE_MAX_CLIENTS;
   // The supported deployment is one backend process. Claim before the first await in onCreate.
   private static instances = new Map<string, SpaceRoom>();
   private maps = new Map<string, RegisteredMap>();
   private worldMaps: WorldMap[] = [];
   private initialMap = '';
-  reconnectionSeconds = 20;
+  reconnectionSeconds = config.RECONNECTION_SECONDS;
   private identities = new Map<string, Identity>();
   // A connection slot is claimed on admission and held through reconnect attempts.
   // Each Space has one live room, so this map enforces userId + this Space ID.
@@ -33,24 +47,53 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private takeoverHolds = 0;
   private takeoverAutoDispose = true;
   private joinedAt = new Map<string, number>();
+  private connectionGenerations = new Map<string, number>();
+  private connectionGeneration = 0;
+  private pluginHost?: PluginRoomHost;
   private pendingReconnections = new Map<string, ReturnType<SpaceRoom['allowReconnection']>>();
   private commandCursor = 0;
   private movementInputs = new Map<string, MovementInput & { receivedAt: number }>();
   private lastChat = new Map<string, number>();
+  private statusRates: TokenBuckets = new Map();
   private typingUntil = new Map<string, number>();
   private lastInteraction = new Map<string, number>();
-  private voice = new VoiceSignaling(this.state, voiceConfig, id => this.clients.find(client => client.sessionId === id));
+  private ingressRates: TokenBuckets = new Map();
+  private playfulRates: Record<PlayfulInteraction, TokenBuckets> = {
+    takeAttachment: new Map(),
+    activateAction: new Map(),
+    selectVariant: new Map(),
+  };
+  private readonly presenceTracker = new PresenceTracker({
+    emit: (event, excludeSessionId) => {
+      for (const client of this.clients) {
+        if (client.sessionId !== excludeSessionId && this.state.players.get(client.sessionId)?.connected) {
+          client.send('presence', event);
+        }
+      }
+    },
+    setTimeout: (fn, ms) => this.clock.setTimeout(fn, ms),
+  });
+  private voice = new VoiceSignaling(
+    this.state,
+    voiceConfig,
+    id => this.clients.find(client => client.sessionId === id),
+    mapId => this.maps.get(mapId)?.world.tileSize ?? TILE_SIZE,
+  );
   private interactions = createInteractions({
     state: this.state, maps: this.maps, worlds: this.worldMaps,
+    privateAreaIdleMs: config.PRIVATE_AREA_IDLE_SECONDS * 1000,
     authorize: client => this.authorize(client), check: (client, kind, resource) => this.checkInteraction(client, kind, resource),
     resetMovement: client => this.movementInputs.delete(client.sessionId),
     onMapChanged: client => {
       this.setTyping(client.sessionId, false);
-      const player = this.state.players.get(client.sessionId);
-      if (player) this.setWebTool(player, '');
+      this.pluginHost?.syncPlayerSubscriptions(client.sessionId);
       this.voice.tick();
     },
+    onPositionChanged: sessionId => this.pluginHost?.syncPlayerSubscriptions(sessionId),
     throttle: client => this.throttleInteraction(client),
+    throttlePlayful: (client, interaction) =>
+      this.takeRateToken(this.playfulRates[interaction], client.sessionId, PLAYFUL_BURST, PLAYFUL_REFILL_MS)
+        ? undefined : INTERACTION_RATE_MESSAGE,
   });
 
   // Matchmaking normally skips full rooms before instance onAuth can run. Free the
@@ -68,15 +111,20 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     if (!spaceQueue.mayJoin(parsed.spaceId, parsed.queueTicket, identity.userId, identity.sessionId,
       Boolean(previous), SpaceRoom.isAvailable(parsed.spaceId))) throw new ServerError(409, 'Wait for your queue turn');
     if (!room?.hasReachedMaxClients() || !previous) return true;
-    ensureProfile(identity.userId, parsed);
+    const { name } = ensureProfile(identity.userId, parsed);
     const releaseDisposal = room.holdDisposal();
+    let replacementToken: number | undefined;
     try {
+      replacementToken = room.beginPresenceReplacement(identity.userId, previous, name);
       room.replaceConnection(previous);
       const deadline = Date.now() + 3000;
       while (room.hasReachedMaxClients() || room.locked) {
         if (Date.now() >= deadline) throw new ServerError(409, 'Previous connection is still closing; retry joining');
         await new Promise<void>(resolve => { room.clock.setTimeout(resolve, 10); });
       }
+    } catch (error) {
+      room.cancelPresenceReplacement(identity.userId, replacementToken);
+      throw error;
     } finally {
       releaseDisposal();
     }
@@ -105,7 +153,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         online++;
         counts.set(player.mapId, counts.get(player.mapId)! + 1);
       }
-      return { id: space.id, online, capacity: room?.maxClients ?? config.SPACE_MAX_CLIENTS,
+      return { id: space.id, online, capacity: room?.maxClients ?? space.maxClients ?? config.SPACE_MAX_CLIENTS,
         maps: space.maps.map(id => ({ id, online: counts.get(id)! })) };
     }) };
   }
@@ -125,6 +173,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   }
 
   private replaceConnection(sessionId: string) {
+    this.releasePluginConnection(sessionId);
     this.pendingReconnections.get(sessionId)?.reject(new Error('Account connected from another device'));
     const client = this.clients.find(client => client.sessionId === sessionId);
     client?.leave(SPACE_REPLACED_CLOSE_CODE, 'Account connected from another device');
@@ -137,6 +186,14 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.removeConnection(sessionId);
   }
 
+  private beginPresenceReplacement(userId: string, sessionId: string, name: string) {
+    return this.presenceTracker.beginReplacement(userId, sessionId, name);
+  }
+
+  private cancelPresenceReplacement(userId: string, token: number | undefined) {
+    if (token !== undefined) this.presenceTracker.cancelReplacement(userId, token);
+  }
+
   static disconnectUser(userId: string, cutoff = Date.now()) {
     for (const room of SpaceRoom.instances.values()) room.disconnectUser(userId, cutoff);
   }
@@ -144,13 +201,14 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private disconnectUser(userId: string, cutoff: number) {
     for (const [sessionId, identity] of [...this.identities]) {
       if (identity.userId !== userId || (this.joinedAt.get(sessionId) ?? 0) > cutoff) continue;
+      this.releasePluginConnection(sessionId);
       this.movementInputs.delete(sessionId);
       const player = this.state.players.get(sessionId);
       if (player) player.connected = false;
       this.voice.clear(sessionId);
       this.identities.delete(sessionId);
       this.pendingReconnections.get(sessionId)?.reject(new Error('Disconnected by administrator'));
-      this.clients.find(client => client.sessionId === sessionId)?.leave(4011, 'Account connection closed');
+      this.clients.find(client => client.sessionId === sessionId)?.leave(SPACE_ACCOUNT_CLOSED_CLOSE_CODE, 'Account connection closed');
     }
   }
 
@@ -170,6 +228,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       if (!player) return;
       if (input.x || input.y) {
         cancelAction({ state: this.state, maps: this.maps }, player, client.sessionId);
+        this.pluginHost?.syncPlayerSubscriptions(client.sessionId);
         player.facing = movementFacing(input, facingSchema.parse(player.facing));
       }
       if (!input.x && !input.y) player.motion = 'idle';
@@ -180,11 +239,14 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       const player = this.state.players.get(client.sessionId);
       if (player?.connected) player.facing = facing;
     }),
-    chat: validate(chatSchema, async (client: SpaceClient, { text }: { text: string }) => {
-      if (!await this.authorize(client)) return;
+    chat: { format: chatSchema, handler: async (client: SpaceClient, { text }: { text: string }): Promise<InteractionResult> => {
+      if (!await this.authorize(client)) return { ok: false, message: '身份已失效，请重新连接' };
       const player = this.state.players.get(client.sessionId);
+      if (!player?.connected) return { ok: false, message: '身份已失效，请重新连接' };
       const now = Date.now();
-      if (!player || now - (this.lastChat.get(client.sessionId) ?? 0) < 500) return;
+      if (now - (this.lastChat.get(client.sessionId) ?? -Infinity) < CHAT_COOLDOWN_MS) {
+        return { ok: false, message: '发送太快了，请稍后再试' };
+      }
       this.lastChat.set(client.sessionId, now);
       this.setTyping(client.sessionId, false);
       const message: ChatMessage = { id: randomUUID(), sessionId: client.sessionId, name: player.name, text, sentAt: now,
@@ -193,17 +255,18 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         const listener = this.state.players.get(target.sessionId);
         if (listener?.connected && canReceive(player, listener)) target.send('chat', message);
       }
-    }),
+      return { ok: true, message: '' };
+    } },
     typing: validate(typingSchema, async (client: SpaceClient, { typing }: { typing: boolean }) => {
       if (!await this.authorize(client)) return;
       this.setTyping(client.sessionId, typing);
     }),
-    webTool: validate(webToolOpenSchema, async (client: SpaceClient, { open, zoneId }: { open: boolean; zoneId?: string }) => {
-      if (!await this.authorize(client)) return;
+    status: validate(playerStatusSchema, async (client: SpaceClient, input: PlayerStatusInput) => {
+      if (!this.allowStatusUpdate(client.sessionId) || !await this.authorize(client)) return;
       const player = this.state.players.get(client.sessionId);
-      if (!player) return;
-      const zone = currentZones(this.maps.get(player.mapId)!.world, player).find(zone => zone.kind === 'web' && (!zoneId || zone.id === zoneId));
-      this.setWebTool(player, open && player.connected && zone?.kind === 'web' ? zone.id : '');
+      if (!player?.connected) return;
+      if (input.away !== undefined) player.away = input.away;
+      if (input.focus !== undefined) player.focus = input.focus;
     }),
     voiceEnabled: validate(voiceEnabledSchema, async (client: SpaceClient, input: { enabled: boolean }) => {
       if (!await this.authorize(client)) return false;
@@ -222,8 +285,30 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     voiceEnd: validate(voiceEndSchema, async (client: SpaceClient, input: VoiceEnd) => {
       if (await this.authorize(client)) this.voice.end(client.sessionId, input);
     }),
+    'plugin:request': async (client: SpaceClient, raw: PluginRequest): Promise<PluginResponse> =>
+      this.pluginHost ? this.pluginHost.handleRequest(client, raw) : { ok: false, code: 'ROOM_NOT_READY', message: '房间尚未就绪' },
     ...this.interactions.messages,
+    activateAction: this.guardIngress(this.interactions.messages.activateAction),
+    takeAttachment: this.guardIngress(this.interactions.messages.takeAttachment),
+    selectVariant: this.guardIngress(this.interactions.messages.selectVariant),
   };
+
+  // Charge even invalid attempts before profile lookup or spatial checks. Only valid
+  // interactions reach the separate, per-action gameplay buckets.
+  private guardIngress<Format, Input>(message: {
+    format: Format;
+    handler(client: SpaceClient, input: Input): Promise<InteractionResult>;
+  }) {
+    return {
+      format: message.format,
+      handler: async (client: SpaceClient, input: Input): Promise<InteractionResult> => {
+        if (!this.takeRateToken(this.ingressRates, client.sessionId, INGRESS_BURST, INGRESS_REFILL_MS)) {
+          return { ok: false, message: INTERACTION_RATE_MESSAGE };
+        }
+        return message.handler(client, input);
+      },
+    };
+  }
 
   private async authorize(client: SpaceClient) {
     const identity = this.identities.get(client.sessionId);
@@ -232,19 +317,24 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     if (!value || !identity || !player?.connected || this.identities.get(client.sessionId) !== identity
       || this.connectedUsers.get(identity.userId) !== client.sessionId) return;
     player.name = value.name; player.avatar = value.avatar; player.appearance = JSON.stringify(value.appearance); player.role = value.role;
+    this.presenceTracker.updateName(identity.userId, value.name);
     return value;
   }
 
-  /** Opening time orders the desk beside the tool the same way for everyone; reopening keeps it. */
-  private setWebTool(player: Player, zoneId: string) {
-    if (player.webToolZone === zoneId) return;
-    player.webToolZone = zoneId;
-    player.webToolAt = zoneId ? Date.now() : 0;
+  private allowStatusUpdate(sessionId: string) {
+    return this.takeRateToken(this.statusRates, sessionId, STATUS_BURST, STATUS_REFILL_MS);
   }
-  private refreshWebTool(player: Player) {
-    if (player.webToolZone && !currentZones(this.maps.get(player.mapId)!.world, player)
-      .some(zone => zone.kind === 'web' && zone.id === player.webToolZone)) this.setWebTool(player, '');
+
+  private takeRateToken(buckets: TokenBuckets, sessionId: string, burst: number, refillMs: number): boolean {
+    const now = performance.now();
+    if (!Number.isFinite(now)) return false;
+    const rate = buckets.get(sessionId);
+    const tokens = rate ? Math.min(burst, rate.tokens + Math.max(0, now - rate.updatedAt) / refillMs) : burst;
+    if (tokens < 1) return false;
+    buckets.set(sessionId, { tokens: tokens - 1, updatedAt: Math.max(now, rate?.updatedAt ?? now) });
+    return true;
   }
+
   /** Typing is only an expiring hint: chat, disconnect, leave or silence clears it. */
   private setTyping(sessionId: string, typing: boolean) {
     const player = this.state.players.get(sessionId);
@@ -262,8 +352,11 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   }
 
   private throttleInteraction(client: SpaceClient): string | undefined {
-    const now = Date.now();
-    if (now - (this.lastInteraction.get(client.sessionId) ?? 0) < 500) return '操作过快，请稍后重试';
+    const now = performance.now();
+    const last = this.lastInteraction.get(client.sessionId);
+    if (!Number.isFinite(now) || (last !== undefined && Math.max(0, now - last) < INTERACTION_COOLDOWN_MS)) {
+      return INTERACTION_RATE_MESSAGE;
+    }
     this.lastInteraction.set(client.sessionId, now);
   }
 
@@ -273,10 +366,10 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     if (!space) throw new ServerError(404, 'Unknown Space');
     const existing = SpaceRoom.instances.get(space.id);
     if (existing) throw new ServerError(409, existing.locked ? 'Space is full' : 'Space already active; join the existing Space');
-    SpaceRoom.instances.set(space.id, this);
     this.commandCursor = (db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM moderation_commands').get() as { id: number }).id;
     this.state.spaceId = space.id;
     this.metadata = { spaceId: space.id };
+    this.maxClients = space.maxClients ?? config.SPACE_MAX_CLIENTS;
     this.initialMap = space.initialMap;
     for (const id of space.maps) {
       const map = allMaps.get(id)!;
@@ -285,16 +378,23 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     }
     this.patchRate = TICK_MS;
     for (const handler of this.interactions.registry.values()) handler.initialize?.();
+    this.pluginHost = new PluginRoomHost({
+      spaceId: space.id, maps: this.maps, state: this.state, clock: this.clock, database: db, plugins: loadedPlugins,
+      authorize: client => this.authorize(client),
+      getClient: sessionId => this.clients.find(client => client.sessionId === sessionId),
+      getConnectionGeneration: sessionId => this.connectionGenerations.get(sessionId) ?? 0,
+    });
+    this.pluginHost.initialize();
+    SpaceRoom.instances.set(space.id, this);
     this.clock.setInterval(() => {
       this.pollModeration();
       this.voice.tick();
       const now = Date.now();
       for (const [id, until] of this.typingUntil) if (until <= now) this.setTyping(id, false);
-      // Portals and actions move players without the movement step; leaving the zone closes the tool.
-      for (const player of this.state.players.values()) this.refreshWebTool(player);
       for (const handler of this.interactions.registry.values()) handler.tick?.();
+      for (const sessionId of this.state.players.keys()) this.pluginHost?.syncPlayerSubscriptions(sessionId);
       for (const client of this.clients) void this.authorize(client).then(value => {
-        if (!value) { this.movementInputs.delete(client.sessionId); client.leave(4003, 'Identity expired'); }
+        if (!value) { this.movementInputs.delete(client.sessionId); client.leave(SPACE_IDENTITY_EXPIRED_CLOSE_CODE, 'Identity expired'); }
       });
     }, 1000);
     this.setTimestep(delta => {
@@ -304,13 +404,15 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         if (!input || !player.connected || Date.now() - input.receivedAt > 250) { player.motion = 'idle'; continue; }
         const world = this.maps.get(player.mapId)!.world;
         const next = stepMovement(world, player, input, delta, point => this.interactions.access.canMove(player.mapId, id, player, point));
-        player.motion = next.x !== player.x || next.y !== player.y ? 'walk' : 'idle';
+        const moved = next.x !== player.x || next.y !== player.y;
+        player.motion = moved ? 'walk' : 'idle';
         player.x = next.x;
         player.y = next.y;
+        const previousZoneId = player.zoneId;
         player.zoneId = currentZone(world, player)?.id ?? '';
-        this.refreshWebTool(player);
         const privateAreaId = player.privateAreaId;
         this.interactions.access.syncPlayer(id, player);
+        if (moved || player.zoneId !== previousZoneId) this.pluginHost?.syncPlayerSubscriptions(id);
         // Crossing a private-area border ends voice pairs now instead of on the next 1 s tick.
         if (player.privateAreaId !== privateAreaId) this.voice.tick();
       }
@@ -333,6 +435,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.pendingAdmissions.set(auth.userId, client.sessionId);
     try {
       if (!await activeProfile(auth)) throw new ServerError(401, 'Account session expired');
+      if (client.state === ClientState.LEAVING) throw new ServerError(CloseCode.WITH_ERROR, 'Already disconnected');
       if (this.pendingAdmissions.get(auth.userId) !== client.sessionId) {
         throw new ServerError(409, 'Account connection was superseded');
       }
@@ -352,30 +455,36 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     // callbacks from the old socket cannot reclaim or delete the new seat.
     const previous = this.connectedUsers.get(auth.userId);
     this.connectedUsers.set(auth.userId, client.sessionId);
+    this.presenceTracker.onJoin(auth.userId, client.sessionId, name);
     if (previous && previous !== client.sessionId) this.replaceConnection(previous);
     this.identities.set(client.sessionId, auth);
     this.joinedAt.set(client.sessionId, Date.now());
+    this.connectionGenerations.set(client.sessionId, ++this.connectionGeneration);
     this.state.players.set(client.sessionId, player);
     this.interactions.access.syncPlayer(client.sessionId, player);
     spaceQueue.joined(this.state.spaceId, options.queueTicket, auth.userId, SpaceRoom.isAvailable(this.state.spaceId));
   }
   onDrop(client: SpaceClient, code: number) {
+    this.releasePluginConnection(client.sessionId);
     this.voice.clear(client.sessionId);
     this.setTyping(client.sessionId, false);
     const player = this.state.players.get(client.sessionId);
     if (player) {
-      player.connected = false; player.motion = 'idle'; this.setWebTool(player, '');
+      player.connected = false; player.motion = 'idle'; player.away = false;
       // Legacy action seats retain their reconnect behavior; selectors release immediately.
       if (this.maps.get(player.mapId)?.world.selectors.some(selector => selector.id === player.actionTargetId))
         cancelAction({ state: this.state, maps: this.maps }, player, client.sessionId);
     }
     this.interactions.access.release(client.sessionId);
     this.movementInputs.delete(client.sessionId);
+    this.statusRates.delete(client.sessionId);
     // Match SDK retryable close codes. Validation failures must release their seats.
     const identity = this.identities.get(client.sessionId);
-    if (identity && this.connectedUsers.get(identity.userId) === client.sessionId
+    const willReconnect = identity !== undefined && this.connectedUsers.get(identity.userId) === client.sessionId
       && [CloseCode.NO_STATUS_RECEIVED, CloseCode.ABNORMAL_CLOSURE,
-      CloseCode.GOING_AWAY, CloseCode.MAY_TRY_RECONNECT].some(retryCode => retryCode === code)) {
+        CloseCode.GOING_AWAY, CloseCode.MAY_TRY_RECONNECT].some(retryCode => retryCode === code);
+    if (identity) this.presenceTracker.onDrop(identity.userId, client.sessionId, willReconnect);
+    if (willReconnect) {
       const pending = this.allowReconnection(client, this.reconnectionSeconds);
       this.pendingReconnections.set(client.sessionId, pending);
       pending.catch(() => {}).finally(() => {
@@ -384,8 +493,9 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     }
   }
   async onReconnect(client: SpaceClient) {
+    this.connectionGenerations.set(client.sessionId, ++this.connectionGeneration);
     const identity = this.identities.get(client.sessionId);
-    if (!identity || !await activeProfile(identity)) { client.leave(4003, 'Identity expired'); return; }
+    if (!identity || !await activeProfile(identity)) { client.leave(SPACE_IDENTITY_EXPIRED_CLOSE_CODE, 'Identity expired'); return; }
     if (this.identities.get(client.sessionId) !== identity || this.connectedUsers.get(identity.userId) !== client.sessionId) {
       client.leave(SPACE_REPLACED_CLOSE_CODE, 'Account connected from another device'); return;
     }
@@ -395,22 +505,32 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         const map = this.maps.get(player.mapId)!;
         const spawn = [map.world.spawns[map.defaultSpawn], ...Object.values(map.world.spawns)]
           .find(point => this.interactions.access.canEnter(player.mapId, client.sessionId, point));
-        if (!spawn) { client.leave(4003, 'No accessible spawn'); return; }
+        if (!spawn) { client.leave(SPACE_NO_SPAWN_CLOSE_CODE, 'No accessible spawn'); return; }
         cancelAction({ state: this.state, maps: this.maps }, player, client.sessionId);
         player.x = spawn.x; player.y = spawn.y;
       }
       player.connected = true;
       player.zoneId = currentZone(this.maps.get(player.mapId)!.world, player)?.id ?? '';
       this.interactions.access.syncPlayer(client.sessionId, player);
+      this.pluginHost?.syncPlayerSubscriptions(client.sessionId);
     }
+    this.presenceTracker.onReconnect(identity.userId, client.sessionId, player?.name);
   }
   onLeave(client: SpaceClient) {
     this.removeConnection(client.sessionId);
   }
+  private releasePluginConnection(sessionId: string) {
+    this.connectionGenerations.set(sessionId, ++this.connectionGeneration);
+    this.pluginHost?.releasePlayer(sessionId);
+  }
+
   private removeConnection(sessionId: string) {
+    this.releasePluginConnection(sessionId);
     this.interactions.access.release(sessionId);
     this.voice.clear(sessionId);
     const player = this.state.players.get(sessionId);
+    const userId = this.identities.get(sessionId)?.userId ?? player?.userId;
+    if (userId) this.presenceTracker.onLeave(userId, sessionId, player?.name);
     if (player) cancelAction({ state: this.state, maps: this.maps }, player, sessionId);
     if (player) clearPlayerAttachment({ state: this.state }, player, sessionId);
     this.identities.delete(sessionId);
@@ -421,12 +541,18 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.state.players.delete(sessionId);
     this.movementInputs.delete(sessionId);
     this.lastChat.delete(sessionId);
+    this.statusRates.delete(sessionId);
     this.typingUntil.delete(sessionId);
     this.lastInteraction.delete(sessionId);
+    this.ingressRates.delete(sessionId);
+    for (const buckets of Object.values(this.playfulRates)) buckets.delete(sessionId);
+    this.connectionGenerations.delete(sessionId);
     spaceQueue.seatChanged(this.state.spaceId, SpaceRoom.isAvailable(this.state.spaceId));
   }
   onDispose() {
     if (SpaceRoom.instances.get(this.state.spaceId) === this) SpaceRoom.instances.delete(this.state.spaceId);
+    this.presenceTracker.dispose();
+    this.pluginHost?.dispose();
     this.voice.dispose();
     for (const handler of this.interactions.registry.values()) handler.dispose?.();
   }

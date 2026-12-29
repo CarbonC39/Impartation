@@ -492,7 +492,9 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
     }
     return {
       zoom, frame: Number(sprite.frame.name),
-      objectImages: scene.children.list.filter(child => child.type === 'Image').length,
+      objectImages: scene.children.list.filter(child => child.type === 'Image' &&
+        !child.name.startsWith('__ySort_') && !child.name.startsWith('__attachment_') && !child.name.startsWith('zone:')).length,
+      zoneImages: scene.children.list.filter(child => child.type === 'Image' && child.name.startsWith('zone:')).length,
       targetImages: scene.children.list.filter(child => child.type === 'Image' && (child as Phaser.GameObjects.Image).frame.name === 'world-variant-8').length,
       origin: [sprite.originX, sprite.originY],
       groundAnchor: [sprite.displayOriginX, sprite.displayOriginY],
@@ -514,9 +516,10 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
   await expect(page.locator('#camera-zoom-auto')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#camera-zoom')).toHaveValue('3');
   await expect(page.locator('#camera-zoom-value')).toHaveText('自动 · 3x');
-  // Only the opaque selector target adds an image; action anchors remain invisible.
+  // One selector target and one private-room visual. Action anchors remain invisible.
   expect(initial.objectImages).toBe(1);
   expect(initial.targetImages).toBe(1);
+  expect(initial.zoneImages).toBe(1);
   expect(seatVisualRequests).toEqual([]);
   expect(initial.origin).toEqual([avatar.groundAnchor.x / avatar.frameWidth, avatar.groundAnchor.y / avatar.frameHeight]);
   expect(initial.groundAnchor).toEqual([avatar.groundAnchor.x, avatar.groundAnchor.y]);
@@ -707,12 +710,16 @@ test('chat alerts cover hidden tabs and unfocused windows but skip focused windo
   await enter(page, 'AlertReceiver');
   await page.evaluate(() => {
     const state = (window as unknown as { __chatAlertTest: { sounds: number } }).__chatAlertTest;
-    Object.defineProperty(window, 'AudioContext', { configurable: true, value: class {
-      state = 'running'; currentTime = 0; destination = {};
-      resume() { return Promise.resolve(); }
-      createOscillator() { return { type: 'sine', frequency: { value: 0 }, connect() {}, start() { state.sounds++; }, stop() {} }; }
-      createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
-    } });
+    const originalCreateOscillator = AudioContext.prototype.createOscillator;
+    AudioContext.prototype.createOscillator = function (this: AudioContext) {
+      const osc = originalCreateOscillator.call(this);
+      const originalStart = osc.start.bind(osc);
+      osc.start = (when?: number) => {
+        if (Math.abs(osc.frequency.value - 880) < 1) state.sounds++;
+        originalStart(when);
+      };
+      return osc;
+    };
   });
   const sender = await browser.newPage();
   try {
@@ -913,19 +920,32 @@ async function joinSavedProfile(page: Page) {
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
   await expect(page.locator('#game canvas')).toBeVisible();
 }
-const zoneEntry = (page: Page, label: string) => page.locator('#zone-entries').getByRole('button', { name: label, exact: true });
-async function expectPanelBelowEntry(page: Page, panelId: string, label: string) {
-  await expect.poll(() => page.evaluate(({ targetPanel, entryLabel }) => {
-    const entry = Array.from(document.querySelectorAll<HTMLButtonElement>('#zone-entries button'))
-      .find(button => button.getAttribute('aria-label') === entryLabel);
-    const panel = document.getElementById(targetPanel);
-    if (!entry || !panel || panel.hidden) return false;
-    const entryRect = entry.getBoundingClientRect();
-    const panelRect = panel.getBoundingClientRect();
-    const gap = panelRect.top - entryRect.bottom;
-    return gap >= 0 && gap <= 16 && Math.abs(panelRect.left - entryRect.left) <= 16;
-  }, { targetPanel: panelId, entryLabel: label })).toBe(true);
+const caption = (page: Page, label: string | RegExp) => page.locator('#world-caption').filter({
+  has: page.getByText(label, { exact: true }),
+});
+const webCaption = (page: Page) => caption(page, /^(网页工具|白板|画板|放映|文档)$/);
+
+async function clickWorldPoint(page: Page, x: number, y: number) {
+  const point = await page.evaluate(({ x, y }) => {
+    const scene = (window as RenderingWindow).sceneUnderTest!;
+    const camera = scene.cameras.main;
+    const canvas = scene.getCanvas()!.getBoundingClientRect();
+    const point = camera.getViewMatrix().transformPoint(x, y);
+    return { x: canvas.left + point.x * canvas.width / camera.width, y: canvas.top + point.y * canvas.height / camera.height };
+  }, { x, y });
+  await page.mouse.click(point.x, point.y);
 }
+
+async function detachBubble(page: Page, panelId: string) {
+  const bubble = page.locator(`#${panelId}`);
+  const header = (await bubble.locator('header').boundingBox())!;
+  await page.mouse.move(header.x + 12, header.y + header.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(header.x + 24, header.y + header.height / 2);
+  await page.mouse.up();
+  await expect(bubble).toHaveAttribute('data-detached', 'true');
+}
+
 async function observe(spaceId = 'main'): Promise<Room<SpaceProtocol>> {
   const endpoint = test.info().project.use.baseURL!;
   const username = nextUsername();
@@ -950,10 +970,11 @@ async function walkTo(page: Page, observer: Room<SpaceProtocol>, name: string, k
   await page.locator('#game canvas').focus();
   await page.keyboard.down(direction);
   try {
-    await expect.poll(() => observer.state.players.get(sessionId)?.zoneId).toBe(zoneId);
+    // The default polling backoff can span the whole zone before keyup.
+    await expect.poll(() => observer.state.players.get(sessionId)?.zoneId, { intervals: [20] }).toBe(zoneId);
   } finally { await page.keyboard.up(direction); }
   await expect(page.locator(`#${kind}-panel`)).toBeHidden();
-  const entry = zoneEntry(page, kind === 'board' ? '留言板' : '共享计时');
+  const entry = caption(page, kind === 'board' ? '留言板' : '番茄钟');
   await expect(entry).toBeVisible();
   await entry.click();
   await expect(page.locator(`#${kind}-panel`)).toBeVisible();
@@ -985,64 +1006,68 @@ async function walkToTool(page: Page, observer: Room<SpaceProtocol>, target: typ
   try {
     await expect.poll(() => observer.state.players.get(sessionId)?.zoneId).toBe(target.resourceId);
   } finally { await page.keyboard.up('w'); }
-  await expect(zoneEntry(page, '网页工具')).toBeVisible();
-  await expect(page.locator('#map-indicators')).toBeVisible();
+  await expect(webCaption(page)).toBeVisible();
 }
 
-for (const target of toolCases) {
-  test(`${target.resourceId} web map entry opens its configured page in an isolated tab`, async ({ page, context }) => {
-    test.setTimeout(30000);
-    await page.route('**/api/tools', route => route.fulfill({ json: toolDirectory }));
-    await context.route('https://tools.example/**', route => route.fulfill({
-      contentType: 'text/html', body: '<!doctype html><title>Web tool fixture</title><p>Tool page</p>',
-    }));
-    await enter(page, 'E2ETool');
-    const observer = await observe();
-    try {
-      await walkToTool(page, observer, target);
-      await expect(zoneEntry(page, '网页工具')).toHaveAttribute('aria-label', '网页工具');
-      const url = `https://tools.example/resources/${target.resourceId}`;
-      const popupReady = page.waitForEvent('popup');
-      await zoneEntry(page, '网页工具').click();
-      const popup = await popupReady;
-      await popup.waitForLoadState('domcontentloaded');
-      await expect(popup).toHaveURL(url);
-      expect(await popup.evaluate(() => window.opener === null)).toBe(true);
-      expect(await popup.evaluate(() => document.referrer)).toBe('');
-      await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
-      await popup.close();
-      await page.bringToFront();
-      await page.locator('#game canvas').focus();
-      const direction = target.x > 352 ? 'a' : 'd';
-      await page.keyboard.down(direction);
-      try { await expect(zoneEntry(page, '网页工具')).toBeHidden(); }
-      finally { await page.keyboard.up(direction); }
-    } finally { if (observer.connection.isOpen) await observer.leave(); }
-  });
-}
+test('external web plugin entry renders an anchored link card and opens an isolated tab', async ({ page, context }) => {
+  test.setTimeout(30000);
+  const target = toolCases[3];
+  const url = `https://tools.example/resources/${target.resourceId}`;
+  await context.route('https://tools.example/**', route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><title>Web tool fixture</title><p>Tool page</p>',
+  }));
+  await enter(page, 'E2ETool');
+  const observer = await observe();
+  try {
+    await walkToTool(page, observer, target);
+    await webCaption(page).click();
+    const modal = page.locator('#plugin-panel-web');
+    await expect(modal).toBeVisible();
+    await expect(modal).toHaveAttribute('data-placement', /^(above|below)$/);
+    await expect(modal).toContainText('tools.example');
+    await expect(modal).toContainText(url);
+    await expect(modal).toContainText('将在新标签页打开外部网站');
+    const openLink = modal.getByRole('link', { name: '在新标签页打开', exact: true });
+    await expect(openLink).toHaveAttribute('href', url);
+    await expect(openLink).toHaveAttribute('target', '_blank');
+    await expect(openLink).toHaveAttribute('rel', 'noopener noreferrer');
+    const popupReady = page.waitForEvent('popup');
+    await openLink.click();
+    const popup = await popupReady;
+    await popup.waitForLoadState('domcontentloaded');
+    await expect(popup).toHaveURL(url);
+    expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+    expect(await popup.evaluate(() => document.referrer)).toBe('');
+    await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
+    await popup.close();
+    await page.bringToFront();
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await page.locator('#game canvas').focus();
+    await page.keyboard.down('a');
+    try { await expect(webCaption(page)).toBeHidden(); }
+    finally { await page.keyboard.up('a'); }
+  } finally { if (observer.connection.isOpen) await observer.leave(); }
+});
 
-for (const scenario of [
-  { name: 'unconfigured', response: { json: [] }, message: '尚未配置工具地址' },
-  { name: 'unavailable', response: { status: 503 }, message: '工具入口加载失败' },
-  { name: 'invalid URL', response: { json: [{ ...toolDirectory[1], url: 'javascript:alert(1)' }] }, message: '工具入口加载失败' },
-]) {
-  test(`${scenario.name} tool directory keeps the space usable without an active link`, async ({ page }) => {
-    await page.route('**/api/tools', route => route.fulfill(scenario.response));
-    await enter(page, 'E2EToolFallback');
-    const observer = await observe();
-    try {
-      await walkToTool(page, observer, toolCases[1]);
-      await zoneEntry(page, '网页工具').click();
-      await expect(page.locator('#tool-status')).toContainText(scenario.message);
-      await expect(page.locator('#map-indicators #tool-status')).toHaveCount(0);
-      await expect(page.locator('#map-indicators')).not.toContainText(scenario.message);
-      await expect(zoneEntry(page, '网页工具')).toBeVisible();
-      await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
-      await page.locator('#leave').click();
-      await expect(zoneEntry(page, '网页工具')).toBeHidden();
-    } finally { if (observer.connection.isOpen) await observer.leave(); }
-  });
-}
+test('unconfigured web plugin resource shows a cozy notice and keeps the space usable', async ({ page }) => {
+  await enter(page, 'E2EToolFallback');
+  const observer = await observe();
+  try {
+    await walkToTool(page, observer, toolCases[2]);
+    await webCaption(page).click();
+    const modal = page.locator('#plugin-panel-web');
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText('这里还没有绑定网页');
+    await expect(modal).toContainText('需要房主先配置链接');
+    await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await expect(webCaption(page)).toBeVisible();
+    await page.locator('#leave').click();
+    await expect(webCaption(page)).toBeHidden();
+  } finally { if (observer.connection.isOpen) await observer.leave(); }
+});
 
 test('map board panel publishes safe text, synchronizes browsers and keeps notes after rejoining', async ({ page, browser }, testInfo) => {
   test.setTimeout(30000);
@@ -1055,22 +1080,28 @@ test('map board panel publishes safe text, synchronizes browsers and keeps notes
     await walkTo(page, observer, 'E2EBoardAlice', 'board');
     await page.locator('#board-text').fill(note);
     await page.locator('#board-post').click();
-    await expect(page.locator('#feature-status')).toContainText('留言已发布');
+    await expect(page.locator('#board-panel .interaction-surface-status')).toContainText('留言已发布');
     await expect(page.locator('#board-notes')).toContainText(note);
     await expect(page.locator('#board-notes b')).toHaveCount(0);
     await walkTo(bob, observer, 'E2EBoardBob', 'board');
     await expect(bob.locator('#board-notes')).toContainText(note);
     const bobsNote = bob.locator('#board-notes li').filter({ hasText: note });
     await expect(bobsNote.getByRole('button')).toHaveCount(0);
+    const desktop = page.viewportSize()!;
+    await page.bringToFront();
+    await detachBubble(page, 'board-panel');
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath('board-mobile.png'), fullPage: true });
+    await page.setViewportSize(desktop);
     await page.locator('#board-notes li').filter({ hasText: note }).getByRole('button').click();
     await expect(bob.locator('#board-notes')).not.toContainText(note);
     await page.waitForTimeout(550); // Respect the server mutation cooldown.
     await page.locator('#board-text').fill(note);
     await page.locator('#board-post').click();
-    await expect(page.locator('#feature-status')).toContainText('留言已发布');
+    await expect(page.locator('#board-panel .interaction-surface-status')).toContainText('留言已发布');
+    await page.locator('#board-panel .interaction-surface-close').click();
+    await expect(page.locator('#board-panel')).toBeHidden();
     await page.locator('#leave').click();
     await expect(page.locator('#board-panel')).toBeHidden();
     await joinSavedProfile(page);
@@ -1088,57 +1119,31 @@ test('map board panel publishes safe text, synchronizes browsers and keeps notes
   } finally { if (observer.connection.isOpen) await observer.leave(); await bob.close(); }
 });
 
-test('board entry icon loads transparently and cleans up through a quick zone re-entry', async ({ page }, testInfo) => {
+test('board caption follows a quick zone exit and re-entry', async ({ page }) => {
   test.setTimeout(30000);
-  await enter(page, 'E2EIconCycle');
+  await enter(page, 'E2ECaptionCycle');
   const observer = await observe();
   const sessionId = await sessionOf(page);
-  const player = () => observer.state.players.get(sessionId)!;
-  const entry = zoneEntry(page, '留言板');
+  const entry = caption(page, '留言板');
+  const walk = async (key: string, zoneId: string) => {
+    await page.keyboard.down(key);
+    try { await expect.poll(() => observer.state.players.get(sessionId)?.zoneId, { intervals: [10] }).toBe(zoneId); }
+    finally { await page.keyboard.up(key); }
+  };
   try {
-    await walkTo(page, observer, 'E2EIconCycle', 'board');
-    const initialEntry = await entry.elementHandle();
-    if (!initialEntry) throw new Error('Board entry was not rendered');
-    const icon = await entry.locator('img').evaluate(async image => {
-      const element = image as HTMLImageElement;
-      await element.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 32;
-      const context = canvas.getContext('2d')!;
-      context.drawImage(element, 0, 0);
-      const pixels = context.getImageData(0, 0, 32, 32).data;
-      return {
-        width: element.naturalWidth,
-        height: element.naturalHeight,
-        cornerAlphas: [pixels[3]!, pixels[(31 * 32 + 31) * 4 + 3]!, pixels[(31 * 32) * 4 + 3]!, pixels[31 * 4 + 3]!],
-      };
-    });
-    expect(icon.width).toBeGreaterThan(0);
-    expect(icon.height).toBeGreaterThan(0);
-    expect(icon.cornerAlphas).toEqual([0, 0, 0, 0]);
-    await page.screenshot({ path: testInfo.outputPath('interaction-entry.png') });
-
-    // Reverse at the boundary before the exit animation finishes; the same entry should return.
-    await page.keyboard.down('a');
-    try { await expect.poll(() => player().zoneId, { intervals: [10] }).toBe(''); }
-    finally { await page.keyboard.up('a'); }
-    await page.keyboard.down('d');
-    try { await expect.poll(() => player().zoneId, { intervals: [10] }).toBe('message-wall'); }
-    finally { await page.keyboard.up('d'); }
-    await expect(page.locator('#zone-entries [data-zone-entry]')).toHaveCount(1);
-    expect(await initialEntry.evaluate(element => element.isConnected)).toBe(true);
-    await expect(entry).not.toHaveAttribute('aria-hidden', 'true');
-
-    await page.keyboard.down('a');
-    try { await expect.poll(() => player().zoneId, { intervals: [10] }).toBe(''); }
-    finally { await page.keyboard.up('a'); }
-    await expect(page.locator('#board-panel')).toBeHidden();
-    await expect(page.locator('#zone-entries [data-zone-entry]')).toHaveCount(0, { timeout: 3000 });
-    expect(await initialEntry.evaluate(element => element.isConnected)).toBe(false);
-
+    await expect.poll(() => observer.state.players.has(sessionId)).toBe(true);
+    await page.locator('#game canvas').focus();
+    await walk('d', 'message-wall');
+    await expect(entry).toBeVisible();
+    await walk('a', '');
+    await expect(entry).toBeHidden();
+    await walk('d', 'message-wall');
+    await expect(entry).toBeVisible();
+    await walk('a', '');
+    await expect(entry).toBeHidden();
     await page.locator('#leave').click();
     await expect(page.locator('#game canvas')).toHaveCount(0);
-    await expect(page.locator('#zone-entries [data-zone-entry]')).toHaveCount(0);
+    await expect(page.locator('#world-caption')).toBeHidden();
   } finally { if (observer.connection.isOpen) await observer.leave(); }
 });
 
@@ -1148,6 +1153,8 @@ test('shared pomodoro starts, pauses, resumes and resets from its map panel', as
   const observer = await observe();
   try {
     await walkTo(page, observer, 'E2ETimerAlice', 'pomodoro');
+    await expect(page.locator('#pomodoro-mode option[value="focus"]')).toHaveText('专注 · 25 分钟');
+    await expect(page.locator('#pomodoro-mode option[value="break"]')).toHaveText('休息 · 5 分钟');
     await page.locator('#pomodoro-mode').selectOption('break');
     await page.locator('#pomodoro-start').click();
     await expect(page.locator('#pomodoro-status')).toHaveText('休息 · 进行中');
@@ -1169,6 +1176,7 @@ test('shared pomodoro starts, pauses, resumes and resets from its map panel', as
     await bob.locator('#pomodoro-reset').click();
     await expect(page.locator('#pomodoro-status')).toHaveText('休息 · 准备开始');
     await expect(bob.locator('#pomodoro-time')).toHaveText('05:00');
+    await detachBubble(bob, 'pomodoro-panel');
     await bob.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => bob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await bob.screenshot({ path: testInfo.outputPath('pomodoro-mobile.png'), fullPage: true });
@@ -1339,53 +1347,73 @@ test('two browser guests render their avatars and exchange plain-text chat throu
   } finally { if (observer.connection.isOpen) await observer.leave(); await bob.close(); }
 });
 
-test('keyboard moves the player; chat takes every key until Enter, Esc or Tab returns to the map', async ({ page }) => {
+test('chat keeps focus after sending and returns to movement on empty Enter, Esc or Tab', async ({ page }) => {
   test.setTimeout(45000);
   await enter(page, 'E2EMovement');
   const observer = await observe();
   try {
     const player = [...observer.state.players.values()].find(player => player.name === 'E2EMovement')!;
     const x = player.x;
+    const message = page.locator('#message');
+    const canvas = page.locator('#game canvas');
     await page.bringToFront();
-    await page.locator('#message').fill('移动前发送一条消息');
+    await message.fill('移动前发送一条消息');
     await page.locator('#send').click();
-    await page.locator('#game canvas').click({ position: { x: 352, y: 384 } });
+    await expect(page.locator('#messages')).toContainText('移动前发送一条消息');
+    await expect(message).toHaveValue('');
+    await expect(message).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(canvas).toBeFocused();
     await page.keyboard.down('d');
     await expect.poll(() => player.x).toBeGreaterThan(x);
     await page.keyboard.up('d');
-    await page.locator('#message').focus();
+    await message.focus();
     await page.waitForTimeout(350); // Server input expires at 250ms.
     const stopped = player.x;
     await page.keyboard.down('d');
     await page.waitForTimeout(350);
     await page.keyboard.up('d');
     expect(player.x).toBe(stopped);
-    await expect(page.locator('#message')).toHaveValue('d');
+    await expect(message).toHaveValue('d');
 
     // Inside chat every key edits text: arrow keys move the caret and never walk.
     await page.keyboard.down('ArrowLeft');
     await page.waitForTimeout(350);
     await page.keyboard.up('ArrowLeft');
     expect(player.x).toBe(stopped);
-    expect(await page.locator('#message').evaluate(input => (input as HTMLInputElement).selectionStart)).toBe(0);
+    expect(await message.evaluate(input => (input as HTMLInputElement).selectionStart)).toBe(0);
 
     // Esc hands the keyboard back to the map and keeps the draft.
+    await page.locator('#emote-toggle').click();
+    await expect(message).toBeFocused();
+    await expect(page.locator('#emote-picker')).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.locator('#message')).not.toBeFocused();
-    await expect(page.locator('#message')).toHaveValue('d');
+    await expect(page.locator('#emote-picker')).toBeHidden();
+    await expect(message).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(canvas).toBeFocused();
+    await expect(message).toHaveValue('d');
     const resumed = player.x;
     await page.keyboard.down('d');
     await expect.poll(() => player.x).toBeGreaterThan(resumed);
     await page.keyboard.up('d');
 
-    // Enter opens chat; Enter sends and returns straight to walking.
+    // Enter opens chat and keeps it focused after each accepted message.
     await page.keyboard.press('Enter');
-    await expect(page.locator('#message')).toBeFocused();
-    await page.locator('#message').fill('发完继续走');
+    await expect(message).toBeFocused();
+    await message.fill('发完继续聊');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#messages')).toContainText('发完继续聊');
+    await expect(message).toHaveValue('');
+    await expect(message).toBeFocused();
     await page.waitForTimeout(550); // Server chat cooldown.
+    await page.keyboard.type('紧接着发第二条');
     await page.keyboard.press('Enter');
-    await expect(page.locator('#messages')).toContainText('发完继续走');
-    await expect(page.locator('#message')).not.toBeFocused();
+    await expect(page.locator('#messages')).toContainText('紧接着发第二条');
+    await expect(message).toHaveValue('');
+    await expect(message).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(canvas).toBeFocused();
     const afterSend = player.x;
     await page.keyboard.down('d');
     await expect.poll(() => player.x).toBeGreaterThan(afterSend);
@@ -1393,9 +1421,11 @@ test('keyboard moves the player; chat takes every key until Enter, Esc or Tab re
 
     // Tab also leaves the chat instead of moving focus to the send button.
     await page.keyboard.press('Enter');
-    await expect(page.locator('#message')).toBeFocused();
+    await page.locator('#emote-toggle').click();
+    await expect(message).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(page.locator('#game canvas')).toBeFocused();
+    await expect(page.locator('#emote-picker')).toBeHidden();
+    await expect(canvas).toBeFocused();
   } finally { if (observer.connection.isOpen) await observer.leave(); }
 });
 
@@ -1573,9 +1603,11 @@ test.describe('touch device', () => {
     // While editing, the action bar drags instead of acting, and the pad drags from any key.
     const sit = page.locator('#action-list [data-action="sit"][data-animated="false"]');
     const barBox = (await bar.boundingBox())!;
-    await page.mouse.move(barBox.x + 10, barBox.y + 10);
+    // The centered layout panel covers the left side of the bar at this viewport.
+    const gripOffset = barBox.width - 10;
+    await page.mouse.move(barBox.x + gripOffset, barBox.y + 10);
     await page.mouse.down();
-    await page.mouse.move(120, 250, { steps: 5 });
+    await page.mouse.move(110 + gripOffset, 250, { steps: 5 });
     await page.mouse.up();
     const movedBar = (await bar.boundingBox())!;
     expect(Math.round(movedBar.x)).toBe(110);
@@ -1648,7 +1680,8 @@ test('logging into a second browser restores the same account, profile, outfits 
     const note = `跨设备 ${Date.now()}`;
     await page.locator('#board-text').fill(note);
     await page.locator('#board-post').click();
-    await expect(page.locator('#feature-status')).toContainText('留言已发布');
+    await expect(page.locator('#board-panel .interaction-surface-status')).toContainText('留言已发布');
+    await page.locator('#board-panel .interaction-surface-close').click();
     await page.locator('#leave').click();
     await expect(page.locator('#status')).toContainText('已离开');
     await target.goto('/login');
@@ -1664,7 +1697,7 @@ test('logging into a second browser restores the same account, profile, outfits 
     await joinSavedProfile(target);
     await walkTo(target, observer, 'E2EBound', 'board');
     await target.locator('#board-notes li').filter({ hasText: note }).getByRole('button').click();
-    await expect(target.locator('#feature-status')).toContainText('留言已删除');
+    await expect(target.locator('#board-panel .interaction-surface-status')).toContainText('留言已删除');
     const outsiderAccount = await createTestAccount(outsider, 'E2EOutsider');
     await outsider.goto('/');
     await expect(outsider.locator('#account-status')).toContainText(`@${outsiderAccount.username}`);
@@ -1676,8 +1709,7 @@ test('logging into a second browser restores the same account, profile, outfits 
 
 
 test('embed presentation uses a sandboxed container and clears it when leaving', async ({ page, context }) => {
-  const target = toolCases[1];
-  await page.route('**/api/tools', route => route.fulfill({ json: [{ ...toolDirectory[1], mode: 'embed' }] }));
+  const target = toolCases[0];
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>Embedded tool fixture</p>' }));
   await enter(page, 'E2EPresentation');
   const observer = await observe();
@@ -1685,10 +1717,10 @@ test('embed presentation uses a sandboxed container and clears it when leaving',
     await walkToTool(page, observer, target);
     const frame = page.locator('#tool-window iframe');
     await expect(frame).toHaveCount(0);
-    await zoneEntry(page, '网页工具').click();
+    await webCaption(page).click();
     await expect(frame).toBeVisible();
-    await expect(zoneEntry(page, '网页工具')).toBeVisible();
-    await expect(zoneEntry(page, '网页工具')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#interaction-window-host')).toBeHidden();
+    await expect(webCaption(page)).toBeHidden();
     await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-popups');
     await expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
     await expect(page.frameLocator('#tool-window iframe').getByText('Embedded tool fixture')).toBeVisible();
@@ -1747,9 +1779,9 @@ test('embed presentation uses a sandboxed container and clears it when leaving',
     await expect(frame).toHaveCount(0);
     await expect(page.locator('#tool-window')).toBeHidden();
     await expect(page.locator('#tool-backdrop')).toBeHidden();
-    await expect(zoneEntry(page, '网页工具')).toBeVisible();
-    await expect(zoneEntry(page, '网页工具')).toHaveAttribute('aria-pressed', 'false');
-    await zoneEntry(page, '网页工具').click();
+    await expect(page.locator('#tool-stage')).toBeHidden();
+    await expect(webCaption(page)).toBeVisible();
+    await webCaption(page).click();
     await expect(frame).toBeVisible();
     // Typing goes to the embedded page until the tool frame itself is clicked again.
     await page.frameLocator('#tool-window iframe').getByText('Embedded tool fixture').click();
@@ -1762,6 +1794,12 @@ test('embed presentation uses a sandboxed container and clears it when leaving',
     try {
       await expect.poll(() => startY - observer.state.players.get(sessionId)!.y).toBeGreaterThan(4);
     } finally { await page.keyboard.up('w'); }
+    // Escape closes the tool window and restores the world prompt.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#tool-window')).toBeHidden();
+    await expect(page.locator('#tool-stage')).toBeHidden();
+    await webCaption(page).click();
+    await expect(frame).toBeVisible();
     await page.locator('#leave').click();
     await expect(frame).toHaveCount(0);
   } finally { if (observer.connection.isOpen) await observer.leave(); }
@@ -1781,8 +1819,7 @@ async function steerToTool(room: Room<SpaceProtocol>, target: typeof toolCases[n
 
 test('embed stage seats people with the same tool open center-outward', async ({ page, context }) => {
   test.setTimeout(90000);
-  const target = toolCases[1];
-  await page.route('**/api/tools', route => route.fulfill({ json: [{ ...toolDirectory[1], mode: 'embed' }] }));
+  const target = toolCases[0];
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>Embedded tool fixture</p>' }));
   await enter(page, 'E2EStage');
   const first = await observe();
@@ -1790,7 +1827,7 @@ test('embed stage seats people with the same tool open center-outward', async ({
   try {
     await walkToTool(page, first, target);
     const own = await sessionOf(page);
-    await zoneEntry(page, '网页工具').click();
+    await webCaption(page).click();
     const seats = page.locator('#tool-stage-seats .tool-stage-seat');
     const order = () => seats.evaluateAll(nodes => (nodes as HTMLElement[])
       .sort((a, b) => Number(a.style.order) - Number(b.style.order)).map(node => node.dataset.session));
@@ -1805,19 +1842,20 @@ test('embed stage seats people with the same tool open center-outward', async ({
     await steerToTool(first, target);
     await page.waitForTimeout(300);
     expect(await order()).toEqual([own]);
-    first.send('webTool', { open: true });
+    const firstOpen = await first.request('plugin:request', { pluginId: 'web', zoneId: target.resourceId, op: 'open' });
+    expect(firstOpen.ok).toBe(true);
     await expect.poll(order).toEqual([own, first.sessionId]);
     await expect.poll(charWidth).toBeLessThan(alone.char - 10);
     expect(await deskWidth()).toBeCloseTo(alone.desk, 0);
     await steerToTool(second, target);
-    second.send('webTool', { open: true });
+    const secondOpen = await second.request('plugin:request', { pluginId: 'web', zoneId: target.resourceId, op: 'open' });
+    expect(secondOpen.ok).toBe(true);
     await expect.poll(order).toEqual([second.sessionId, own, first.sessionId]);
     // The third opener takes the left seat and slides in from the left.
     expect(await page.locator(`#tool-stage-seats [data-session="${second.sessionId}"]`).evaluate(seat => (seat as HTMLElement).style.getPropertyValue('--enter-from'))).toBe('-1');
     // Seats follow opening time, so the second opener sits right of the first in everyone's view.
-    const openers = [...first.state.players.entries()].filter(([, player]) => player.webToolZone === target.resourceId)
-      .sort(([a, x], [b, y]) => x.webToolAt - y.webToolAt || a.localeCompare(b)).map(([id]) => id);
-    expect(openers).toEqual([own, first.sessionId, second.sessionId]);
+    const participants = (secondOpen.data as { participants: Array<{ sessionId: string; joinedAt: number }> }).participants;
+    expect(participants.map(participant => participant.sessionId)).toEqual([own, first.sessionId, second.sessionId]);
     // Typing in chat shows on the seated character; the title bar button hides and restores the desk.
     first.send('typing', { typing: true });
     await expect(page.locator(`#tool-stage-seats [data-session="${first.sessionId}"]`)).toHaveClass(/typing/);
@@ -1828,9 +1866,9 @@ test('embed stage seats people with the same tool open center-outward', async ({
     await expect(page.locator('#tool-stage-toggle')).toHaveText('显示小人');
     await page.locator('#tool-stage-toggle').click();
     await expect(page.locator('#tool-stage')).toBeVisible();
-    second.send('webTool', { open: false });
+    expect((await second.request('plugin:request', { pluginId: 'web', zoneId: target.resourceId, op: 'close' })).ok).toBe(true);
     await expect.poll(order).toEqual([own, first.sessionId]);
-    second.send('webTool', { open: true });
+    expect((await second.request('plugin:request', { pluginId: 'web', zoneId: target.resourceId, op: 'open' })).ok).toBe(true);
     await expect.poll(order).toEqual([second.sessionId, own, first.sessionId]);
     // Leaving re-centers the row: the remaining arrival takes the first seat beside the own character.
     await first.leave();
@@ -1842,14 +1880,13 @@ test('embed stage seats people with the same tool open center-outward', async ({
 
 
 test('embed presentation provides a manual external link and clears both on zone exit', async ({ page, context }) => {
-  await page.route('**/api/tools', route => route.fulfill({ json: [{ ...toolDirectory[1], mode: 'embed', manualExternalOpen: true }] }));
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>Web tool fallback fixture</p>' }));
   await enter(page, 'E2EWebFallback');
   const observer = await observe();
   try {
     await walkToTool(page, observer, toolCases[1]);
     await expect(page.locator('#tool-window iframe')).toHaveCount(0);
-    await zoneEntry(page, '网页工具').click();
+    await webCaption(page).click();
     const fallback = page.locator('#tool-window').getByRole('link', { name: '手动在新标签页打开', exact: true });
     await expect(fallback).toHaveAttribute('href', toolDirectory[1].url);
     await expect(page.locator('#tool-window iframe')).toBeVisible();
@@ -1864,9 +1901,10 @@ test('embed presentation provides a manual external link and clears both on zone
     await page.bringToFront();
     await page.locator('#game canvas').focus();
     await page.keyboard.down('d');
-    try { await expect(zoneEntry(page, '网页工具')).toBeHidden(); }
+    try { await expect(page.locator('#tool-window')).toBeHidden(); }
     finally { await page.keyboard.up('d'); }
-    await expect(page.locator('#tool-window')).toBeHidden();
+    await expect(webCaption(page)).toBeHidden();
+    await expect(page.locator('#tool-stage')).toBeHidden();
     await expect(page.locator('#tool-window iframe')).toHaveCount(0);
     await expect(fallback).toHaveCount(0);
   } finally { if (observer.connection.isOpen) await observer.leave(); }
@@ -1985,13 +2023,8 @@ test('scene selectors render chosen tiles, private members control locks, and a 
     await expect.poll(() => player()?.name).toBe('SceneTypes');
     await move('s', () => player().y >= 449);
     await page.locator('#action-list [data-action="sit"][data-animated="false"]').click();
-    await expect(page.locator('#variant-selector-panel')).toBeHidden();
-    await expect(zoneEntry(page, '图块选择')).toHaveCount(1);
-    await expect(zoneEntry(page, '私密区域')).toBeVisible();
-    await zoneEntry(page, '图块选择').click();
     await expect(page.locator('#variant-selector-panel')).toBeVisible();
-    await expectPanelBelowEntry(page, 'variant-selector-panel', '图块选择');
-    await expect(zoneEntry(page, '私密区域')).toBeVisible();
+    await expect(page.locator('#variant-selector-panel')).toHaveAttribute('data-placement', /^(above|below)$/);
     await expect.poll(() => player().actionTargetId).toBe('20');
     await page.waitForTimeout(550);
     await page.locator('#variant-choices [data-variant="book"]').click();
@@ -2001,21 +2034,23 @@ test('scene selectors render chosen tiles, private members control locks, and a 
       return scene?.children.list.some(child => child instanceof Object && 'frame' in child &&
         (child as Phaser.GameObjects.Image).frame?.name === 'world-variant-19');
     })).toBe(true);
-    await page.locator('#variant-selector-panel .panel-heading').dblclick();
-    await expectPanelBelowEntry(page, 'variant-selector-panel', '图块选择');
-    await move('s', () => player().actionTargetId === '');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#variant-selector-panel')).toBeHidden();
+    await move('a', () => player().x <= 344);
+    await move('s', () => player().y >= 469);
     await expect(page.locator('#variant-selector-panel')).toBeHidden();
     await expect(page.locator('#private-area-panel')).toBeHidden();
-    await zoneEntry(page, '私密区域').click();
-    await expect(page.locator('#private-area-panel')).toBeVisible();
+    const privateRoom = caption(page, '私密房');
+    await expect(privateRoom).toBeVisible();
+    await privateRoom.click();
+    await expect(page.locator('#private-area-panel')).toHaveAttribute('data-placement', /^(above|below)$/);
     await page.waitForTimeout(550); await page.locator('#private-area-lock').click();
     await expect(page.locator('#private-area-lock')).toHaveText('解锁');
-    await move('a', () => player().x < 346);
-    await expect(page.locator('#wardrobe-panel')).toBeHidden();
-    await zoneEntry(page, '更衣处').click();
-    await expect(page.locator('#wardrobe-panel')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#private-area-panel')).toBeHidden();
+    await move('w', () => player().y < 456);
     const roomId = await page.evaluate(() => (window as RenderingWindow).sceneUnderTest?.['room'].roomId);
-    await page.locator('#wardrobe-open').click();
+    await caption(page, '更衣处').click();
     await expect(page.locator('#avatar-screen')).toBeVisible();
     await page.locator('[data-appearance-category="top"]').click();
     await page.locator('#appearance-choices [data-appearance-item="shirt"]').click();
@@ -2025,7 +2060,8 @@ test('scene selectors render chosen tiles, private members control locks, and a 
     await expect.poll(() => JSON.parse(player().appearance).top.assetId).toBe('shirt');
     expect(await page.evaluate(() => (window as RenderingWindow).sceneUnderTest?.['room'].roomId)).toBe(roomId);
     expect(await sessionOf(page)).toBe(sessionId);
-    await page.locator('#wardrobe-open').click();
+    await caption(page, '更衣处').click();
+    await expect(page.locator('#avatar-screen')).toBeVisible();
     await page.locator('#avatar-screen [data-back]').click();
     await expect(page.locator('#map-screen')).toBeVisible();
     expect(errors).toEqual([]);
@@ -2035,9 +2071,6 @@ test('scene selectors render chosen tiles, private members control locks, and a 
 
 test('selector choices coexist with web areas, survive state patches, and visibly clear tiles', async ({ page, context }) => {
   test.setTimeout(45000);
-  await page.route('**/api/tools', route => route.fulfill({ json: [{
-    resourceId: 'shared-canvas', url: 'https://tools.example/selector', mode: 'embed',
-  }] }));
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<p>Selector overlap fixture</p>' }));
   await enter(page, 'SelectorPixels', 'mint', async () => {
     await captureRenderedScene(page);
@@ -2078,15 +2111,12 @@ test('selector choices coexist with web areas, survive state patches, and visibl
     try { await expect.poll(() => player().y >= 449, { intervals: [10] }).toBe(true); }
     finally { await page.keyboard.up('s'); }
     await expect.poll(() => player().motion).toBe('idle');
-    await zoneEntry(page, '网页工具').click();
+    await clickWorldPoint(page, 380, 461);
     await expect(page.locator('#tool-window iframe')).toBeVisible();
     // Submit the same UI intent through the scene's real connection while the window is open.
     await page.evaluate(async () => { await (window as RenderingWindow).sceneUnderTest!['room'].request('activateAction', { action: 'sit' }); });
     await expect(page.locator('#tool-window')).toBeVisible();
-    await expect(zoneEntry(page, '网页工具')).toBeVisible();
-    await expect(zoneEntry(page, '图块选择')).toHaveCount(1);
     await page.locator('#tool-close').click();
-    await zoneEntry(page, '图块选择').click();
     await expect(page.locator('#variant-selector-panel')).toBeVisible();
     await page.waitForTimeout(550);
     const empty = page.locator('#variant-choices [data-variant="empty"]');
@@ -2113,15 +2143,16 @@ test('selector choices coexist with web areas, survive state patches, and visibl
     await expect.poll(() => observer.state.worldObjects.get('workspace')?.objects.get('90')?.variantCleared).toBe(true);
     await expect.poll(() => player().actionTargetId).toBe('20');
     await expect(page.locator('#variant-selector-panel')).toBeVisible();
-    await expect(zoneEntry(page, '图块选择')).toHaveCount(1);
     await expect(page.locator('#variant-clear')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#variant-clear')).toBeDisabled();
     await expect.poll(targetPixel).toEqual(outsideAreaPixel([51, 102, 153]));
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#variant-selector-panel')).toBeHidden();
     await moveUntilActionReleased();
     await expect(page.locator('#variant-selector-panel')).toBeHidden();
     await expect.poll(() => observer.state.worldObjects.get('workspace')?.objects.get('90')?.variantCleared).toBe(false);
     await expect.poll(targetPixel).toEqual(outsideAreaPixel([136, 85, 204]));
-    await expect(zoneEntry(page, '网页工具')).toBeVisible();
+    await expect(webCaption(page)).toBeVisible();
     await expect(page.locator('#tool-window')).toBeHidden();
   } finally { if (observer.connection.isOpen) await observer.leave(); }
 });
@@ -2237,26 +2268,32 @@ test('Space occupancy is shown in the list and quick travel follows live map occ
 
 test('quick travel stays clickable above an embedded tool and closes its map context', async ({ page, context }) => {
   test.setTimeout(30_000);
-  await page.route('**/api/tools', route => route.fulfill({ json: [{ ...toolDirectory[1], mode: 'embed' }] }));
   await context.route('https://tools.example/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>Travel fixture</p>' }));
   await enter(page, 'TravelFromTool');
   const sessionId = await sessionOf(page); const observer = await observe();
   try {
     await walkToTool(page, observer, toolCases[1]);
-    await zoneEntry(page, '网页工具').click();
+    await webCaption(page).click();
     await expect(page.locator('#tool-window iframe')).toBeVisible();
+    await expect(page.locator('#tool-stage')).toBeVisible();
     await page.locator('#map-navigation-toggle').click();
     await page.locator('#map-navigation-list [data-quick-travel="studio"]').click();
     await expect(page.locator('#game canvas')).toHaveAttribute('data-map-id', 'studio');
+    await expect(page.locator('#tool-window')).toBeHidden();
+    await expect(page.locator('#tool-stage')).toBeHidden();
     await expect(page.locator('#tool-window iframe')).toHaveCount(0);
-    await expect.poll(() => observer.state.players.get(sessionId)?.webToolZone).toBe('');
+    await steerToTool(observer, toolCases[1]);
+    const observerOpen = await observer.request('plugin:request', { pluginId: 'web', zoneId: toolCases[1].resourceId, op: 'open' });
+    expect(observerOpen.ok).toBe(true);
+    const participants = (observerOpen.data as { participants: Array<{ sessionId: string }> }).participants;
+    expect(participants.map(participant => participant.sessionId)).toEqual([observer.sessionId]);
     expect(await sessionOf(page)).toBe(sessionId);
   } finally { if (observer.connection.isOpen) await observer.leave(); }
 });
 
 test('unavailable occupancy does not pretend the Space is empty', async ({ page }) => {
   await page.route('**/api/occupancy', route => route.fulfill({ status: 503 }));
-  await page.goto('/');
+  await signInFresh(page, 'NoOccupancy');
   await expect(page.locator('#world-list [data-world="main"] .world-online')).toHaveText('人数暂不可用');
 });
 
@@ -2264,7 +2301,7 @@ test('a single-Space deployment uses a direct entry label', async ({ page }) => 
   const response = await page.request.get('/api/world');
   const registry = worldRegistryResponseSchema.parse(await response.json());
   await page.route('**/api/world', route => route.fulfill({ json: { ...registry, spaces: [registry.spaces[0]] } }));
-  await page.goto('/');
+  await signInFresh(page, 'SingleSpace');
   await expect(page.locator('#world-title')).toHaveText('进入空间');
   await expect(page.locator('#world-list [data-world]')).toHaveCount(1);
 });

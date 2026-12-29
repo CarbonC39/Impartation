@@ -470,6 +470,24 @@
     },
     {
      "height": 32,
+     "id": 219,
+     "name": "private-room-control",
+     "properties": [
+      {
+       "name": "areaObjectId",
+       "type": "object",
+       "value": 30
+      }
+     ],
+     "rotation": 0,
+     "type": "privateAreaControl",
+     "visible": true,
+     "width": 32,
+     "x": 192,
+     "y": 112
+    },
+    {
+     "height": 32,
      "id": 31,
      "name": "outside-mirror",
      "opacity": 1,
@@ -531,7 +549,7 @@
       {
        "name": "targetSpawn",
        "type": "string",
-       "value": "lab-return"
+       "value": "default"
       }
      ],
      "rotation": 0,
@@ -960,7 +978,7 @@
   }
  ],
  "nextlayerid": 12,
- "nextobjectid": 219,
+ "nextobjectid": 220,
  "orientation": "orthogonal",
  "properties": [
   {

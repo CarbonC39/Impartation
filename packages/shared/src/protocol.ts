@@ -9,7 +9,12 @@ import type {
   QuickTravelInput,
   MovementInput,
   Facing,
+  PluginEventMessage,
+  PluginRequest,
+  PluginResponse,
   PomodoroActionInput,
+  PlayerStatusInput,
+  PresenceEvent,
   SpaceState,
   VoiceAnswer, VoiceEnd, VoiceIceCandidate, VoiceOffer, VoiceSignal,
 } from './index.js';
@@ -22,18 +27,20 @@ export type SpaceProtocol = {
   '~client': {
     '~messages': {
       chat: ChatMessage;
+      presence: PresenceEvent;
       voiceOffer: VoiceSignal<VoiceOffer>;
       voiceAnswer: VoiceSignal<VoiceAnswer>;
       voiceIceCandidate: VoiceSignal<VoiceIceCandidate>;
       voiceEnd: VoiceSignal<VoiceEnd>;
+      'plugin:event': PluginEventMessage;
     };
   };
   messages: {
     input: (client: unknown, input: MovementInput) => void;
     face: (client: unknown, facing: Facing) => void;
-    chat: (client: unknown, input: { text: string }) => void;
+    chat: (client: unknown, input: { text: string }) => InteractionResult;
     typing: (client: unknown, input: { typing: boolean }) => void;
-    webTool: (client: unknown, input: { open: boolean; zoneId?: string }) => void;
+    status: (client: unknown, input: PlayerStatusInput) => void;
     boardPost: (client: unknown, input: BoardPostInput) => InteractionResult;
     boardDelete: (client: unknown, input: BoardDeleteInput) => InteractionResult;
     pomodoro: (client: unknown, input: PomodoroActionInput) => InteractionResult;
@@ -50,5 +57,6 @@ export type SpaceProtocol = {
     voiceAnswer: (client: unknown, input: VoiceAnswer) => boolean;
     voiceIceCandidate: (client: unknown, input: VoiceIceCandidate) => void;
     voiceEnd: (client: unknown, input: VoiceEnd) => void;
+    'plugin:request': (client: unknown, input: PluginRequest) => PluginResponse;
   };
 };

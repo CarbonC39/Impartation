@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
-import { parseWorldMap } from '@impartation/shared';
-import { loadWebTools } from '../src/interactions/web/config.js';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { parseWorldMap, type WorldMap } from '@impartation/shared';
+import { loadWebToolsConfig, validateWebTools } from '../src/interactions/web/config.js';
 
 const world = parseWorldMap(JSON.parse(readFileSync(new URL('../../../assets/maps/lobby.tmj', import.meta.url), 'utf8')));
+const worldRoot = mkdtempSync(join(tmpdir(), 'impartation-web-tools-'));
+const webConfigDir = join(worldRoot, 'plugins', 'web');
+mkdirSync(webConfigDir, { recursive: true });
+after(() => rmSync(worldRoot, { recursive: true, force: true }));
+
+function loadWebTools(raw: string, world: WorldMap | WorldMap[]) {
+  writeFileSync(join(webConfigDir, 'config.json'), raw);
+  const tools = loadWebToolsConfig(worldRoot);
+  validateWebTools(tools, Array.isArray(world) ? world : [world]);
+  return tools;
+}
 
 test('web tools are optional and resolve arbitrary resource IDs without provider kinds or identity fields', () => {
   assert.deepEqual(loadWebTools('{}', world), []);
@@ -59,7 +72,7 @@ test('web presentation accepts embed and external with optional manual link and 
     { mode: 'overlay', url: 'https://board.example/' },
     { mode: 'adapter', url: 'https://board.example/' },
     { url: 'https://board.example/', adapterId: 'view' },
-    { url: 'https://board.example/', fallback: 'unknown' },
+    { url: 'https://board.example/', fallback: 'external' },
   ]) assert.throws(() => loadWebTools(JSON.stringify({ 'shared-canvas': entry }), world));
 });
 

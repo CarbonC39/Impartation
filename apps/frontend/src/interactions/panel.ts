@@ -1,6 +1,8 @@
 import type { Room } from '@colyseus/sdk';
-import type { SpaceProtocol, InteractionResult, Zone } from '@impartation/shared';
-import type { InteractionHandler, ZoneEntry } from './dispatcher';
+import type { InteractionResult, SpaceProtocol, Zone } from '@impartation/shared';
+import type { ModalControls, ModalSize } from '../overlay/modalHost';
+import type { SurfaceHost } from '../overlay/surfaceHost';
+import type { InteractionHandler } from './dispatcher';
 
 export function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -8,53 +10,98 @@ export function element<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
+interface PanelConfig {
+  id: string;
+  title: string;
+  panelId: string;
+  size?: ModalSize;
+}
+
 export abstract class PanelInteraction implements InteractionHandler {
   protected current?: Zone;
   protected connected = true;
   protected pending = false;
-  protected disposed = false;
-  protected controller = new AbortController();
-  protected feedback = element('feature-status');
-  private open = false;
-  private renderState = () => this.render();
+  private disposed = false;
+  private controls?: ModalControls;
+  private readonly renderState = () => {
+    if (this.controls) this.render();
+  };
 
-  constructor(protected room: Room<SpaceProtocol>, private panel: HTMLElement, private entry: ZoneEntry) {
+  constructor(
+    protected room: Room<SpaceProtocol>,
+    protected surfaceHost: SurfaceHost,
+    private config: PanelConfig,
+  ) {
     room.onStateChange(this.renderState);
   }
-  setZone(zone: Zone | undefined) {
+
+  setZone(zone: Zone | undefined): void {
+    if (this.current === zone) return;
     this.current = zone;
-    if (!zone) this.open = false;
-    this.panel.hidden = !zone || !this.open;
-    this.feedback.textContent = '';
-    this.render();
+    this.surfaceHost.close(this.config.id);
   }
-  zoneEntries() { return this.current ? [{ ...this.entry, pressed: this.open, disabled: !this.connected }] : []; }
-  activateZoneEntry(id: string) {
-    if (id !== this.entry.id || !this.current || !this.connected) return;
-    this.open = !this.open;
-    this.panel.hidden = !this.open;
-    this.render();
+
+  activate(): boolean {
+    if (!this.current || !this.connected || this.disposed) return false;
+    if (!this.surfaceHost.close(this.config.id)) this.openPanel(this.current);
+    return true;
   }
-  setConnected(value: boolean) { this.connected = value; this.render(); }
-  dispose() {
+
+  setConnected(value: boolean): void {
+    this.connected = value;
+    if (!value) this.surfaceHost.close(this.config.id);
+    else this.renderState();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
-    this.controller.abort();
     this.room.onStateChange.remove(this.renderState);
-    this.setZone(undefined);
+    this.current = undefined;
+    this.surfaceHost.close(this.config.id);
   }
+
+  protected abstract mount(body: HTMLElement, controls: ModalControls): (() => void) | void;
   protected abstract render(): void;
-  protected async run(request: () => Promise<InteractionResult>, success?: () => void) {
+
+  protected async run(request: () => Promise<InteractionResult>, onSuccess?: () => void): Promise<void> {
     if (!this.connected || this.pending || this.disposed || !this.current) return;
-    const zone = this.current;
+    const controls = this.controls;
     this.pending = true;
-    this.render();
+    controls?.setStatus('');
+    this.renderState();
     try {
       const result = await request();
-      if (this.disposed || this.current !== zone) return;
-      this.feedback.textContent = result.message;
-      if (result.ok) success?.();
+      if (!this.disposed && this.controls === controls) {
+        controls?.setStatus(result.message);
+        if (result.ok) onSuccess?.();
+      }
     } catch {
-      if (!this.disposed && this.current === zone) this.feedback.textContent = '操作失败，请检查连接后重试';
-    } finally { this.pending = false; if (!this.disposed) this.render(); }
+      controls?.setStatus('操作失败，请检查连接后重试');
+    } finally {
+      this.pending = false;
+      this.renderState();
+    }
+  }
+
+  private openPanel(zone: Zone): void {
+    this.surfaceHost.open({
+      ...this.config,
+      variant: 'window',
+      worldAnchor: this.surfaceHost.anchorForZone(zone),
+      zone,
+      mount: (body, controls) => {
+        this.controls = controls;
+        const cleanup = this.mount(body, controls);
+        try {
+          this.render();
+        } catch (error) {
+          cleanup?.();
+          throw error;
+        }
+        return cleanup;
+      },
+      onClose: () => { this.controls = undefined; },
+    });
   }
 }

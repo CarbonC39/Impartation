@@ -57,7 +57,7 @@ Map interactions are declared in the Tiled `interactions` object layer. `package
 
 Server handlers validate identity, map position, permissions, and business input. Client handlers present UI, send requests, and clean up subscriptions and DOM. Interactions must release their resources when a user leaves an area, disconnects, or the interaction is destroyed. Shared resources use `resourceId`; map object IDs locate map state and do not replace identity or permission checks.
 
-Built-in interactions include Portals, boards, Pomodoro timers, wardrobes, action anchors, variant selectors, and private areas. External entries use the `web` type and resolve `resourceId` through `EXTERNAL_TOOLS`; clicking opens a new tab or sandboxed iframe. The project does not proxy external traffic, map project identities, or manage tool containers. See [external tool configuration](external-tools.en.md) for configuration and browser security boundaries.
+Built-in interactions include Portals, boards, Pomodoro timers, wardrobes, action anchors, variant selectors, private areas, map BGM, and chat emotes. External webpage entries are handled by the official `web` plugin reading `<WORLD_DIR>/plugins/web/config.json`, while optional external TS plugins enabled via `ENABLED_PLUGINS` communicate through `plugin:request`/`plugin:event`, Space-scoped `plugin_kv`, and host-managed window/stage/audio controls. The project does not proxy external traffic, map project identities, or manage tool containers. See [external tool configuration](external-tools.en.md) and [plugins & extensions (zh-CN)](plugins.md).
 
 ## Deployment boundary
 

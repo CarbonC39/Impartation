@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,10 +8,11 @@ import { before, beforeEach, after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client, type Room } from '@colyseus/sdk';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
-import { DEFAULT_APPEARANCE, occupancySchema, type SpaceProtocol } from '@impartation/shared';
+import { DEFAULT_APPEARANCE, occupancySchema, type PluginEventMessage, type SpaceProtocol } from '@impartation/shared';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'impartation-navigation-'));
+copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(directory, 'tiles.png'));
 const props = (values: Record<string, unknown>) => Object.entries(values).map(([name, value]) => ({ name, value }));
 const portal = (name: string, targetMap: string) => ({ name, class: 'Portal', x: 80, y: 32, width: 32, height: 32,
   properties: props({ targetMap, targetSpawn: 'entry' }) });
@@ -19,7 +20,7 @@ for (const id of ['home', 'studio', 'locked', 'foreign']) {
   writeFileSync(join(directory, `${id}.tmj`), JSON.stringify({
     orientation: 'orthogonal', infinite: false, width: 20, height: 20, tilewidth: 16, tileheight: 16,
     tilesets: [{ firstgid: 1, name: 'tiles', tilewidth: 16, tileheight: 16, columns: 6, tilecount: 36,
-      image: fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)) }],
+      image: 'tiles.png' }],
     layers: [
       { name: 'floor', type: 'tilelayer', width: 20, height: 20, data: Array(400).fill(1) },
       { name: 'spawns', type: 'objectgroup', objects: [{ name: 'entry', point: true, x: 32, y: 32 }] },
@@ -36,14 +37,16 @@ for (const id of ['home', 'studio', 'locked', 'foreign']) {
 writeFileSync(join(directory, 'registry.json'), JSON.stringify({
   maps: ['home', 'studio', 'locked', 'foreign'].map(id => ({ id, file: `${id}.tmj`, defaultSpawn: 'entry' })),
   spaces: [
-    { id: 'main', name: 'Main', cover: '/maps/tiles.png', initialMap: 'home', maps: ['home', 'studio', 'locked'] },
-    { id: 'other', name: 'Other', cover: '/maps/tiles.png', initialMap: 'foreign', maps: ['foreign', 'home', 'studio'] },
+    { id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home', 'studio', 'locked'] },
+    { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'foreign', maps: ['foreign', 'home', 'studio'] },
   ],
 }));
-process.env.MAP_REGISTRY_PATH = join(directory, 'registry.json');
+process.env.WORLD_DIR = directory;
 process.env.DATABASE_PATH = ':memory:';
 process.env.SPACE_MAX_CLIENTS = '5';
-process.env.EXTERNAL_TOOLS = '{}';
+const webConfigDir = join(directory, 'plugins', 'web');
+mkdirSync(webConfigDir, { recursive: true });
+writeFileSync(join(webConfigDir, 'config.json'), JSON.stringify({ web: { url: 'https://tools.example/', mode: 'embed' } }));
 const { server } = await import('../src/app.config.js');
 const { db } = await import('../src/db.js');
 const endpoint = 'http://127.0.0.1:2568';
@@ -70,6 +73,7 @@ async function connect(spaceId = 'main', cookie?: string) {
   const sdk = new Client(endpoint, { headers: { Cookie: cookie } });
   const room = await sdk.joinOrCreate<SpaceProtocol>('space', { name: 'Traveler', avatar: 'mint', appearance: DEFAULT_APPEARANCE, spaceId });
   room.onMessage('chat', () => {});
+  room.onMessage('plugin:event', () => {});
   await room.waitForInitialState(); connections.push(room);
   return { room, sdk, cookie };
 }
@@ -127,13 +131,23 @@ test('quick travel preserves session, uses default spawn, rejects foreign maps a
   assert.equal((await room.request('quickTravel', { mapId: 'foreign' })).ok, false);
   assert.equal((await room.request('quickTravel', { mapId: 'missing' })).ok, false);
   assert.equal((await room.request('quickTravel', { mapId: 'home' })).ok, false);
-  room.send('webTool', { open: true }); room.send('typing', { typing: true });
-  await until(() => Boolean(player.webToolZone) && player.typing);
+  const desk = { pluginId: 'web', zoneId: 'desk' };
+  const observerSnapshot = await observer.request('plugin:request', { ...desk, op: 'open' });
+  assert.equal(observerSnapshot.ok, true);
+  const events: PluginEventMessage[] = [];
+  observer.onMessage('plugin:event', event => events.push(event));
+  assert.equal((await room.request('plugin:request', { ...desk, op: 'open' })).ok, true);
+  room.send('typing', { typing: true });
+  await until(() => player.typing && events.length === 1);
   const forged = { mapId: 'studio', sessionId: observer.sessionId, x: 200, y: 200, targetSpawn: 'missing' };
   assert.equal((await room.request('quickTravel', forged)).ok, true);
   assert.deepEqual([player.mapId, player.x, player.y], ['studio', 32, 32]);
   assert.equal(player.userId, userId); assert.equal(player.connected, true);
-  assert.equal(other.mapId, 'home'); assert.equal(player.webToolZone, ''); assert.equal(player.typing, false);
+  assert.equal(other.mapId, 'home'); assert.equal(player.typing, false);
+  assert.equal((await room.request('plugin:request', { ...desk, op: 'resync' })).code, 'OUT_OF_ZONE');
+  await until(() => events.length === 2);
+  assert.equal(events[1].event, 'participants');
+  assert.deepEqual(events[1].payload, { participants: (observerSnapshot.data as { participants: unknown }).participants });
   room.send('input', { x: 1, y: 0 }); await delay(200);
   assert.ok(player.x <= 42, 'destination map collision is enforced');
   room.send('input', { x: 0, y: 0 }); await delay(350);
