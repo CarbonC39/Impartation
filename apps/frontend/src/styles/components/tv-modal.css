@@ -21,7 +21,8 @@
     margin: auto;
     z-index: var(--z-modal);
     width: min(760px, calc(100vw - 24px));
-    max-height: min(640px, calc(100dvh - 32px));
+    height: min(560px, calc(100dvh - 32px));
+    max-height: calc(100dvh - 32px);
     overflow: visible;
     border: var(--border-window) solid var(--line);
     border-radius: var(--radius-tv);
@@ -309,6 +310,7 @@
   @media (max-width: 680px) {
     .imp-tv-modal {
       width: calc(100vw - 16px);
+      height: min(620px, calc(100dvh - 28px));
       max-height: calc(100dvh - 28px);
       border-radius: var(--radius-lg);
     }

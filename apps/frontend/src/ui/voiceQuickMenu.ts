@@ -162,14 +162,7 @@ export function mountVoiceQuickMenus(options: VoiceQuickMenuOptions): VoiceQuick
   volumeHead.className = 'imp-voice-popover-head';
   const volumeTitle = document.createElement('strong');
   volumeTitle.textContent = '音量调节';
-  const quickMuteButton = document.createElement('button');
-  quickMuteButton.type = 'button';
-  quickMuteButton.className = 'secondary icon-button';
-  quickMuteButton.addEventListener('click', () => {
-    audioMixer.unlock();
-    audioMixer.toggleMuted();
-  }, { signal });
-  volumeHead.append(volumeTitle, quickMuteButton);
+  volumeHead.append(volumeTitle);
 
   const slidersContainer = document.createElement('div');
   slidersContainer.className = 'imp-voice-popover-sliders';
@@ -222,13 +215,6 @@ export function mountVoiceQuickMenus(options: VoiceQuickMenuOptions): VoiceQuick
   volumePopover.replaceChildren(volumeHead, slidersContainer);
 
   function syncVolumeUi(state: AudioMixerState): void {
-    const unmuted = !state.muted;
-    const label = unmuted ? '静音' : '取消静音';
-    quickMuteButton.setAttribute('aria-pressed', String(unmuted));
-    quickMuteButton.setAttribute('aria-label', label);
-    quickMuteButton.title = label;
-    quickMuteButton.replaceChildren(createIcon(unmuted ? 'volume2' : 'volumeX', 'imp-icon-sm'));
-
     for (const binding of sliderBindings) {
       setSliderValue(binding, state[binding.key]);
     }

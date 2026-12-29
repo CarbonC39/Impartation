@@ -98,13 +98,6 @@
     color: var(--ink);
   }
 
-  .imp-voice-popover-head .icon-button {
-    width: 32px;
-    min-width: 32px;
-    min-height: 32px;
-    border-radius: var(--radius-pill);
-  }
-
   .imp-voice-popover-sliders {
     display: flex;
     flex-direction: column;
@@ -180,28 +173,31 @@
     font-size: 13px;
   }
 
-  /* [E] World interaction prompt pill anchored at Top-Center below Topbar */
+  /* [E] World interaction prompt pill inline at rightmost end of Top-Left HUD row */
   .world-prompts {
-    position: fixed;
-    z-index: var(--z-hud-floating);
-    top: 64px;
-    left: 50%;
-    bottom: auto;
-    transform: translateX(-50%);
+    position: static;
+    transform: none;
     display: inline-flex;
+    flex: none;
     align-items: center;
-    gap: var(--space-2);
+    gap: 6px;
+  }
+
+  .world-prompts:not(:has(button:not([hidden]))) {
+    display: none;
   }
 
   .world-prompts button {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    min-height: 36px;
-    padding: 6px 14px;
+    height: 34px;
+    min-height: 34px;
+    padding: 4px 12px;
     border: var(--border-control) solid var(--line);
     border-radius: var(--radius-pill);
-    background: var(--surface);
+    background: var(--hud-glass);
+    backdrop-filter: blur(8px);
     color: var(--ink);
     font-size: 13px;
     font-weight: 700;
@@ -273,17 +269,23 @@
       left: auto;
       right: 10px;
       bottom: auto;
-      top: 104px;
+      top: 50px;
       transform: none;
-      gap: 4px;
-      padding: 4px;
+      gap: 2px;
+      padding: 3px;
     }
 
     .map-dock .icon-button,
     .imp-voice-pill .icon-button {
-      width: 38px;
-      min-width: 38px;
-      min-height: 38px;
+      width: 34px;
+      min-width: 34px;
+      min-height: 34px;
+    }
+
+    .map-dock .state-icon svg,
+    .imp-voice-pill .state-icon svg {
+      width: 18px;
+      height: 18px;
     }
 
     body.zen-mode .map-dock,
@@ -293,13 +295,6 @@
       top: auto;
       bottom: 14px;
       transform: translateX(-50%);
-    }
-
-    .world-prompts {
-      top: auto;
-      left: 12px;
-      bottom: 180px;
-      transform: none;
     }
   }
 }

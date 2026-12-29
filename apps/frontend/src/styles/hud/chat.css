@@ -681,32 +681,38 @@
       left: auto;
       right: 10px;
       bottom: 10px;
-      width: var(--chat-width, min(210px, calc(100vw - 180px)));
-      padding: 6px 10px;
+      width: var(--chat-width, min(226px, calc(100vw - 164px)));
+      padding: 6px 8px;
+    }
+
+    .chat-toggle {
+      min-height: 24px;
     }
 
     .chat-messages,
     .chat-body > ol {
-      margin: 4px 0;
-      height: var(--chat-height, min(14vh, 104px));
+      margin: 3px 0;
+      height: var(--chat-height, min(12vh, 88px));
     }
 
     .compose {
       gap: 4px;
+      padding: 2px 0 0;
     }
 
     .compose input {
       min-width: 0;
       flex: 1;
-      padding: 6px 10px;
-      font-size: 16px;
+      min-height: 34px;
+      padding: 4px 10px;
+      font-size: 13px;
     }
 
     .compose .emote-compose-btn {
-      width: 36px;
-      min-width: 36px;
-      height: 36px;
-      min-height: 36px;
+      width: 34px;
+      min-width: 34px;
+      height: 34px;
+      min-height: 34px;
     }
 
     .compose .imp-send-label {
@@ -714,9 +720,11 @@
     }
 
     .compose button[type="submit"] {
-      min-width: 36px;
-      min-height: 36px;
-      padding: 0 10px;
+      width: 34px;
+      min-width: 34px;
+      height: 34px;
+      min-height: 34px;
+      padding: 0;
     }
   }
 }
