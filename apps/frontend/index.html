@@ -5,63 +5,177 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" href="data:," />
     <title>Impartation</title>
+    <link rel="stylesheet" href="/api/custom.css" />
   </head>
   <body class="login-route">
-    <div id="app-shell">
+    <div id="boot-loader" class="imp-boot-loader" role="status" aria-live="polite">
+      <div class="imp-boot-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <p class="imp-boot-text">正在进入 Impartation…</p>
+    </div>
+
+    <div id="app-shell" class="imp-app-shell">
       <header class="masthead" id="masthead">
-        <a class="brand" href="#" aria-label="Impartation 首页"><svg class="brand-icon" viewBox="0 0 12 12" aria-hidden="true"><path fill="var(--line)" d="M5 0h2v2h2v2h3v2h-2v2h1v3h-2v-1H7v1H5v-1H3v1H1V8h1V6H0V4h3V2h2z"/><path fill="var(--sel)" d="M5 2h2v3h3v1H8v2h1v1H7V8H5v1H3V8h1V6H2V5h3z"/><path fill="#fff7d1" d="M5 3h1v2H5zM3 5h1v1H3z"/></svg><span><b>Impartation</b></span></a>
-        <ol class="steps" aria-label="进度"><li><span>1</span><span id="chosen-world-label">阳光大厅</span></li><li aria-current="step"><span>2</span>换装</li><li><span>3</span>进入</li></ol>
-        <button id="theme-toggle" class="secondary chip-button" type="button" aria-expanded="false" aria-controls="theme-panel"><span class="theme-dots"></span>界面配色</button>
+        <a class="brand" href="#" aria-label="Impartation 首页">
+          <span class="brand-badge imp-brand-mark" aria-hidden="true">
+            <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>
+          </span>
+          <span><b>Impartation</b></span>
+        </a>
       </header>
-      <section id="theme-panel" class="panel theme-panel" aria-label="界面配色" hidden></section>
 
       <main>
-        <section class="flow-screen active" id="login-screen" aria-label="账号">
-          <p id="account-status" class="account-status" role="status" hidden></p>
+        <section class="flow-screen active" id="login-screen" aria-label="大厅与账号">
+          <p id="account-status" class="account-status sr-only" role="status" hidden></p>
           <p id="account-feedback" class="account-feedback" role="status" aria-live="polite"></p>
-          <section class="account-page" id="account-page" aria-label="账号">
+
+          <section class="account-page" id="account-page" aria-label="账号登录">
             <section class="panel account-panel" id="account-panel" aria-label="账号">
-                <div id="auth-forms">
-                  <form id="sign-in-form" class="account-form">
-                    <label>用户名<input name="username" autocomplete="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_.]{3,30}" title="3–30 位，只能使用英文字母、数字、下划线或点；不区分大小写" /></label>
-                    <label>密码<input name="password" type="password" autocomplete="current-password" required /></label>
-                    <div class="account-buttons"><button class="primary" type="submit">登录</button><button id="show-register" class="secondary" type="button">创建账号</button></div>
-                  </form>
-                  <form id="register-form" class="account-form" hidden>
-                    <label>用户名<input name="username" autocomplete="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_.]{3,30}" title="3–30 位，只能使用英文字母、数字、下划线或点；不区分大小写" /></label>
-                    <label>显示名称<input name="displayName" autocomplete="nickname" required maxlength="24" /></label>
-                    <label>密码<input name="password" type="password" autocomplete="new-password" required minlength="8" /></label>
-                    <label>再次输入密码<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" /></label>
-                    <label id="registration-code-field" hidden>注册码<input name="registrationCode" autocomplete="off" /></label>
-                    <div class="account-buttons"><button class="primary" type="submit">注册并登录</button><button id="show-sign-in" class="secondary" type="button">返回登录</button></div>
-                  </form>
-                </div>
+              <div id="auth-forms">
+                <form id="sign-in-form" class="account-form">
+                  <label>用户名<input name="username" autocomplete="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_.]{3,30}" title="3–30 位，只能使用英文字母、数字、下划线或点；不区分大小写" /></label>
+                  <label>密码<input name="password" type="password" autocomplete="current-password" required /></label>
+                  <div class="account-buttons">
+                    <button class="primary" type="submit">登录</button>
+                    <button id="show-register" class="secondary" type="button">创建账号</button>
+                  </div>
+                </form>
+                <form id="register-form" class="account-form" hidden>
+                  <label>用户名<input name="username" autocomplete="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_.]{3,30}" title="3–30 位，只能使用英文字母、数字、下划线或点；不区分大小写" /></label>
+                  <label>显示名称<input name="displayName" autocomplete="nickname" required maxlength="24" /></label>
+                  <label>密码<input name="password" type="password" autocomplete="new-password" required minlength="8" /></label>
+                  <label>再次输入密码<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" /></label>
+                  <label id="registration-code-field" hidden>注册码<input name="registrationCode" autocomplete="off" /></label>
+                  <div class="account-buttons">
+                    <button class="primary" type="submit">注册并登录</button>
+                    <button id="show-sign-in" class="secondary" type="button">返回登录</button>
+                  </div>
+                </form>
+              </div>
             </section>
           </section>
-          <div class="welcome-grid" id="welcome-grid" hidden>
-            <section class="panel welcome-card" aria-labelledby="welcome-title">
-              <h1 id="welcome-title">选择空间</h1>
-              <div class="last-outfit" id="welcome-outfit">
+
+          <div class="welcome-grid imp-lobby-grid" id="welcome-grid" hidden>
+            <section class="panel welcome-card imp-profile-card" aria-label="当前角色与快捷设置">
+              <div class="last-outfit imp-lobby-stage" id="welcome-outfit">
                 <span class="last-outfit-stage"><canvas id="welcome-canvas" width="16" height="24" aria-hidden="true"></canvas></span>
-                <span class="last-outfit-text"><small>当前造型</small><strong id="welcome-name">小访客</strong></span>
+                <div class="last-outfit-text">
+                  <strong id="welcome-name">小访客</strong>
+                  <span id="welcome-handle" class="imp-profile-handle"></span>
+                  <button id="open-wardrobe" class="secondary imp-btn-sm imp-wardrobe-trigger" type="button">
+                    <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></svg>
+                    <span>换装</span>
+                  </button>
+                </div>
               </div>
-              <div id="account-actions" class="account-buttons" hidden><button id="open-password" class="secondary" type="button">修改密码</button><button id="open-admin" class="secondary" type="button" hidden>账号管理</button><button id="sign-out" class="secondary" type="button">退出登录</button></div>
+
+              <div id="quick-outfits" class="imp-quick-outfits" role="group" aria-label="快速切换已保存造型" hidden></div>
+
+              <hr class="imp-divider" />
+
+              <details id="lobby-voice" class="imp-lobby-voice">
+                <summary>
+                  <span class="imp-lobby-voice-title">
+                    <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                    <span>语音准备</span>
+                  </span>
+                  <span class="imp-lobby-voice-meta">
+                    <span id="lobby-voice-summary" class="imp-badge">不开麦进入</span>
+                    <svg class="imp-icon imp-icon-xs imp-details-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+                  </span>
+                </summary>
+                <div class="imp-lobby-voice-body">
+                  <button id="prejoin-mic" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>进入时开启麦克风</button>
+                  <div id="prejoin-mic-options" class="mic-options" hidden>
+                    <label class="mic-field">麦克风<select id="prejoin-device"></select></label>
+                    <div class="mic-meter" aria-hidden="true"><span id="prejoin-level"></span></div>
+                    <label class="check-field"><input id="prejoin-muted" type="checkbox" />进入时先静音</label>
+                  </div>
+                  <p id="prejoin-status" class="hint" role="status" aria-live="polite" hidden></p>
+                </div>
+              </details>
+
+              <div class="imp-profile-footer">
+                <button id="lobby-settings" class="secondary" type="button" aria-expanded="false" aria-controls="settings-panel">
+                  <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <span>设置</span>
+                </button>
+                <div id="account-actions" class="account-buttons" hidden>
+                  <button id="open-password" class="secondary" type="button">
+                    <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>
+                    <span>修改密码</span>
+                  </button>
+                  <button id="open-admin" class="secondary" type="button" hidden>
+                    <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+                    <span>账号管理</span>
+                  </button>
+                  <button id="sign-out" class="secondary" type="button">
+                    <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+                    <span>退出登录</span>
+                  </button>
+                </div>
+              </div>
             </section>
-            <section class="panel worlds-card" aria-labelledby="world-title">
-              <div class="section-heading"><h2 id="world-title">进入空间</h2></div>
-              <div class="world-grid" id="world-list" aria-live="polite">正在加载空间…</div>
+
+            <section class="worlds-card imp-spaces-area" aria-labelledby="world-title">
+              <div class="section-heading imp-spaces-head">
+                <h2 id="world-title">进入空间</h2>
+                <span id="lobby-online-total" class="imp-badge imp-badge-tertiary" hidden></span>
+              </div>
+              <div class="world-grid imp-space-grid" id="world-list" aria-live="polite"></div>
             </section>
           </div>
-          <dialog id="password-dialog" class="panel account-dialog" aria-labelledby="password-title">
-            <h2 id="password-title">修改密码</h2>
-            <form id="password-form" class="account-form"><label>当前密码<input name="currentPassword" type="password" autocomplete="current-password" required /></label><label>新密码<input name="newPassword" type="password" autocomplete="new-password" required minlength="8" /></label><label>再次输入新密码<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" /></label><p id="password-feedback" role="status"></p><div class="account-buttons"><button class="primary" type="submit">修改密码</button><button id="close-password" class="secondary" type="button">关闭</button></div></form>
+
+          <dialog id="password-dialog" class="imp-tv-dialog account-dialog" aria-labelledby="password-title">
+            <div class="imp-tv-dialog-head">
+              <span class="imp-tv-dialog-dots" aria-hidden="true"><span></span><span></span></span>
+              <h2 id="password-title">修改密码</h2>
+              <button id="close-password" class="imp-tv-close" type="button" aria-label="关闭">
+                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              </button>
+            </div>
+            <div class="imp-tv-dialog-body">
+              <form id="password-form" class="account-form">
+                <label>当前密码<input name="currentPassword" type="password" autocomplete="current-password" required /></label>
+                <label>新密码<input name="newPassword" type="password" autocomplete="new-password" required minlength="8" /></label>
+                <label>再次输入新密码<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" /></label>
+                <p id="password-feedback" role="status"></p>
+                <div class="account-buttons">
+                  <button class="primary" type="submit">修改密码</button>
+                </div>
+              </form>
+            </div>
           </dialog>
-          <dialog id="admin-dialog" class="panel account-dialog admin-dialog" aria-labelledby="admin-title">
-            <div class="section-heading"><h2 id="admin-title">账号管理</h2><button id="close-admin" class="secondary" type="button">关闭</button></div>
-            <form id="admin-create-form" class="admin-create"><h3>创建账号</h3><label>用户名<input name="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_.]{3,30}" title="3–30 位，只能使用英文字母、数字、下划线或点；不区分大小写" /></label><label>显示名称<input name="displayName" required maxlength="24" /></label><label>初始密码<input name="password" type="password" required minlength="8" autocomplete="new-password" /></label><button class="primary" type="submit">创建成员账号</button></form>
-            <p id="admin-feedback" role="status" aria-live="polite"></p><div id="admin-users" class="admin-users" aria-live="polite"></div>
+
+          <dialog id="admin-dialog" class="imp-tv-dialog account-dialog admin-dialog" aria-labelledby="admin-title">
+            <div class="imp-tv-dialog-head">
+              <span class="imp-tv-dialog-dots" aria-hidden="true"><span></span><span></span></span>
+              <h2 id="admin-title">账号管理</h2>
+              <button id="close-admin" class="imp-tv-close" type="button" aria-label="关闭">
+                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              </button>
+            </div>
+            <div class="imp-tv-dialog-body">
+              <form id="admin-create-form" class="admin-create">
+                <h3>创建账号</h3>
+                <label>用户名<input name="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_.]{3,30}" title="3–30 位，只能使用英文字母、数字、下划线或点；不区分大小写" /></label>
+                <label>显示名称<input name="displayName" required maxlength="24" /></label>
+                <label>初始密码<input name="password" type="password" required minlength="8" autocomplete="new-password" /></label>
+                <button class="primary" type="submit">创建成员账号</button>
+              </form>
+              <p id="admin-feedback" role="status" aria-live="polite"></p>
+              <div id="admin-users" class="admin-users" aria-live="polite"></div>
+            </div>
           </dialog>
-          <section id="reset-password-panel" class="panel account-reset" aria-labelledby="reset-password-title" hidden><h2 id="reset-password-title">重置密码</h2><form id="reset-password-form" class="account-form"><label>新密码<input name="newPassword" type="password" required minlength="8" autocomplete="new-password" /></label><label>再次输入新密码<input name="confirmPassword" type="password" required minlength="8" autocomplete="new-password" /></label><button class="primary" type="submit">重置密码</button><p id="reset-password-feedback" role="status" aria-live="polite"></p></form></section>
+
+          <section id="reset-password-panel" class="panel account-reset" aria-labelledby="reset-password-title" hidden>
+            <h2 id="reset-password-title">重置密码</h2>
+            <form id="reset-password-form" class="account-form">
+              <label>新密码<input name="newPassword" type="password" required minlength="8" autocomplete="new-password" /></label>
+              <label>再次输入新密码<input name="confirmPassword" type="password" required minlength="8" autocomplete="new-password" /></label>
+              <button class="primary" type="submit">重置密码</button>
+              <p id="reset-password-feedback" role="status" aria-live="polite"></p>
+            </form>
+          </section>
         </section>
 
         <section class="flow-screen" id="avatar-screen" aria-labelledby="mirror-title" hidden>
@@ -74,15 +188,31 @@
                 <span id="avatar-name-tag" class="name-tag">小访客</span>
               </div>
               <div class="mirror-controls">
-                <button id="turn-left" class="secondary icon-button" type="button" aria-label="向左转身"><svg viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" d="M5 1h1v6H5V6H4V5H3V3h1V2h1z"/></svg></button>
-                <button id="turn-right" class="secondary icon-button" type="button" aria-label="向右转身"><svg viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1h1v1h1v2H4v1H3v1H2z"/></svg></button>
-                <button id="preview-sit" class="secondary" type="button" aria-pressed="false">坐下看看</button>
+                <button id="turn-left" class="secondary icon-button" type="button" aria-label="向左转身">
+                  <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg>
+                </button>
+                <button id="turn-right" class="secondary icon-button" type="button" aria-label="向右转身">
+                  <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+                <button id="preview-sit" class="secondary" type="button" aria-pressed="false">
+                  <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 9V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v3"/><path d="M3 16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z"/><path d="M5 18v2"/><path d="M19 18v2"/></svg>
+                  <span>坐下看看</span>
+                </button>
               </div>
               <label class="name-field">昵称<input id="name" maxlength="24" value="小访客" placeholder="昵称" required /></label>
               <div class="appearance-actions">
-                <button id="randomize-appearance" class="secondary" type="button">随机搭配</button>
-                <button id="undo-appearance" class="secondary" type="button" disabled>撤销</button>
-                <button id="save-appearance" class="secondary" type="button" aria-haspopup="dialog">保存造型</button>
+                <button id="randomize-appearance" class="secondary" type="button">
+                  <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/></svg>
+                  <span>随机搭配</span>
+                </button>
+                <button id="undo-appearance" class="secondary" type="button" disabled>
+                  <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                  <span>撤销</span>
+                </button>
+                <button id="save-appearance" class="secondary" type="button" aria-haspopup="dialog">
+                  <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
+                  <span id="save-appearance-label">保存造型</span>
+                </button>
               </div>
             </section>
             <section class="panel wardrobe" aria-labelledby="wardrobe-title">
@@ -105,169 +235,418 @@
                 </div>
               </div>
             </section>
-            <div class="avatar-actions"><button class="secondary" type="button" data-back="login-screen">返回空间列表</button><button id="join" class="primary big" type="submit">进入<span id="join-world-name">阳光大厅</span></button></div>
+            <div class="avatar-actions">
+              <button class="secondary" type="button" data-back="login-screen">返回大厅</button>
+              <button id="join" class="primary big" type="submit">保存并返回大厅</button>
+            </div>
             <p id="join-feedback" class="join-feedback" role="status" aria-live="polite"></p>
           </form>
-          <dialog id="outfit-dialog" class="panel outfit-dialog" aria-labelledby="outfit-title">
-            <div class="section-heading"><h2 id="outfit-title">我的造型</h2><form method="dialog"><button class="secondary icon-button" aria-label="关闭"><svg viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M0 0h2v1h1v1h1V1h1V0h2v2H6v1H5v1h1v1h1v2H5V6H4V5H3v1H2v1H0V5h1V4h1V3H1V2H0z"/></svg></button></form></div>
-            <ol id="outfit-slots" class="slot-grid"></ol>
-            <p id="outfit-status" class="outfit-status" role="status" aria-live="polite"></p>
-          </dialog>
-          <dialog id="prejoin-dialog" class="panel prejoin-dialog" aria-labelledby="prejoin-title">
-            <div class="section-heading"><h2 id="prejoin-title">进入前准备</h2><span id="prejoin-world">阳光大厅</span></div>
-            <button id="prejoin-mic" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>进入时开启麦克风</button>
-            <div id="prejoin-mic-options" class="mic-options" hidden>
-              <label class="mic-field">麦克风<select id="prejoin-device"></select></label>
-              <div class="mic-meter" aria-hidden="true"><span id="prejoin-level"></span></div>
-              <label class="check-field"><input id="prejoin-muted" type="checkbox" />进入时先静音</label>
+
+          <dialog id="outfit-dialog" class="imp-tv-dialog outfit-dialog" aria-labelledby="outfit-title">
+            <div class="imp-tv-dialog-head">
+              <span class="imp-tv-dialog-dots" aria-hidden="true"><span></span><span></span></span>
+              <h2 id="outfit-title">我的造型</h2>
+              <form method="dialog">
+                <button class="imp-tv-close" aria-label="关闭">
+                  <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+              </form>
             </div>
-            <p id="prejoin-status" class="hint" role="status" aria-live="polite"></p>
-            <div class="prejoin-actions"><button id="prejoin-cancel" class="secondary" type="button">返回换装</button><button id="prejoin-enter" class="primary big" type="button">进入<span id="prejoin-enter-world">阳光大厅</span></button></div>
+            <div class="imp-tv-dialog-body">
+              <ol id="outfit-slots" class="slot-grid"></ol>
+              <p id="outfit-status" class="outfit-status" role="status" aria-live="polite"></p>
+            </div>
           </dialog>
         </section>
 
         <section class="flow-screen map-screen" id="map-screen" aria-label="全屏世界地图" hidden>
+          <div id="map-loader" class="imp-map-loader" hidden></div>
+
           <div class="map-topbar">
-            <div class="hud-chip map-info"><strong id="map-world-name">阳光大厅</strong><span id="status" role="status" aria-live="polite">连接中…</span><span id="voice-status" role="status" aria-live="polite">语音已关闭</span></div>
-            <div id="map-indicators" class="map-indicators" aria-label="当前状态"><span class="zone-entry-slot"><button id="attachment-clear" class="map-state-icon" type="button" aria-label="清除当前附着" title="清除当前附着" hidden disabled></button></span></div>
-            <output id="pomodoro-pinned-hud" class="hud-chip" aria-label="固定番茄钟" aria-live="off" hidden></output>
-            <div class="hud-buttons">
-              <button id="focus-toggle" class="secondary" type="button" aria-pressed="false" title="专注免打扰">专注</button>
-              <button id="zen-toggle" class="secondary" type="button" aria-pressed="false" title="极简挂机视角">挂机</button>
-              <button id="map-navigation-toggle" class="secondary" type="button" aria-expanded="false" aria-controls="map-navigation-panel">地图</button>
-              <button id="settings-toggle" class="secondary icon-button" type="button" aria-label="设置" aria-expanded="false" aria-controls="settings-panel"><svg viewBox="0 0 10 10" aria-hidden="true"><path fill="currentColor" d="M4 0h2v2h1V1h1v1h1v1H8v1h2v2H8v1h1v1H8v1H7V8H6v2H4V8H3v1H2V8H1V7h1V6H0V4h2V3H1V2h1V1h1v1h1zm0 4v2h2V4z"/></svg></button>
-              <button id="leave" class="secondary" type="button">离开</button>
+            <div class="imp-hud-left">
+              <button id="map-navigation-toggle" class="imp-hud-title" type="button" aria-expanded="false" aria-controls="map-navigation-panel">
+                <span id="hud-connection-dot" class="imp-status-dot imp-hud-live-dot" data-tone="offline" aria-hidden="true"></span>
+                <strong id="map-world-name">阳光大厅</strong>
+                <span id="map-current-label" class="imp-hud-submap"></span>
+                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <span id="status" class="imp-hud-cap imp-status-text" role="status" aria-live="polite">连接中…</span>
+              <output id="pomodoro-pinned-hud" class="imp-hud-cap imp-pomodoro-cap" aria-label="固定番茄钟" aria-live="off" hidden></output>
+              <div id="map-indicators" class="map-indicators" aria-label="当前状态">
+                <span class="zone-entry-slot"><button id="attachment-clear" class="map-state-icon" type="button" aria-label="清除当前附着" title="清除当前附着" hidden disabled></button></span>
+              </div>
+              <span id="voice-status" class="imp-hud-cap imp-voice-status" data-voice-state="off" role="status" aria-live="polite">语音已关闭</span>
+            </div>
+
+            <div class="hud-buttons imp-hud-right">
+              <div class="imp-mode-group">
+                <button id="focus-toggle" class="imp-mode-pill" type="button" aria-pressed="false" title="专注免打扰">
+                  <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/></svg>
+                  <span>专注</span>
+                </button>
+                <button id="zen-toggle" class="imp-mode-pill" type="button" aria-pressed="false" title="极简挂机视角">
+                  <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                  <span>挂机</span>
+                </button>
+              </div>
+              <div class="imp-hud-sys-group">
+                <button id="settings-toggle" class="imp-hud-float-btn" type="button" aria-label="设置" title="设置" aria-expanded="false" aria-controls="settings-panel">
+                  <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+                <button id="leave" class="imp-hud-float-btn imp-hud-leave" type="button" aria-label="离开" title="离开">
+                  <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+                </button>
+              </div>
             </div>
           </div>
-          <button id="zen-exit" class="secondary zen-exit" type="button" aria-label="退出挂机视角">退出挂机</button>
+
+          <button id="zen-exit" class="secondary zen-exit" type="button" aria-label="退出挂机视角">
+            <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            <span>退出挂机</span>
+          </button>
+
           <section id="map-navigation-panel" class="panel map-navigation-panel" aria-label="地图导航" hidden>
             <h2>地图</h2>
             <p id="map-navigation-position" class="hint">当前位置：连接中…</p>
             <div id="map-navigation-list" class="map-navigation-list"></div>
             <p id="map-navigation-feedback" class="map-navigation-feedback" role="status" aria-live="polite"></p>
           </section>
+
           <section id="emote-picker" class="panel emote-picker" aria-label="表情选择" hidden></section>
           <div id="emote-autocomplete" class="panel emote-autocomplete" role="listbox" aria-label="表情补全" hidden></div>
+
           <div class="world-prompts">
             <button id="world-caption" type="button" hidden><kbd>E</kbd> <span></span></button>
-            <button id="world-caption-cycle" type="button" aria-label="切换重叠目标" title="切换重叠目标 (Tab)" hidden></button>
+            <button id="world-caption-cycle" class="imp-caption-cycle" type="button" aria-label="切换重叠目标" title="切换重叠目标 (Tab)" hidden></button>
           </div>
-          <div id="interaction-window-host" hidden></div>
-          <div id="voice-dock" class="map-dock" role="toolbar" aria-label="语音">
-            <!-- Speaker and mic icons: pixelarticons (MIT, © 2019 Gerrit Halfmann), https://github.com/halfmage/pixelarticons -->
-            <button id="sound-toggle" class="secondary icon-button state-icon" type="button" aria-pressed="true" aria-label="关闭声音" title="关闭声音"><svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M11 22H9v-2H7v-2h2V6H7V4h2V2h2v20Zm8 0h-6v-2h6v2Zm2-2h-2v-2h2v2ZM7 18H5v-2h2v2Zm10 0h-4v-2h4v2Zm6 0h-2V6h2v12ZM5 10H3v4h2v2H1V8h4v2Zm14 6h-2V8h2v8Zm-4-2h-2v-4h2v4ZM7 8H5V6h2v2Zm10 0h-4V6h4v2Zm4-2h-2V4h2v2Zm-2-2h-6V2h6v2Z"/></svg><svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M13 22h-2v-2H9v-2h2V6H9V4h2V2h2v20Zm-4-4H7v-2h2v2Zm-2-8H5v4h2v2H3V8h4v2Zm10.001 5.224h-2v-2H17v-2h-1.999v-2h2v2H19v2h-1.999v2Zm3.999 0h-2v-2h2v2Zm0-4h-2v-2h2v2ZM9 8H7V6h2v2Z"/></svg></button>
-            <button id="voice-mic" class="secondary icon-button state-icon" type="button" aria-pressed="false" aria-label="开启麦克风" title="开启麦克风" disabled><svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M10 2h4v2h-4zM8 4h2v10H8zm2 10h4v2h-4zm4-10h2v10h-2zM4 10h2v6H4zm2 6h2v2H6zm2 2h8v2H8zm8-2h2v2h-2zm2-6h2v6h-2zm-7 10h2v2h-2z"/></svg><svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M10 2h4v2h-4zM8 8h2v6H8zm2 6h4v2h-4zm4-10h2v6h-2zM4 10h2v6H4zm2 6h2v2H6zm2 2h8v2H8zm8-2h2v2h-2zm-2-2h2v2h-2zm-2-2h2v2h-2zm-2-2h2v2h-2zM8 8h2v2H8zM6 6h2v2H6zM4 4h2v2H4zM2 2h2v2H2zm16 16h2v2h-2zm2 2h2v2h-2zm-2-10h2v4h-2zm-7 10h2v2h-2z"/></svg></button>
+
+          <div id="interaction-window-host" class="interaction-window-host" hidden></div>
+
+          <div id="voice-dock" class="map-dock imp-voice-pill" role="toolbar" aria-label="语音">
+            <button id="sound-toggle" class="secondary icon-button state-icon imp-sound-toggle" type="button" aria-pressed="true" aria-label="关闭声音" title="关闭声音">
+              <svg class="imp-icon icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg>
+              <svg class="imp-icon icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>
+            </button>
+            <button id="voice-mic" class="secondary icon-button state-icon imp-voice-mic" type="button" aria-pressed="false" aria-label="开启麦克风" title="开启麦克风" disabled>
+              <svg class="imp-icon icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+              <svg class="imp-icon icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+            </button>
           </div>
-          <section id="settings-panel" class="panel settings-panel" aria-label="设置" hidden>
-            <h2>显示</h2>
-            <div class="zoom-field">
-              <div class="zoom-head"><label for="camera-zoom">地图缩放</label><output id="camera-zoom-value" for="camera-zoom">自动 · 3x</output></div>
-              <div class="zoom-row"><div class="zoom-track"><input id="camera-zoom" class="range" type="range" step="0.25" /><div id="camera-zoom-ticks" class="zoom-ticks" aria-hidden="true"></div></div><button id="camera-zoom-auto" class="secondary zoom-auto" type="button" aria-pressed="true">自动</button></div>
+
+          <div id="map-layout" class="map-layout">
+            <div class="map-stage">
+              <div id="game" class="game-host" aria-label="空间地图，使用 WASD 或方向键移动">
+                <div class="empty-room"><span class="imp-spinner" aria-hidden="true"></span><p>加载地图中…</p></div>
+              </div>
+              <div id="world-overlay" class="world-overlay" aria-label="世界内提示"></div>
             </div>
-            <button id="names-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>显示昵称</button>
-            <button id="typing-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>让别人看到我正在输入</button>
-            <h2>暂离状态</h2>
-            <button id="away-blur-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>切走窗口时标为暂离</button>
-            <label class="settings-field">切走后延迟
-              <select id="away-blur-delay">
-                <option value="default">跟随默认</option>
-                <option value="0">立即</option>
-                <option value="1500">1.5 秒</option>
-                <option value="5000">5 秒</option>
-                <option value="15000">15 秒</option>
-                <option value="30000">30 秒</option>
-              </select>
-            </label>
-            <label class="settings-field">无操作自动暂离
-              <select id="away-idle-timeout">
-                <option value="default">跟随默认</option>
-                <option value="60">1 分钟</option>
-                <option value="180">3 分钟</option>
-                <option value="300">5 分钟</option>
-                <option value="600">10 分钟</option>
-                <option value="0">关闭</option>
-              </select>
-            </label>
-            <h2>音量</h2>
-            <div class="zoom-field">
-              <div class="zoom-head"><label for="volume-master">总音量</label><output id="volume-master-value" for="volume-master">100%</output></div>
-              <div class="zoom-track"><input id="volume-master" class="range" type="range" min="0" max="100" step="1" value="100" /></div>
+
+            <aside class="chat-card imp-chat-card" id="chat-card" data-mode="half" aria-label="聊天">
+              <span id="chat-resize" class="chat-resize" title="拖动调整大小" aria-hidden="true"></span>
+              <div class="chat-heading" id="chat-drag" title="拖动移动聊天框，双击复原">
+                <h2>聊天</h2>
+                <span id="chat-unread" class="chat-unread" hidden></span>
+                <button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="true" aria-controls="chat-body" aria-label="折叠聊天" title="折叠聊天">
+                  <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </div>
+              <div id="chat-body" class="chat-body">
+                <ol id="messages" class="chat-messages" role="log" aria-live="polite" aria-label="聊天消息"></ol>
+                <form id="chat-form">
+                  <label for="message">消息</label>
+                  <div class="compose">
+                    <input id="message" maxlength="500" autocomplete="off" placeholder="输入消息，:搜表情" required disabled />
+                    <button id="emote-toggle" class="secondary emote-compose-btn" type="button" aria-expanded="false" aria-controls="emote-picker" aria-label="选择表情" title="表情" disabled>
+                      <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>
+                    </button>
+                    <button id="send" type="submit" class="primary" aria-label="发送" disabled>
+                      <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>
+                      <span class="imp-send-label">发送</span>
+                    </button>
+                  </div>
+                  <p id="chat-feedback" class="chat-feedback" role="status" aria-live="polite" hidden></p>
+                </form>
+              </div>
+            </aside>
+
+            <div id="touch-controls" class="touch-controls imp-dpad" aria-label="方向键：按住或滑动移动；拖动中间可移动，双击中间调整大小和布局">
+              <span class="touch-key touch-up" data-move="up" role="img" aria-label="向上">
+                <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 15-6-6-6 6"/></svg>
+              </span>
+              <span class="touch-key touch-left" data-move="left" role="img" aria-label="向左">
+                <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg>
+              </span>
+              <span id="touch-grip" class="touch-key touch-center" title="拖动移动 · 双击调整布局" aria-label="拖动移动方向键，双击调整大小和布局">
+                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/></svg>
+              </span>
+              <span class="touch-key touch-right" data-move="right" role="img" aria-label="向右">
+                <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>
+              </span>
+              <span class="touch-key touch-down" data-move="down" role="img" aria-label="向下">
+                <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
             </div>
-            <div class="zoom-field">
-              <div class="zoom-head"><label for="volume-voice">附近语音</label><output id="volume-voice-value" for="volume-voice">100%</output></div>
-              <div class="zoom-track"><input id="volume-voice" class="range" type="range" min="0" max="100" step="1" value="100" /></div>
-            </div>
-            <div class="zoom-field">
-              <div class="zoom-head"><label for="volume-music">音乐与环境</label><output id="volume-music-value" for="volume-music">70%</output></div>
-              <div class="zoom-track"><input id="volume-music" class="range" type="range" min="0" max="100" step="1" value="70" /></div>
-            </div>
-            <div class="zoom-field">
-              <div class="zoom-head"><label for="volume-sfx">界面与提示音</label><output id="volume-sfx-value" for="volume-sfx">70%</output></div>
-              <div class="zoom-track"><input id="volume-sfx" class="range" type="range" min="0" max="100" step="1" value="70" /></div>
-            </div>
-            <h2>消息提醒</h2>
-            <button id="chat-sound-alert-switch" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>消息音效</button>
-            <button id="presence-sound-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>进离房提示音</button>
-            <button id="presence-feed-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>聊天栏显示进离房</button>
-            <button id="chat-notification-switch" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>浏览器通知</button>
-            <p id="chat-alert-status" class="hint" role="status" aria-live="polite" hidden></p>
-            <div class="zoom-field"><div class="zoom-head"><label for="chat-opacity">聊天栏不透明度</label><output id="chat-opacity-value" for="chat-opacity">50%</output></div><div class="zoom-track"><input id="chat-opacity" class="range" type="range" min="0" max="100" step="1" /><div class="zoom-ticks" aria-hidden="true"><span style="--t: 0">0%</span><span style="--t: 0.5">50%</span><span style="--t: 1">100%</span></div></div></div>
-            <h2>附近语音</h2>
-            <label class="mic-field">麦克风<select id="voice-device"></select></label>
-            <button id="voice-disconnect" class="secondary" type="button" hidden>断开语音并释放麦克风</button>
-            <button id="chat-reset" class="secondary" type="button">聊天框位置与大小复原</button>
-            <button id="layout-edit" class="secondary touch-only" type="button">调整按键布局</button>
-          </section>
-          <div id="map-layout"><div class="map-stage"><div id="game" aria-label="空间地图，使用 WASD 或方向键移动"><div class="empty-room"><p>加载地图中…</p></div></div><div id="world-overlay" class="world-overlay" aria-label="世界内提示"></div></div>
-            <aside class="chat-card" id="chat-card" data-mode="half" aria-label="聊天"><span id="chat-resize" class="chat-resize" title="拖动调整大小" aria-hidden="true"></span><div class="chat-heading" id="chat-drag" title="拖动移动聊天框，双击复原"><h2>聊天</h2><span id="chat-unread" class="chat-unread" hidden></span><button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="true" aria-controls="chat-body" aria-label="折叠聊天">收起</button></div><div id="chat-body" class="chat-body"><ol id="messages" role="log" aria-live="polite" aria-label="聊天消息"></ol><form id="chat-form"><label for="message">消息</label><div class="compose"><input id="message" maxlength="500" autocomplete="off" placeholder="输入消息，:搜表情" required disabled /><button id="emote-toggle" class="secondary emote-compose-btn" type="button" aria-expanded="false" aria-controls="emote-picker" aria-label="选择表情" title="表情" disabled>😊</button><button id="send" type="submit" class="primary" disabled>发送</button></div><p id="chat-feedback" class="chat-feedback" role="status" aria-live="polite" hidden></p></form></div></aside>
-            <div id="touch-controls" class="touch-controls" aria-label="方向键：按住或滑动移动；拖动中间可移动，双击中间调整大小和布局"><span class="touch-key touch-up" data-move="up" role="img" aria-label="向上"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span><span class="touch-key touch-left" data-move="left" role="img" aria-label="向左"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span><span id="touch-grip" class="touch-key touch-center" title="拖动移动 · 双击调整布局" aria-label="拖动移动方向键，双击调整大小和布局"><svg viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" d="M1 1h2v2H1zM5 1h2v2H5zM1 5h2v2H1zM5 5h2v2H5z"/></svg></span><span class="touch-key touch-right" data-move="right" role="img" aria-label="向右"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span><span class="touch-key touch-down" data-move="down" role="img" aria-label="向下"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v4h4v4h-4v6H6V9H2V5h4z"/></svg></span></div>
           </div>
+
           <div id="touch-hint" class="touch-hint" role="status" hidden></div>
+
           <section id="layout-panel" class="panel layout-panel" aria-labelledby="layout-title" hidden>
-            <h2 id="layout-title">调整按键布局</h2>
-            <label class="layout-scale">方向键大小<span><input id="pad-scale" class="range" type="range" step="5" /><output id="pad-scale-value" for="pad-scale">100%</output></span></label>
-            <div class="layout-actions"><button id="layout-reset" class="secondary" type="button">复原</button><button id="layout-done" class="primary" type="button">完成</button></div>
+            <div class="imp-tv-dialog-head">
+              <span class="imp-tv-dialog-dots" aria-hidden="true"><span></span><span></span></span>
+              <h2 id="layout-title">调整按键布局</h2>
+              <button id="layout-close" class="imp-tv-close" type="button" aria-label="关闭">
+                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              </button>
+            </div>
+            <div class="imp-tv-dialog-body">
+              <label class="layout-scale">方向键大小<span><input id="pad-scale" class="range" type="range" step="5" /><output id="pad-scale-value" for="pad-scale">100%</output></span></label>
+              <div class="layout-actions">
+                <button id="layout-reset" class="secondary" type="button">复原</button>
+                <button id="layout-done" class="primary" type="button">完成</button>
+              </div>
+            </div>
           </section>
-          <div id="positional-controls" class="positional-controls">
-            <div class="action-heading"><strong>动作</strong><button id="action-panel-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="action-panel-body">收起</button></div>
+
+          <div id="positional-controls" class="positional-controls imp-action-bar">
+            <div class="action-heading">
+              <strong>动作</strong>
+              <button id="action-panel-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="action-panel-body" aria-label="收起动作栏" title="收起动作栏">
+                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+            </div>
             <div id="action-panel-body" class="action-panel-body">
               <div id="action-list" class="action-list" role="group" aria-label="角色动作"></div>
-              <div id="facing-controls" class="facing-controls" role="group" aria-label="转向"><button type="button" data-facing="up" aria-label="朝上" title="朝上">↑</button><button type="button" data-facing="left" aria-label="朝左" title="朝左">←</button><button type="button" data-facing="down" aria-label="朝下" title="朝下">↓</button><button type="button" data-facing="right" aria-label="朝右" title="朝右">→</button></div>
+              <div id="facing-controls" class="facing-controls" role="group" aria-label="转向">
+                <button type="button" data-facing="up" aria-label="朝上" title="朝上"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 15-6-6-6 6"/></svg></button>
+                <button type="button" data-facing="left" aria-label="朝左" title="朝左"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg></button>
+                <button type="button" data-facing="down" aria-label="朝下" title="朝下"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button>
+                <button type="button" data-facing="right" aria-label="朝右" title="朝右"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg></button>
+              </div>
             </div>
-            <p id="object-feedback" role="status" aria-live="polite"></p>
+            <p id="object-feedback" class="imp-object-feedback" role="status" aria-live="polite"></p>
           </div>
-          <div id="interaction-panels">
-            <p id="feature-status" role="status" aria-live="polite"></p>
-            <p id="tool-status" class="map-action-status" role="status" aria-live="polite"></p>
+
+          <div id="interaction-panels" class="interaction-panels">
+            <p id="feature-status" class="imp-feature-status" role="status" aria-live="polite"></p>
           </div>
+
           <div id="tool-backdrop" class="tv-backdrop" aria-hidden="true" hidden></div>
-          <section id="tool-window" class="tv-window" role="dialog" aria-labelledby="tool-heading" hidden>
-            <div class="tv-bar" id="tool-drag"><h2 id="tool-heading">网页工具</h2><span id="tool-links" class="tv-links"></span><button id="tool-stage-toggle" class="tv-toggle" type="button" aria-pressed="true">隐藏小人</button><button id="tool-close" class="tv-close" type="button" aria-label="关闭">✕</button></div>
-            <div class="tv-bezel"><div id="tool-screen" class="tv-screen"></div><div class="tv-knobs" aria-hidden="true"><span></span><span></span><span></span></div></div>
+          <section id="tool-window" class="tv-window imp-tool-tv" role="dialog" aria-labelledby="tool-heading" hidden>
+            <div class="tv-bar" id="tool-drag">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="15" x="2" y="7" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg>
+              <h2 id="tool-heading">网页工具</h2>
+              <span id="tool-links" class="tv-links"></span>
+              <button id="tool-stage-toggle" class="tv-toggle" type="button" aria-pressed="true">隐藏小人</button>
+              <button id="tool-close" class="tv-close" type="button" aria-label="关闭">
+                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              </button>
+            </div>
+            <div class="tv-bezel">
+              <div id="tool-screen" class="tv-screen"></div>
+              <div class="tv-knobs" aria-hidden="true"><span></span><span></span><span></span></div>
+            </div>
             <div class="tv-stand" aria-hidden="true"></div>
             <!-- Resize icon: Material Symbols "open_in_full", Apache License 2.0, https://fonts.google.com/icons -->
             <span id="tool-resize" class="resize-grip tv-resize" title="拖动调整大小"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M120-120v-320h80v184l504-504H520v-80h320v320h-80v-184L256-200h184v80H120Z"/></svg></span>
           </section>
-          <div id="tool-stage" class="tool-stage" aria-hidden="true" hidden><span id="tool-stage-seats" class="tool-stage-seats"></span><span class="tool-stage-desk"></span><span class="resize-grip tool-stage-grip" title="拖动缩放"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M120-120v-320h80v184l504-504H520v-80h320v320h-80v-184L256-200h184v80H120Z"/></svg></span></div>
+
+          <div id="tool-stage" class="tool-stage imp-tool-stage" aria-hidden="true" hidden>
+            <span id="tool-stage-seats" class="tool-stage-seats"></span>
+            <span class="tool-stage-desk"></span>
+            <span class="resize-grip tool-stage-grip" title="拖动缩放"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M120-120v-320h80v184l504-504H520v-80h320v320h-80v-184L256-200h184v80H120Z"/></svg></span>
+          </div>
         </section>
       </main>
     </div>
-    <dialog id="space-queue-panel" class="panel space-queue-panel" aria-labelledby="space-queue-title">
-      <h2 id="space-queue-title">正在排队进入空间</h2>
-      <p id="space-queue-status" role="status" aria-live="polite">正在读取排队状态…</p>
-      <button id="space-queue-cancel" class="secondary" type="button">关闭排队，返回 Space 选择</button>
+
+    <dialog id="settings-panel" class="imp-tv-modal imp-settings-tv" aria-labelledby="settings-title">
+      <div class="imp-tv-body">
+        <div class="imp-tv-screen">
+          <div class="imp-tv-screen-head">
+            <h2 id="settings-title">外观主题</h2>
+            <span id="settings-channel-tag" class="imp-tv-channel-tag">CH 01</span>
+          </div>
+          <div class="imp-tv-screen-scroll">
+            <section class="imp-tv-section" role="tabpanel" id="settings-panel-theme" aria-labelledby="settings-tab-theme" data-settings-panel="theme">
+              <div id="settings-theme-host"></div>
+            </section>
+
+            <section class="imp-tv-section" role="tabpanel" id="settings-panel-display" aria-labelledby="settings-tab-display" data-settings-panel="display" hidden>
+              <div class="imp-tv-section">
+                <h3 class="imp-tv-section-title">地图与视野</h3>
+                <div class="zoom-field">
+                  <div class="zoom-head"><label for="camera-zoom">地图缩放</label><output id="camera-zoom-value" for="camera-zoom">自动 · 3x</output></div>
+                  <div class="zoom-row">
+                    <div class="zoom-track">
+                      <input id="camera-zoom" class="range" type="range" step="0.25" />
+                      <div id="camera-zoom-ticks" class="zoom-ticks" aria-hidden="true"></div>
+                    </div>
+                    <button id="camera-zoom-auto" class="secondary zoom-auto" type="button" aria-pressed="true">自动</button>
+                  </div>
+                </div>
+                <button id="names-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>显示昵称</button>
+                <button id="typing-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>让别人看到我正在输入</button>
+              </div>
+              <div class="imp-tv-section">
+                <h3 class="imp-tv-section-title">聊天与布局</h3>
+                <div class="zoom-field">
+                  <div class="zoom-head"><label for="chat-opacity">聊天栏不透明度</label><output id="chat-opacity-value" for="chat-opacity">50%</output></div>
+                  <div class="zoom-track">
+                    <input id="chat-opacity" class="range" type="range" min="0" max="100" step="1" />
+                    <div class="zoom-ticks" aria-hidden="true"><span style="--t: 0">0%</span><span style="--t: 0.5">50%</span><span style="--t: 1">100%</span></div>
+                  </div>
+                </div>
+                <div class="imp-settings-actions">
+                  <button id="chat-reset" class="secondary" type="button">聊天框位置与大小复原</button>
+                  <button id="layout-edit" class="secondary touch-only" type="button">调整按键布局</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="imp-tv-section" role="tabpanel" id="settings-panel-audio" aria-labelledby="settings-tab-audio" data-settings-panel="audio" hidden>
+              <div class="imp-tv-section">
+                <h3 class="imp-tv-section-title">音量控制</h3>
+                <div class="zoom-field">
+                  <div class="zoom-head"><label for="volume-master">总音量</label><output id="volume-master-value" for="volume-master">100%</output></div>
+                  <div class="zoom-track"><input id="volume-master" class="range" type="range" min="0" max="100" step="1" value="100" /></div>
+                </div>
+                <div class="zoom-field">
+                  <div class="zoom-head"><label for="volume-voice">附近语音</label><output id="volume-voice-value" for="volume-voice">100%</output></div>
+                  <div class="zoom-track"><input id="volume-voice" class="range" type="range" min="0" max="100" step="1" value="100" /></div>
+                </div>
+                <div class="zoom-field">
+                  <div class="zoom-head"><label for="volume-music">音乐与环境</label><output id="volume-music-value" for="volume-music">70%</output></div>
+                  <div class="zoom-track"><input id="volume-music" class="range" type="range" min="0" max="100" step="1" value="70" /></div>
+                </div>
+                <div class="zoom-field">
+                  <div class="zoom-head"><label for="volume-sfx">界面与提示音</label><output id="volume-sfx-value" for="volume-sfx">70%</output></div>
+                  <div class="zoom-track"><input id="volume-sfx" class="range" type="range" min="0" max="100" step="1" value="70" /></div>
+                </div>
+              </div>
+              <div class="imp-tv-section">
+                <h3 class="imp-tv-section-title">麦克风与附近语音</h3>
+                <label class="mic-field">麦克风<select id="voice-device"></select></label>
+                <div class="imp-mic-test-row">
+                  <button id="settings-mic-test" class="secondary" type="button" aria-pressed="false">
+                    <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                    <span data-mic-test-label>测试麦克风</span>
+                  </button>
+                  <div class="mic-meter imp-mic-test-meter" aria-hidden="true"><span id="settings-mic-level"></span></div>
+                </div>
+                <p id="settings-mic-status" class="hint" role="status" aria-live="polite" hidden></p>
+                <button id="voice-disconnect" class="secondary" type="button" hidden>断开语音并释放麦克风</button>
+              </div>
+            </section>
+
+            <section class="imp-tv-section" role="tabpanel" id="settings-panel-alerts" aria-labelledby="settings-tab-alerts" data-settings-panel="alerts" hidden>
+              <div class="imp-tv-section">
+                <h3 class="imp-tv-section-title">消息与进离房提醒</h3>
+                <button id="chat-sound-alert-switch" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>消息音效</button>
+                <button id="presence-sound-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>进离房提示音</button>
+                <button id="presence-feed-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>聊天栏显示进离房</button>
+                <button id="chat-notification-switch" class="switch" type="button" role="switch" aria-checked="false"><span class="switch-track"></span>浏览器通知</button>
+                <p id="chat-alert-status" class="hint" role="status" aria-live="polite" hidden></p>
+              </div>
+              <div class="imp-tv-section">
+                <h3 class="imp-tv-section-title">暂离状态</h3>
+                <button id="away-blur-switch" class="switch" type="button" role="switch" aria-checked="true"><span class="switch-track"></span>切走窗口时标为暂离</button>
+                <label class="settings-field">切走后延迟
+                  <select id="away-blur-delay">
+                    <option value="default">跟随默认</option>
+                    <option value="0">立即</option>
+                    <option value="1500">1.5 秒</option>
+                    <option value="5000">5 秒</option>
+                    <option value="15000">15 秒</option>
+                    <option value="30000">30 秒</option>
+                  </select>
+                </label>
+                <label class="settings-field">无操作自动暂离
+                  <select id="away-idle-timeout">
+                    <option value="default">跟随默认</option>
+                    <option value="60">1 分钟</option>
+                    <option value="180">3 分钟</option>
+                    <option value="300">5 分钟</option>
+                    <option value="600">10 分钟</option>
+                    <option value="0">关闭</option>
+                  </select>
+                </label>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <aside class="imp-tv-panel">
+          <div class="imp-tv-brand">
+            <span class="imp-tv-brand-label">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="15" x="2" y="7" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg>
+              <span>TV</span>
+            </span>
+            <span class="imp-tv-led" aria-hidden="true"></span>
+          </div>
+          <div class="imp-tv-channels" role="tablist" aria-label="设置分类">
+            <button id="settings-tab-theme" class="imp-tv-channel" type="button" role="tab" aria-selected="true" aria-controls="settings-panel-theme" data-settings-tab="theme">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+              <span>外观主题</span>
+              <span class="imp-tv-channel-num">01</span>
+            </button>
+            <button id="settings-tab-display" class="imp-tv-channel" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-display" data-settings-tab="display">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+              <span>显示与界面</span>
+              <span class="imp-tv-channel-num">02</span>
+            </button>
+            <button id="settings-tab-audio" class="imp-tv-channel" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-audio" data-settings-tab="audio">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg>
+              <span>音频与语音</span>
+              <span class="imp-tv-channel-num">03</span>
+            </button>
+            <button id="settings-tab-alerts" class="imp-tv-channel" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-alerts" data-settings-tab="alerts">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+              <span>提醒与暂离</span>
+              <span class="imp-tv-channel-num">04</span>
+            </button>
+          </div>
+          <div class="imp-tv-speaker" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="imp-tv-panel-footer">
+            <button id="settings-close" class="imp-tv-power" type="button" aria-label="关闭设置">
+              <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              <span class="imp-tv-power-label">关闭</span>
+            </button>
+          </div>
+        </aside>
+      </div>
     </dialog>
+
+    <dialog id="space-queue-panel" class="imp-tv-dialog space-queue-panel" aria-labelledby="space-queue-title">
+      <div class="imp-tv-dialog-head">
+        <span class="imp-tv-dialog-dots" aria-hidden="true"><span></span><span></span></span>
+        <h2 id="space-queue-title">正在排队进入空间</h2>
+        <button id="space-queue-close" class="imp-tv-close" type="button" aria-label="关闭排队">
+          <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="imp-tv-dialog-body">
+        <p id="space-queue-status" role="status" aria-live="polite">正在读取排队状态…</p>
+        <button id="space-queue-cancel" class="secondary" type="button">关闭排队，返回 Space 选择</button>
+      </div>
+    </dialog>
+
     <aside id="connection-notice" class="connection-notice" role="alertdialog" aria-modal="true" aria-labelledby="connection-title" aria-describedby="connection-message" hidden>
       <div class="connection-card panel">
-        <h2 id="connection-title">空间连接</h2>
-        <p id="connection-message" role="status" aria-live="assertive"></p>
-        <div class="connection-buttons">
-          <button id="reconnect" class="primary" type="button">重新连接</button>
-          <button id="connection-refresh" class="secondary" type="button">刷新页面</button>
-          <button id="connection-back" class="secondary" type="button">返回选世界</button>
+        <div class="imp-tv-dialog-head">
+          <span class="imp-tv-dialog-dots" aria-hidden="true"><span></span><span></span></span>
+          <h2 id="connection-title">空间连接</h2>
+        </div>
+        <div class="imp-tv-dialog-body">
+          <p id="connection-message" role="status" aria-live="assertive"></p>
+          <div class="connection-buttons">
+            <button id="reconnect" class="primary" type="button">重新连接</button>
+            <button id="connection-refresh" class="secondary" type="button">刷新页面</button>
+            <button id="connection-back" class="secondary" type="button">返回选世界</button>
+          </div>
         </div>
       </div>
     </aside>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

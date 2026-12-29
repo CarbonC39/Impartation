@@ -1,4 +1,156 @@
 @layer components {
+  /* =========================================================================
+     COLD-BOOT ANTI-FLASH LOADER (#boot-loader)
+     Covers the viewport until identityReady settles so signed-in users never
+     see a flash of the login form.
+     ========================================================================= */
+  .imp-boot-loader {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-loader);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-4);
+    background-color: var(--bg);
+    background-image: radial-gradient(var(--bg-dot) 1.6px, transparent 1.6px);
+    background-size: 20px 20px;
+    color: var(--ink);
+    transition: opacity 0.2s ease;
+  }
+
+  .imp-boot-loader.is-leaving {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .imp-boot-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .imp-boot-dots span {
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--primary);
+    box-shadow: var(--shadow-sm);
+    animation: imp-boot-bounce 0.9s ease-in-out infinite;
+  }
+
+  .imp-boot-dots span:nth-child(2) {
+    background: var(--secondary);
+    animation-delay: 0.14s;
+  }
+
+  .imp-boot-dots span:nth-child(3) {
+    background: var(--tertiary);
+    animation-delay: 0.28s;
+  }
+
+  .imp-boot-text {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--ink-2);
+    letter-spacing: 0.02em;
+  }
+
+  /* =========================================================================
+     PHASER MAP & PORTAL TRANSITION LOADER (#map-loader)
+     ========================================================================= */
+  .imp-map-loader {
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-modal);
+    display: grid;
+    place-items: center;
+    padding: var(--space-5);
+    background: var(--map-bg);
+    transition: opacity 0.2s ease;
+  }
+
+  .imp-map-loader.is-leaving {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .imp-map-loader-card {
+    width: min(320px, calc(100vw - 32px));
+    padding: var(--space-6) var(--space-6) var(--space-5);
+    border: var(--border-window) solid var(--line);
+    border-radius: var(--radius-tv);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-window);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .imp-map-loader-stage {
+    position: relative;
+    width: 96px;
+    height: 112px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+  }
+
+  .imp-map-loader-canvas {
+    position: relative;
+    z-index: var(--z-map);
+    width: 64px;
+    height: 96px;
+    image-rendering: pixelated;
+  }
+
+  .imp-loader-hop {
+    animation: imp-loader-hop 0.68s ease-in-out infinite;
+  }
+
+  .imp-map-loader-shadow {
+    width: 48px;
+    height: 10px;
+    margin-top: -6px;
+    border-radius: var(--radius-pill);
+    background: var(--line);
+    opacity: 0.24;
+    animation: imp-loader-shadow 0.68s ease-in-out infinite;
+  }
+
+  .imp-map-loader-label {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--ink);
+    text-align: center;
+  }
+
+  .imp-map-loader-track {
+    width: 100%;
+    height: 12px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--tint-2);
+    overflow: hidden;
+  }
+
+  .imp-map-loader-fill {
+    display: block;
+    width: 0%;
+    height: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--primary);
+    transition: width 0.14s ease-out;
+  }
+
+  /* =========================================================================
+     SHIMMER SKELETONS (Space cards & Admin user rows)
+     ========================================================================= */
   .imp-skeleton {
     position: relative;
     overflow: hidden;
@@ -25,6 +177,81 @@
     border-radius: var(--radius-lg);
   }
 
+  .imp-space-skeleton {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: var(--border-window) solid var(--line-soft);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+  }
+
+  .imp-space-skeleton-art {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 0;
+  }
+
+  .imp-space-skeleton-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+  }
+
+  .imp-space-skeleton-title {
+    height: 22px;
+    width: 58%;
+  }
+
+  .imp-space-skeleton-badge {
+    height: 20px;
+    width: 36%;
+  }
+
+  .imp-space-skeleton-desc {
+    height: 13px;
+    width: 92%;
+  }
+
+  .imp-space-skeleton-desc.is-short {
+    width: 66%;
+  }
+
+  .imp-admin-skeleton {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--tint);
+  }
+
+  .imp-admin-skeleton-avatar {
+    width: 40px;
+    height: 60px;
+    flex: none;
+    border-radius: var(--radius-sm);
+  }
+
+  .imp-admin-skeleton-lines {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .imp-admin-skeleton-title {
+    height: 16px;
+    width: 36%;
+  }
+
+  .imp-admin-skeleton-meta {
+    height: 12px;
+    width: 60%;
+  }
+
   .imp-spinner {
     display: inline-block;
     width: 18px;
@@ -46,6 +273,38 @@
     background: var(--map-bg);
     color: var(--ink);
     font-weight: 700;
+  }
+
+  @keyframes imp-boot-bounce {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    45% {
+      transform: translateY(-9px);
+    }
+  }
+
+  @keyframes imp-loader-hop {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-10px);
+    }
+  }
+
+  @keyframes imp-loader-shadow {
+    0%,
+    100% {
+      transform: scaleX(1);
+      opacity: 0.24;
+    }
+    50% {
+      transform: scaleX(0.76);
+      opacity: 0.14;
+    }
   }
 
   @keyframes imp-shimmer {

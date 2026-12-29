@@ -9,7 +9,6 @@
   dialog.imp-tv-dialog::backdrop,
   .account-dialog::backdrop,
   .outfit-dialog::backdrop,
-  .prejoin-dialog::backdrop,
   .space-queue-panel::backdrop {
     background: var(--backdrop);
     backdrop-filter: blur(2px);
@@ -143,6 +142,23 @@
     font-weight: 800;
     color: var(--ink-2);
     letter-spacing: 0.03em;
+  }
+
+  .imp-settings-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .imp-mic-test-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .imp-mic-test-meter {
+    flex: 1;
+    min-width: 0;
   }
 
   /* Tactile right-side TV bezel control deck */
@@ -358,7 +374,6 @@
   .imp-tv-dialog,
   .account-dialog,
   .outfit-dialog,
-  .prejoin-dialog,
   .space-queue-panel {
     position: fixed;
     inset: 0;
@@ -383,7 +398,6 @@
     width: min(800px, calc(100vw - 24px));
   }
 
-  .prejoin-dialog,
   .space-queue-panel {
     width: min(440px, calc(100vw - 24px));
   }
@@ -391,7 +405,6 @@
   .imp-tv-dialog[open],
   .account-dialog[open],
   .outfit-dialog[open],
-  .prejoin-dialog[open],
   .space-queue-panel[open] {
     display: flex;
     flex-direction: column;
@@ -462,7 +475,6 @@
   /* Graceful padding fallback for dialogs that do not yet wrap children in .imp-tv-dialog-body */
   .account-dialog:not(:has(.imp-tv-dialog-body)),
   .outfit-dialog:not(:has(.imp-tv-dialog-body)),
-  .prejoin-dialog:not(:has(.imp-tv-dialog-body)),
   .space-queue-panel:not(:has(.imp-tv-dialog-body)) {
     padding: var(--space-5);
     gap: var(--space-4);

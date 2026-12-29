@@ -102,6 +102,15 @@
     box-shadow: none;
   }
 
+  .chat-card:not([data-mode="solid"]) .chat-toggle svg,
+  .imp-chat-card:not([data-mode="solid"]) .chat-toggle svg {
+    filter: drop-shadow(0 0 2px var(--hud-stroke));
+  }
+
+  .chat-toggle:hover:not(:disabled) svg {
+    filter: none;
+  }
+
   .chat-unread {
     min-width: 20px;
     padding: 1px 7px;
@@ -675,6 +684,14 @@
 
     .compose input {
       font-size: 16px;
+    }
+
+    .compose .imp-send-label {
+      display: none;
+    }
+
+    .compose button[type="submit"] {
+      padding: 0 12px;
     }
   }
 }

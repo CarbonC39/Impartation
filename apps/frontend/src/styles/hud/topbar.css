@@ -1,7 +1,6 @@
 @layer layout {
   /* Full-viewport map screen */
-  body.map-open .masthead,
-  body.map-open .theme-panel {
+  body.map-open .masthead {
     display: none !important;
   }
 
@@ -124,6 +123,31 @@
     filter: none;
   }
 
+  .imp-hud-live-dot {
+    box-shadow: 0 0 0 2px var(--hud-stroke);
+  }
+
+  .imp-hud-title:hover .imp-hud-live-dot,
+  .imp-hud-title[aria-expanded="true"] .imp-hud-live-dot {
+    box-shadow: none;
+  }
+
+  .imp-hud-submap {
+    font-size: 13px;
+    font-weight: 700;
+    opacity: 0.86;
+  }
+
+  .imp-hud-submap:empty {
+    display: none;
+  }
+
+  .imp-hud-submap::before {
+    content: '/';
+    margin-right: 4px;
+    opacity: 0.65;
+  }
+
   /* Cute 2px outlined status capsules sitting right of the title */
   .imp-hud-cap,
   .hud-chip {
@@ -173,8 +197,20 @@
   }
 
   .imp-status-text:empty,
-  .imp-voice-status:empty {
+  .imp-voice-status:empty,
+  .imp-voice-status[data-voice-state="off"] {
     display: none;
+  }
+
+  .imp-voice-status[data-voice-state="active"] {
+    background: var(--tertiary-soft);
+    color: var(--tertiary-ink);
+  }
+
+  .imp-voice-status[data-voice-state="error"] {
+    background: var(--danger-soft);
+    color: var(--danger-ink);
+    border-color: var(--danger);
   }
 
   .map-indicators {
@@ -241,6 +277,12 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     flex: none;
+  }
+
+  .imp-mode-group {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
   }
 
   .imp-mode-pill {
@@ -330,7 +372,6 @@
 
   body.zen-mode .map-topbar,
   body.zen-mode .positional-controls,
-  body.zen-mode .settings-panel,
   body.zen-mode .map-navigation-panel,
   body.zen-mode .chat-card,
   body.zen-mode .touch-controls,
@@ -387,31 +428,6 @@
     display: none;
   }
 
-  /* Legacy dropdown settings panel fallback (before Wave 2 switches to Settings TV Modal) */
-  .settings-panel {
-    position: absolute;
-    z-index: var(--z-popover);
-    top: 64px;
-    right: var(--space-4);
-    width: 280px;
-    max-height: calc(100% - 88px);
-    overflow-y: auto;
-    padding: var(--space-4);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
-  .settings-panel h2 {
-    font-size: 15px;
-    color: var(--ink-2);
-  }
-
-  .settings-panel h2:not(:first-child) {
-    padding-top: var(--space-3);
-    border-top: var(--border-control) dashed var(--line-soft);
-  }
-
   @media (max-width: 700px) {
     .map-topbar {
       top: 10px;
@@ -432,11 +448,6 @@
     .map-navigation-panel {
       top: 56px;
       left: 10px;
-    }
-
-    .settings-panel {
-      top: 56px;
-      right: 10px;
     }
 
     body.zen-mode .zen-exit {

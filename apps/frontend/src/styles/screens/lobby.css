@@ -162,6 +162,11 @@
     color: var(--ink-2);
   }
 
+  .imp-wardrobe-trigger {
+    align-self: flex-start;
+    margin-top: 2px;
+  }
+
   /* Quick outfit slot switcher chips */
   .imp-quick-outfits {
     display: flex;
@@ -209,6 +214,27 @@
     display: none;
   }
 
+  .imp-lobby-voice-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .imp-lobby-voice-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .imp-details-chevron {
+    color: var(--ink-2);
+    transition: transform 0.14s ease;
+  }
+
+  .imp-lobby-voice[open] .imp-details-chevron {
+    transform: rotate(180deg);
+  }
+
   .imp-lobby-voice-body {
     display: flex;
     flex-direction: column;
@@ -224,6 +250,10 @@
     gap: var(--space-2);
     padding-top: var(--space-4);
     border-top: var(--border-control) dashed var(--line-soft);
+  }
+
+  .imp-profile-footer .account-buttons:not([hidden]) {
+    display: contents;
   }
 
   .imp-profile-footer button {
@@ -244,6 +274,13 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
+  }
+
+  .imp-spaces-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
   }
 
   .worlds-card h2,
@@ -455,19 +492,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-  }
-
-  /* Pre-join dialog footer */
-  .prejoin-actions {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-    padding-top: var(--space-2);
-  }
-
-  .prejoin-actions .big {
-    flex: 1;
   }
 
   @media (max-width: 700px) {
