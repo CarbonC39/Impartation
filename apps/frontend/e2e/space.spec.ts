@@ -516,10 +516,10 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
   await expect(page.locator('#camera-zoom-auto')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#camera-zoom')).toHaveValue('3');
   await expect(page.locator('#camera-zoom-value')).toHaveText('自动 · 3x');
-  // One selector target and one private-room visual. Action anchors remain invisible.
+  // Six original props plus the extra web, mirror and private-room controls. Seats use map art.
   expect(initial.objectImages).toBe(1);
   expect(initial.targetImages).toBe(1);
-  expect(initial.zoneImages).toBe(1);
+  expect(initial.zoneImages).toBe(9);
   expect(seatVisualRequests).toEqual([]);
   expect(initial.origin).toEqual([avatar.groundAnchor.x / avatar.frameWidth, avatar.groundAnchor.y / avatar.frameHeight]);
   expect(initial.groundAnchor).toEqual([avatar.groundAnchor.x, avatar.groundAnchor.y]);
@@ -1148,6 +1148,7 @@ test('board caption follows a quick zone exit and re-entry', async ({ page }) =>
 });
 
 test('shared pomodoro starts, pauses, resumes and resets from its map panel', async ({ page, browser }, testInfo) => {
+  test.setTimeout(30000);
   const bob = await browser.newPage();
   await enter(page, 'E2ETimerAlice');
   const observer = await observe();
@@ -1724,6 +1725,11 @@ test('embed presentation uses a sandboxed container and clears it when leaving',
     await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-popups');
     await expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
     await expect(page.frameLocator('#tool-window iframe').getByText('Embedded tool fixture')).toBeVisible();
+    // Host keyboard focus must not activate the map behind the embedded page.
+    await page.locator('#game canvas').focus();
+    await page.keyboard.press('e');
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(frame).toBeVisible();
     // The own character sits over the tool window and the map behind it is washed out.
     await expect(page.locator('#tool-stage')).toBeVisible();
     await expect(page.locator('#tool-backdrop')).toBeVisible();
@@ -2088,9 +2094,10 @@ test('selector choices coexist with web areas, survive state patches, and visibl
   const observer = await observe(); const sessionId = await sessionOf(page);
   const player = () => observer.state.players.get(sessionId)!;
   const moveUntilActionReleased = async () => {
-    await page.locator('#game canvas').focus(); await page.keyboard.down('s');
+    // Step toward the web prop. Moving south would enter the private-room control area.
+    await page.locator('#game canvas').focus(); await page.keyboard.down('d');
     try { await expect.poll(() => player().actionTargetId, { intervals: [10] }).toBe(''); }
-    finally { await page.keyboard.up('s'); }
+    finally { await page.keyboard.up('d'); }
     await expect.poll(() => player().motion).toBe('idle');
   };
   const targetPixel = () => page.evaluate(() => new Promise<number[]>((resolve, reject) => {

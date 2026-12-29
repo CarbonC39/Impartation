@@ -45,8 +45,14 @@ async function installAnimationMap(page: Page) {
     // Keep the variant probe inside the private-area mask's clear region.
     const privateArea = world.zones.find(zone => zone.id === '30')!;
     privateArea.width = 160;
-    world.zones.push(...['overlap-a', 'overlap-b'].map(id => ({ id, kind: 'board', resourceId: id, properties: {}, x: 336, y: 368, width: 32, height: 32 })),
-      { id: 'overlap-wardrobe', kind: 'wardrobe', resourceId: '', properties: {}, x: 336, y: 368, width: 32, height: 32 });
+    // A seated player's desk must win even when a web prop shares its bounds.
+    const desk = world.variantTargets.find(target => target.id === '90')!;
+    Object.assign(world.zones.find(zone => zone.id === 'selector-web')!.visual!, { x: desk.x, y: desk.y });
+    // Keep the timer away from the area center to catch fallback anchoring.
+    world.zones.find(zone => zone.id === 'focus-corner')!.visual!.x = 168;
+    const visual = { x: 336, y: 368, width: 32, height: 32, gid: 1 };
+    world.zones.push(...['overlap-a', 'overlap-b'].map(id => ({ id, kind: 'board', resourceId: id, properties: {}, visual: { ...visual }, x: 336, y: 368, width: 32, height: 32 })),
+      { id: 'overlap-wardrobe', kind: 'wardrobe', resourceId: '', properties: {}, visual: { ...visual }, x: 336, y: 368, width: 32, height: 32 });
     await route.fulfill({ response, json: registry });
   });
   await page.route('**/api/maps/workspace/map.json', async route => {
@@ -339,7 +345,8 @@ test('Tab and the cycle button select both boards and the wardrobe at the same p
   await page.keyboard.press('Tab');
   await expect(canvas).toBeFocused();
   await expect(cycle).toHaveText('2/3 ⇄');
-  await caption.click();
+  const overlap = await screenPoint(page, 342, 386);
+  await page.mouse.click(overlap.x, overlap.y);
   await expect(board).toBeVisible();
   await expect(board).toHaveAttribute('data-zone-id', 'overlap-b');
   await page.keyboard.press('Escape');
@@ -349,6 +356,19 @@ test('Tab and the cycle button select both boards and the wardrobe at the same p
   await caption.click();
   await expect(page.locator('#avatar-screen')).toBeVisible();
   await expect(cycle).toBeHidden();
+});
+
+test.describe('touchscreen map targeting', () => {
+  test.use({ hasTouch: true });
+  test('a tap respects the selected overlapping prop', async ({ page }) => {
+    await enter(page, true);
+    const cycle = page.getByRole('button', { name: '切换重叠目标' });
+    await cycle.tap();
+    await expect(cycle).toHaveText('2/3 ⇄');
+    const point = await screenPoint(page, 342, 386);
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(page.locator('#board-panel')).toHaveAttribute('data-zone-id', 'overlap-b');
+  });
 });
 
 test('Zen closes the surface and ignores map interactions until Escape', async ({ page }) => {
@@ -367,15 +387,20 @@ test('Zen closes the surface and ignores map interactions until Escape', async (
   await expect(page.locator('#world-caption')).toBeVisible();
 });
 
-test('large zone bubbles use a single centered tile at 1280x720', async ({ page }) => {
+test('only the bound prop accepts clicks inside a large zone at 1280x720', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await enter(page, true);
   await walkUntil(page, 'a', 'x', 150);
   await expect(page.locator('#world-caption-cycle')).toBeHidden();
-  await page.locator('#world-caption').click();
   const timer = page.locator('#pomodoro-panel');
+  const floor = await screenPoint(page, 144, 368);
+  await page.mouse.click(floor.x, floor.y);
+  await expect(page.locator('#game canvas')).not.toHaveCSS('cursor', 'pointer');
+  await expect(timer).toBeHidden();
+  const clock = await screenPoint(page, 176, 368);
+  await page.mouse.click(clock.x, clock.y);
   await expect(timer).toBeVisible();
-  await expectAnchored(page, timer, 'below', { x: 136, y: 360, width: 16, height: 16 });
+  await expectAnchored(page, timer, 'below', { x: 168, y: 360, width: 16, height: 16 });
   await moveCamera(page, 400, 0, 1);
   await expect(timer).toBeHidden();
 });
@@ -545,6 +570,12 @@ test('seated choices anchor to the desktop and close on standing, even after det
   await sitAtAnimatedDesk(page);
   const toolbar = page.getByRole('toolbar', { name: '图块选择' });
   await expectAnchored(page, toolbar, 'above', { x: 384, y: 432, width: 16, height: 16 });
+  await page.keyboard.press('Escape');
+  await expect(toolbar).toBeHidden();
+  const desk = await screenPoint(page, 392, 440);
+  await page.mouse.click(desk.x, desk.y);
+  await expect(toolbar).toBeVisible();
+  await expect(page.locator('#tool-window')).toBeHidden();
   const before = (await toolbar.boundingBox())!;
   await dragBy(page, toolbar.locator('.interaction-surface-grip'), -72, -90);
   await expect(toolbar).toHaveAttribute('data-detached', 'true');
@@ -556,6 +587,25 @@ test('seated choices anchor to the desktop and close on standing, even after det
     await scene['room'].request('cancelAction', {});
   });
   await expect(toolbar).toBeHidden();
+});
+
+test('taking a unique attachment removes its prompt and pointer target until returned', async ({ page }) => {
+  await enter(page, true);
+  await walkUntil(page, 'w', 'y', 363);
+  await walkUntil(page, 'd', 'x', 429);
+  const caption = page.locator('#world-caption');
+  const canvas = page.locator('#game canvas');
+  await expect(caption).toContainText('附件来源');
+  await moveCamera(page, 0, -100, 1);
+  const crown = await screenPoint(page, 440, 360);
+  await page.mouse.click(crown.x, crown.y);
+  await expect(page.locator('#attachment-clear')).toBeVisible();
+  await expect(caption).toBeHidden();
+  await expect(canvas).not.toHaveCSS('cursor', 'pointer');
+  await page.locator('#attachment-clear').click();
+  await expect(caption).toBeVisible();
+  await page.mouse.move(crown.x, crown.y);
+  await expect(canvas).toHaveCSS('cursor', 'pointer');
 });
 
 test('the private room object opens its member controls and closes when membership ends', async ({ page }) => {
