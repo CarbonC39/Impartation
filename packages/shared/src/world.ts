@@ -96,6 +96,7 @@ const actionPropertiesSchema = z.object({
   linkedObjectId: z.union([identifier, z.number().int().nonnegative().transform(value => value === 0 ? undefined : String(value))]).optional(),
 });
 export type InteractionDefinition = { validate(zone: Zone): void };
+const attachmentVisualFields = ['visualGid', 'visualX', 'visualY', 'visualWidth', 'visualHeight'] as const;
 export const portalPropertiesSchema = z.object({ targetMap: identifier, targetSpawn: identifier });
 export const POMODORO_DURATIONS = { focus: 25 * 60_000, break: 5 * 60_000 } as const;
 export const pomodoroPropertiesSchema = z.strictObject({
@@ -232,6 +233,9 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
       continue;
     }
     if (obj.point) throw new Error('Zone interactions must be rectangles or polygons');
+    if (kind === 'attachment' && attachmentVisualFields.some(field => Object.hasOwn(properties, field))) {
+      throw new Error(`Attachment source "${id}" requires visualObjectId. Remove manual visual coordinates`);
+    }
     const zone: Zone = { id, kind, resourceId: typeof properties.resourceId === 'string' ? properties.resourceId.trim() : '',
       properties, ...geometry(obj), ...(obj.typedProperties ? { typedProperties: obj.typedProperties } : {}) };
     definitions.get(kind)?.validate(zone);
@@ -268,40 +272,26 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
   }
   const visualOwners = new Set(selectors.map(selector => selector.targetObjectId));
   for (const zone of zones) {
-    const source = zone.kind === 'attachment' ? attachmentSourcePropertiesSchema.parse(zone.properties) : undefined;
     const objectId = tiledIdSchema.optional().parse(zone.properties.visualObjectId);
     if (objectId === undefined) {
-      if (source?.visualGid !== undefined && source.visualX !== undefined && source.visualY !== undefined) {
-        if (source.visualX % tileSize !== 0 || source.visualY % tileSize !== 0)
-          throw new Error('Source visual positions must align to the tile grid');
-        const width = source.visualWidth ?? tileSize;
-        const height = source.visualHeight ?? tileSize;
-        zone.visual = { gid: gidSchema.positive().parse(source.visualGid), x: source.visualX, y: source.visualY, width, height };
-        zone.properties = { ...zone.properties, visualWidth: width, visualHeight: height };
-      }
-      continue;
+      if (zone.kind === 'Portal' || zone.kind === 'privateArea') continue;
+      throw new Error(`Zone "${zone.id}" (${zone.kind}) requires visualObjectId`);
     }
-    if (source && (source.visualGid !== undefined || source.visualX !== undefined || source.visualY !== undefined ||
-      source.visualWidth !== undefined || source.visualHeight !== undefined))
-      throw new Error('Attachment visualObjectId cannot be combined with manual visual coordinates');
     const id = String(objectId);
     if (visualOwners.has(id) || ids.has(id) || interactionObjectIds.has(objectId) || duplicateObjectIds.has(objectId))
-      throw new Error('Zone visual must reference its own decorative tile object');
+      throw new Error(`Zone "${zone.id}" visualObjectId ${objectId} must reference its own decorative tile object`);
     visualOwners.add(id);
+    const authoredVisual = authoredObjects.get(objectId);
+    if (!authoredVisual) throw new Error(`Zone "${zone.id}" visualObjectId ${objectId} does not reference a Tiled object`);
     const target = z.object({ id: tiledIdSchema, gid: gidSchema.positive(),
       x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive(),
       rotation: z.literal(0).default(0),
-    }).passthrough().parse(authoredObjects.get(objectId));
+    }).passthrough().parse(authoredVisual);
     for (const shape of ['point', 'ellipse', 'polygon', 'polyline', 'template', 'capsule', 'text']) {
       if (target[shape] !== undefined && target[shape] !== false) throw new Error('Zone visual must be an upright tile object');
     }
     const { gid, x, width, height } = target;
-    const y = target.y - height;
-    zone.visual = { gid, x, y, width, height };
-    if (source) {
-      zone.properties = { ...zone.properties, visualGid: gid, visualX: x, visualY: y, visualWidth: width, visualHeight: height };
-      attachmentSourcePropertiesSchema.parse(zone.properties);
-    }
+    zone.visual = { gid, x, y: target.y - height, width, height };
   }
   const privateAreas = zones.filter(zone => zone.kind === 'privateArea');
   for (const [index, area] of privateAreas.entries()) for (const other of privateAreas.slice(index + 1)) {

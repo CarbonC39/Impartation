@@ -109,8 +109,8 @@ export function createPrivateAreaInteraction(context: Context, privateAreaIdleMs
           const state = player && stateFor(player.mapId, input.areaId);
           if (!player?.connected || state?.members.get(client.sessionId) !== true) return { ok: false, message: '只有当前私密会话成员可以操作' };
           const map = context.maps.get(player.mapId);
-          const controlsArea = (zone: Zone) => zone.kind === 'privateAreaControl' && zone.resourceId === input.areaId;
-          if (!map || (map.world.zones.some(controlsArea) && !currentZones(map.world, player).some(controlsArea))) {
+          const controlsArea = (zone: Zone) => zone.kind === 'privateAreaControl' && zone.resourceId === input.areaId && zone.visual !== undefined;
+          if (!map || !currentZones(map.world, player).some(controlsArea)) {
             return { ok: false, message: '请走近私密房控制点后再操作' };
           }
           const error = context.throttle(client);

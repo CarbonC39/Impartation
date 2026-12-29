@@ -10,6 +10,7 @@ import { WebSocketClient } from '@colyseus/ws-transport';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRoomWorldFixture } from './world-fixture.js';
+import { createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
 import { CHARACTER_ACTION_NAMES, CHAT_COOLDOWN_MS, DEFAULT_APPEARANCE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, occupancySchema, type PluginEventMessage } from '@impartation/shared';
 
 process.env.DATABASE_PATH = ':memory:';
@@ -17,15 +18,19 @@ const fixture = createRoomWorldFixture({
   otherMaxClients: 1,
   extraZones: [
     { id: 12, name: 'timer-default-reference', class: 'pomodoro', x: 580, y: 330, width: 40, height: 40,
-      properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' }] },
+      properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' }, visualObjectProperty(112)] },
     { id: 13, name: 'timer-focus', class: 'pomodoro', x: 624, y: 330, width: 40, height: 40,
       properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' },
-        { name: 'focusMinutes', type: 'float', value: 12 }] },
+        { name: 'focusMinutes', type: 'float', value: 12 }, visualObjectProperty(113)] },
     { id: 14, name: 'timer-break', class: 'pomodoro', x: 668, y: 330, width: 40, height: 40,
       properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' },
-        { name: 'focusMinutes', type: 'float', value: 15 }, { name: 'breakMinutes', type: 'float', value: 3 }] },
+        { name: 'focusMinutes', type: 'float', value: 15 }, { name: 'breakMinutes', type: 'float', value: 3 }, visualObjectProperty(114)] },
     { id: 15, name: 'private-room', class: 'privateArea', x: 580, y: 410, width: 80, height: 60 },
+    { id: 16, name: 'private-room-control', class: 'privateAreaControl', x: 604, y: 434, width: 32, height: 32,
+      properties: [{ name: 'areaObjectId', type: 'object', value: 15 }, visualObjectProperty(115)] },
   ],
+  extraVisuals: [createTestVisual(112, { x: 600, y: 350 }), createTestVisual(113, { x: 644, y: 350 }),
+    createTestVisual(114, { x: 688, y: 350 }), createTestVisual(115, { x: 620, y: 450 })],
 });
 process.env.WORLD_DIR = fixture.directory;
 process.env.SPACE_MAX_CLIENTS = '32';

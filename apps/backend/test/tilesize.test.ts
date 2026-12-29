@@ -24,6 +24,7 @@ import { VoiceSignaling } from '../src/rooms/VoiceSignaling.js';
 import { loadConfig } from '../src/config-schema.js';
 import { MAX_MAP_PIXEL_SIZE, loadWorldRegistry } from '../src/world-loader.js';
 import { runWorldCli } from '../src/world-cli.js';
+import { createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
 
 const BUILTIN_TILES_PNG = fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url));
 const directory = mkdtempSync(join(tmpdir(), 'workspace-tilesize-'));
@@ -109,6 +110,7 @@ function makeMap32(options: {
         type: 'objectgroup',
         objects: [
           { id: 90, name: 'crown32', gid: 2, x: 256, y: 288, width: 32, height: 32 },
+          createTestVisual(91, { x: 360, y: 360 }, 32, 2),
         ],
       },
       {
@@ -152,6 +154,16 @@ function makeMap32(options: {
               { name: 'attachmentIds', value: 'party-crown' },
               { name: 'visualObjectId', value: 90 },
             ],
+          },
+          {
+            id: 31,
+            name: 'room32-control',
+            class: 'privateAreaControl',
+            x: 328,
+            y: 328,
+            width: 64,
+            height: 64,
+            properties: [{ name: 'areaObjectId', type: 'object', value: 30 }, visualObjectProperty(91)],
           },
         ],
       },
@@ -431,11 +443,7 @@ test('loadWorldRegistry validates 32x32 native attachment visuals, enforces atla
   assert.equal(map32.world.tileSize, 32);
   const attachmentZone = map32.world.zones.find(zone => zone.kind === 'attachment')!;
   assert.equal(attachmentZone.properties.visualObjectId, 90);
-  assert.equal(attachmentZone.properties.visualGid, 2);
-  assert.equal(attachmentZone.properties.visualX, 256);
-  assert.equal(attachmentZone.properties.visualY, 256);
-  assert.equal(attachmentZone.properties.visualWidth, 32);
-  assert.equal(attachmentZone.properties.visualHeight, 32);
+  assert.deepEqual(attachmentZone.visual, { gid: 2, x: 256, y: 256, width: 32, height: 32 });
 
   const scratch = mkdtempSync(join(tmpdir(), 'workspace-tilesize-loader-'));
   try {

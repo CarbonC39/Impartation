@@ -10,6 +10,7 @@ import { boot, type ColyseusTestServer } from '@colyseus/testing';
 import { Client, type Room } from '@colyseus/sdk';
 import { matchMaker } from '@colyseus/core';
 import { ATTACHMENTS, DEFAULT_APPEARANCE, PRIVATE_AREA_IDLE_MS, attachmentSourceKey, type InteractionResult, type SpaceProtocol } from '@impartation/shared';
+import { createTestVisual } from '../../../packages/shared/test-fixtures/world.js';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'workspace-interactions-'));
@@ -31,10 +32,18 @@ const makeMap = () => ({
       id, name: `target-${id}`, x: 64 + index * 32, y: 48, width: 16, height: 16, gid: 1,
       properties: props({ 'variant.computer': 1, 'variant.book': 2, 'variant.drawing-board': 3 }),
     })) },
+    { name: 'zone-visuals', type: 'objectgroup', objects: [
+      createTestVisual(131, { x: 176, y: 192 }), createTestVisual(133, { x: 176, y: 160 }), createTestVisual(150, { x: 44, y: 108 }),
+      createTestVisual(151, { x: 76, y: 108 }), createTestVisual(152, { x: 108, y: 108 }),
+      createTestVisual(160, { x: 64, y: 64 }),
+    ] },
     { name: 'interactions', type: 'objectgroup', objects: [selector(20, 64, 90), selector(21, 96, 91, 'book'),
       { ...selector(22, 80, 92, 'book'), properties: props({ action: 'sit', facing: 'down', targetObjectId: 92, variants: 'book' }) },
       { id: 30, name: 'quiet', class: 'privateArea', x: 144, y: 128, width: 96, height: 96 },
-      { id: 31, name: 'mirror', class: 'wardrobe', x: 160, y: 176, width: 32, height: 32 },
+      { id: 31, name: 'mirror', class: 'wardrobe', x: 160, y: 176, width: 32, height: 32, properties: props({ visualObjectId: 131 }) },
+      { id: 33, name: 'quiet-control', class: 'privateAreaControl', x: 160, y: 144, width: 32, height: 32,
+        properties: props({ areaObjectId: 30, visualObjectId: 133 }) },
+      { id: 35, name: 'passive-room', class: 'privateArea', x: 32, y: 144, width: 48, height: 48 },
       { id: 40, name: 'door', class: 'Portal', x: 272, y: 32, width: 32, height: 32,
         properties: props({ targetMap: 'studio', targetSpawn: 'private' }) },
       { id: 42, name: 'local-door', class: 'Portal', x: 272, y: 80, width: 32, height: 32,
@@ -44,13 +53,13 @@ const makeMap = () => ({
       { id: 41, name: 'offset-entry', class: 'action', point: true, x: 136, y: 160,
         properties: props({ action: 'sit', offsetX: 16 }) },
       { id: 50, name: 'drink', class: 'attachment', x: 32, y: 96, width: 24, height: 24,
-        properties: props({ mode: 'single-unlimited', attachmentIds: 'punch' }) },
+        properties: props({ mode: 'single-unlimited', attachmentIds: 'punch', visualObjectId: 150 }) },
       { id: 51, name: 'crown', class: 'attachment', x: 64, y: 96, width: 24, height: 24,
-        properties: props({ mode: 'single-unique', attachmentIds: 'party-crown' }) },
+        properties: props({ mode: 'single-unique', attachmentIds: 'party-crown', visualObjectId: 151 }) },
       { id: 52, name: 'food', class: 'attachment', x: 96, y: 96, width: 24, height: 24,
-        properties: props({ mode: 'multiple-unlimited-random', attachmentIds: 'cookie,grape,guava,cheese,ham' }) },
+        properties: props({ mode: 'multiple-unlimited-random', attachmentIds: 'cookie,grape,guava,cheese,ham', visualObjectId: 152 }) },
       { id: 60, name: 'board', class: 'board', x: 56, y: 56, width: 16, height: 16,
-        properties: props({ resourceId: 'desk-notes' }) },
+        properties: props({ resourceId: 'desk-notes', visualObjectId: 160 }) },
     ] },
   ],
 });
@@ -168,9 +177,8 @@ test('private operations require active membership and a matching control on the
   const originalLength = zones.length;
   const control = { kind: 'privateAreaControl', properties: {}, width: 32, height: 32, y: 144 };
   // The second room's control extends across the boundary into the first room.
-  zones.push({ ...control, id: 'quiet-control', resourceId: '30', x: 160 },
-    { ...control, kind: 'privateArea', id: '32', resourceId: '', x: 240 },
-    { ...control, id: 'other-control', resourceId: '32', x: 208, width: 48 });
+  zones.push({ ...control, kind: 'privateArea', id: '32', resourceId: '', x: 240 },
+    { ...control, id: 'other-control', resourceId: '32', x: 208, width: 48, visual: { gid: 1, x: 240, y: 144, width: 16, height: 16 } });
   const lock = (actor = alice) => actor.request('privateArea', { areaId: '30', operation: 'lock', locked: true });
   const invite = (actor = alice) => actor.request('privateArea', { areaId: '30', operation: 'addMember', playerId: bob.sessionId });
   const area = room.state.privateAreas.get('home')!.areas.get('30')!;
@@ -194,6 +202,22 @@ test('private operations require active membership and a matching control on the
       assert.deepEqual(await op(bob), { ok: false, message: '只有当前私密会话成员可以操作' });
     }
   } finally { zones.splice(originalLength); }
+});
+
+test('private areas without a control provide membership while rejecting direct lock and invitation requests', async () => {
+  const alice = await connect('Alice'), bob = await connect('Bob');
+  const room = roomFor(alice);
+  const player = room.state.players.get(alice.sessionId)!;
+  Object.assign(player, { x: 48, y: 160 });
+  room['interactions'].access.syncPlayer(alice.sessionId, player);
+  const area = room.state.privateAreas.get('home')!.areas.get('35')!;
+  assert.equal(player.privateAreaId, '35');
+  assert.equal(area.members.get(alice.sessionId), true);
+  const denied = { ok: false, message: '请走近私密房控制点后再操作' };
+  assert.deepEqual(await alice.request('privateArea', { areaId: '35', operation: 'lock', locked: true }), denied);
+  assert.deepEqual(await alice.request('privateArea', { areaId: '35', operation: 'addMember', playerId: bob.sessionId }), denied);
+  assert.equal(area.locked, false);
+  assert.equal(area.members.has(bob.sessionId), false);
 });
 
 test('board posts and portals still share the 500 ms cooldown', async () => {
@@ -502,9 +526,10 @@ test('walking out revokes private membership in the authoritative movement step'
   const alice = await connect('Walker'); const bob = await connect('RemainingMember');
   const room = roomFor(alice), access = room['interactions'].access;
   const a = room.state.players.get(alice.sessionId)!, b = room.state.players.get(bob.sessionId)!;
-  a.x = 239; a.y = 160; b.x = 176; b.y = 160; access.tick();
+  a.x = b.x = 176; a.y = b.y = 160; access.tick();
   assert.equal((await alice.request('privateArea', { areaId: '30', operation: 'lock', locked: true })).ok, true);
   const area = room.state.privateAreas.get('home')!.areas.get('30')!;
+  a.x = 239;
   alice.send('input', { x: 1, y: 0 });
   await until(() => a.x > 240);
   alice.send('input', { x: 0, y: 0 });
@@ -644,6 +669,10 @@ test('map loader rejects missing atlas GIDs before publishing variant targets', 
 
 test('external JSON tilesets resolve local variant IDs before atlas validation', () => {
   const source = makeMap();
+  const visuals = source.layers.find(layer => layer.name === 'zone-visuals')!;
+  for (const object of visuals.objects ?? []) {
+    if ('gid' in object && object.gid !== undefined) object.gid += 100;
+  }
   const decor = source.layers.find(layer => layer.name === 'decor')!;
   for (const object of decor.objects ?? []) {
     if ('gid' in object) object.gid = 101;

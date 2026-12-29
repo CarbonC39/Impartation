@@ -12,7 +12,7 @@ import {
   pluginRequestSchema, worldRegistryResponseSchema,
   type PluginEventMessage, type PluginRequest,
 } from '@impartation/shared';
-import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
+import { createTestMap, createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
 import { configSchema, loadConfig } from '../src/config-schema.js';
 import { openDatabase } from '../src/database.js';
 import { createPluginKvStore } from '../src/plugins/kv.js';
@@ -57,9 +57,9 @@ function writeMaps(world: string, withJukebox = false) {
     const resource = (value: string) => ({ name: 'resourceId', type: 'string' as const, value });
     lobby.layers[3].objects.push(
       { id: 20, name: 'public-deck', class: 'jukebox', x: 80, y: 400, width: 32, height: 32,
-        properties: [resource('public'), { name: 'radiusTiles', type: 'float', value: 12 }] },
+        properties: [resource('public'), { name: 'radiusTiles', type: 'float', value: 12 }, visualObjectProperty(120)] },
       { id: 21, name: 'private-deck', class: 'jukebox', x: 220, y: 400, width: 48, height: 32,
-        properties: [resource('private')] },
+        properties: [resource('private'), visualObjectProperty(121)] },
       { id: 22, name: 'private-a', class: 'privateArea', x: 240, y: 380, width: 96, height: 80 },
       { id: 23, name: 'private-b', class: 'privateArea', x: 400, y: 400, width: 64, height: 64 },
       { id: 24, name: 'studio-door', class: 'Portal', x: 680, y: 400, width: 64, height: 64,
@@ -68,6 +68,7 @@ function writeMaps(world: string, withJukebox = false) {
           { name: 'targetSpawn', type: 'string', value: 'default' },
         ] },
     );
+    lobby.layers[4].objects.push(createTestVisual(120, { x: 96, y: 416 }), createTestVisual(121, { x: 244, y: 416 }));
   }
   writeFileSync(join(dir, 'lobby.tmj'), JSON.stringify(lobby));
   writeFileSync(join(dir, 'studio.tmj'), JSON.stringify(createTestMap()));

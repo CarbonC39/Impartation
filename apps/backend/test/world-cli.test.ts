@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
+import { createTestMap, createTestVisual, visualObjectProperty, type TiledObject } from '../../../packages/shared/test-fixtures/world.js';
 import { DEFAULT_WORLD_REGISTRY_PATH, parseWorldCliArgs, runWorldCli } from '../src/world-cli.js';
 import { png } from './emote-fixtures.js';
 
@@ -54,7 +54,8 @@ interface TempWorldOptions {
   createCover?: boolean;
   defaultSpawn?: string;
   tilesetImage?: string;
-  extraInteractionObjects?: Array<Record<string, unknown>>;
+  extraInteractionObjects?: TiledObject[];
+  extraVisuals?: TiledObject[];
 }
 
 function createTempWorld(rootDir: string, options: TempWorldOptions = {}) {
@@ -74,9 +75,8 @@ function createTempWorld(rootDir: string, options: TempWorldOptions = {}) {
   }
 
   const source = createTestMap();
-  if (options.extraInteractionObjects?.length) {
-    source.layers[3].objects.push(...(options.extraInteractionObjects as typeof source.layers[3]['objects']));
-  }
+  source.layers[3].objects.push(...(options.extraInteractionObjects ?? []));
+  source.layers[4].objects.push(...(options.extraVisuals ?? []));
   const map = {
     ...source,
     tilesets: source.tilesets.map(tileset => ({
@@ -336,11 +336,12 @@ test('world-cli subprocess fails with exit code 1 on invalid worlds and invalid 
 test('world CLI discovers plugin zones and checks source without executing it', t => {
   const scratch = mkdtempSync(join(tmpdir(), 'world-cli-plugins-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
-  const pluginZone = {
+  const pluginZone: TiledObject = {
     id: 99, name: 'poll-kiosk', class: 'poll', x: 320, y: 360, width: 32, height: 32,
-    properties: [{ name: 'resourceId', type: 'string', value: 'daily-poll' }],
+    properties: [{ name: 'resourceId', type: 'string', value: 'daily-poll' }, visualObjectProperty(199)],
   };
-  const { worldDir } = createTempWorld(scratch, { extraInteractionObjects: [pluginZone] });
+  const extraVisuals = [createTestVisual(199, { x: 336, y: 376 })];
+  const { worldDir } = createTempWorld(scratch, { extraInteractionObjects: [pluginZone], extraVisuals });
   const pluginDir = join(worldDir, 'plugins', 'poll');
   mkdirSync(pluginDir, { recursive: true });
   const manifest = { id: 'poll', name: 'Poll', apiVersion: 1, version: '1', zoneKinds: ['poll'], server: true, client: true };
@@ -384,7 +385,9 @@ test('world CLI discovers plugin zones and checks source without executing it', 
 
   writeFileSync(clientPath, unevaluatedSource);
   const invalidWorld = createTempWorld(join(scratch, 'bad-resource'), {
-    extraInteractionObjects: [{ ...pluginZone, properties: [{ name: 'resourceId', type: 'string', value: '   ' }] }],
+    extraInteractionObjects: [{ ...pluginZone,
+      properties: [{ name: 'resourceId', type: 'string', value: '   ' }, visualObjectProperty(199)] }],
+    extraVisuals,
   });
   mkdirSync(join(invalidWorld.worldDir, 'plugins', 'poll'), { recursive: true });
   writeFileSync(join(invalidWorld.worldDir, 'plugins', 'poll', 'manifest.json'), JSON.stringify({ ...manifest, client: false, server: false }));
@@ -425,8 +428,8 @@ test('world CLI validates official web zones and config in a config-only directo
   assert.match(runWorldCli([worldDir], env).stderr, /web plugin config.*outside world root/);
   rmSync(file);
   const invalidZone = createTempWorld(join(scratch, 'invalid-zone'), { extraInteractionObjects: [
-    { id: 99, name: 'unconfigured', class: 'web', x: 320, y: 360, width: 32, height: 32 },
-  ] });
+    { id: 99, name: 'unconfigured', class: 'web', x: 320, y: 360, width: 32, height: 32, properties: [visualObjectProperty(199)] },
+  ], extraVisuals: [createTestVisual(199, { x: 336, y: 376 })] });
   assert.match(runWorldCli([invalidZone.worldDir], env).stderr, /Too small/);
   const disabled = runWorldCli([invalidZone.worldDir], { ...env, OFFICIAL_PLUGINS: '' });
   assert.equal(disabled.exitCode, 0, disabled.stderr);

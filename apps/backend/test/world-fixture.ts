@@ -5,10 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { createTestMap, type TiledObject } from '../../../packages/shared/test-fixtures/world.js';
 
 /** Stable room geometry independent of the editable product map. */
-export function createRoomWorldFixture({ includePortal = false, otherMaxClients, extraZones = [] }: {
+export function createRoomWorldFixture({ includePortal = false, otherMaxClients, extraZones = [], extraVisuals = [] }: {
   includePortal?: boolean;
   otherMaxClients?: number;
   extraZones?: TiledObject[];
+  extraVisuals?: TiledObject[];
 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'workspace-room-world-'));
   copyFileSync(fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url)), join(directory, 'tiles.png'));
@@ -22,6 +23,7 @@ export function createRoomWorldFixture({ includePortal = false, otherMaxClients,
     ],
   });
   source.layers[3].objects.push(...extraZones);
+  source.layers[4].objects.push(...extraVisuals);
   const map = { ...source, tilesets: source.tilesets.map(tileset => ({ ...tileset,
     image: 'tiles.png',
   })) };

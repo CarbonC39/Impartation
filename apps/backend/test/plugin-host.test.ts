@@ -18,7 +18,7 @@ import {
   SpaceState,
   type PluginEventMessage, type PluginManifest, type PluginRequest, type PluginResponse, type PluginStageParticipant,
 } from '@impartation/shared';
-import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
+import { createTestMap, createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
 import { loadConfig } from '../src/config-schema.js';
 import { openDatabase } from '../src/database.js';
 import { loadWebToolsConfig } from '../src/interactions/web/config.js';
@@ -217,17 +217,19 @@ function writeWorld(world: string) {
   copyFileSync(join(repoRoot, 'assets/maps/tiles.png'), join(world, 'tiles.png'));
   const source = createTestMap();
   source.layers[3].objects.push({ id: 104, name: 'web-desk', class: 'web', x: 344, y: 360, width: 48, height: 60,
-    properties: [{ name: 'resourceId', type: 'string', value: webTool.resourceId }] });
+    properties: [{ name: 'resourceId', type: 'string', value: webTool.resourceId }, visualObjectProperty(204)] });
+  source.layers[4].objects.push(createTestVisual(204, { x: 368, y: 390 }));
   writeFileSync(join(world, 'annex.tmj'), JSON.stringify(source));
   source.layers[3].objects.push(
     { id: 100, name: 'overlap-board', class: 'board', x: 310, y: 360, width: 100, height: 60,
-      properties: [{ name: 'resourceId', type: 'string', value: 'overlap-board' }] },
+      properties: [{ name: 'resourceId', type: 'string', value: 'overlap-board' }, visualObjectProperty(200)] },
     { id: 101, name: 'poll-desk', class: 'pollZone', x: 344, y: 360, width: 48, height: 60,
-      properties: [{ name: 'resourceId', type: 'string', value: 'counter' }] },
+      properties: [{ name: 'resourceId', type: 'string', value: 'counter' }, visualObjectProperty(201)] },
     { id: 102, name: 'quiet-area', class: 'privateArea', x: 362, y: 360, width: 30, height: 60 },
     { id: 103, name: 'align-outside-poll', class: 'action', x: 352, y: 383, width: 0, height: 0, point: true,
       properties: [{ name: 'action', type: 'string', value: 'sit' }, { name: 'offsetX', type: 'float', value: -12 }] },
   );
+  source.layers[4].objects.push(createTestVisual(200, { x: 336, y: 390 }), createTestVisual(201, { x: 368, y: 374 }));
   writeFileSync(join(world, 'lobby.tmj'), JSON.stringify(source));
   writeFileSync(join(world, 'registry.json'), JSON.stringify({
     maps: [

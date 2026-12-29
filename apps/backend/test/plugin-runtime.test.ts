@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { InteractionRegistry, type InteractionDefinition } from '@impartation/shared';
-import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
+import { createTestMap, createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
 import { loadConfig } from '../src/config-schema.js';
 import {
   PluginRuntimeError,
@@ -95,8 +95,9 @@ test('loadWorldRegistry forwards custom InteractionRegistry definitions to parse
       y: 320,
       width: 32,
       height: 32,
-      properties: [{ name: 'topic', type: 'string', value: 'announcements' }],
+      properties: [{ name: 'topic', type: 'string', value: 'announcements' }, visualObjectProperty(199)],
     });
+    source.layers[4].objects.push(createTestVisual(199, { x: 336, y: 336 }));
     const map = {
       ...source,
       tilesets: source.tilesets.map(tileset => ({

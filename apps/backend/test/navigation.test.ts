@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Client, type Room } from '@colyseus/sdk';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
 import { DEFAULT_APPEARANCE, occupancySchema, type PluginEventMessage, type SpaceProtocol } from '@impartation/shared';
+import { createTestVisual } from '../../../packages/shared/test-fixtures/world.js';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'impartation-navigation-'));
@@ -26,11 +27,14 @@ for (const id of ['home', 'studio', 'locked', 'foreign']) {
       { name: 'spawns', type: 'objectgroup', objects: [{ name: 'entry', point: true, x: 32, y: 32 }] },
       { name: 'collisions', type: 'objectgroup', objects: id === 'studio' ? [{ x: 48, y: 16, width: 16, height: 48 }] : [] },
       { name: 'interactions', type: 'objectgroup', objects: id === 'home' ? [portal('door', 'studio'),
-        { name: 'desk', class: 'web', x: 16, y: 16, width: 32, height: 32, properties: props({ resourceId: 'web' }) },
+        { name: 'desk', class: 'web', x: 16, y: 16, width: 32, height: 32, properties: props({ resourceId: 'web', visualObjectId: 40 }) },
         { name: 'seat', class: 'action', point: true, x: 88, y: 40, properties: props({ action: 'sit', facing: 'left' }) },
       ] : id === 'studio' ? [portal('return', 'home')] : id === 'locked' ? [
         { id: 30, name: 'private', class: 'privateArea', x: 16, y: 16, width: 64, height: 64 },
+        { id: 31, name: 'private-control', class: 'privateAreaControl', x: 16, y: 16, width: 32, height: 32,
+          properties: props({ areaObjectId: 30, visualObjectId: 40 }) },
       ] : [] },
+      { name: 'decor', type: 'objectgroup', objects: ['home', 'locked'].includes(id) ? [createTestVisual(40, { x: 32, y: 32 })] : [] },
     ],
   }));
 }

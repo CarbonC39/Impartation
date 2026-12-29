@@ -132,8 +132,7 @@ export function loadWorldRegistry(
         if (gid === undefined) continue;
         const atlas = atlases.filter(set => set.firstgid <= gid).sort((a, b) => b.firstgid - a.firstgid)[0];
         if (!atlas?.image || !atlas.tilecount || !atlas.tilewidth || !atlas.tileheight || gid >= atlas.firstgid + atlas.tilecount ||
-          (zone.properties.visualObjectId !== undefined &&
-            atlas.objectalignment !== undefined && !['unspecified', 'bottomleft'].includes(atlas.objectalignment)))
+          (atlas.objectalignment !== undefined && !['unspecified', 'bottomleft'].includes(atlas.objectalignment)))
           throw new Error(`${zone.kind === 'attachment' ? 'Attachment source' : 'Zone visual'} ${zone.id} requires an atlas tile GID: ${gid}`);
       }
     }

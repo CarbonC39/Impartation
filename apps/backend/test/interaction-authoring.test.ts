@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseWorldMap } from '@impartation/shared';
+import { createTestVisual } from '../../../packages/shared/test-fixtures/world.js';
 
 type TiledObject = {
   id: number; name: string; class?: string; type?: string; x: number; y: number;
@@ -68,15 +69,41 @@ test('stable semantic IDs do not depend on authored names and ordinary zones ret
   const authored = [
     { id: 20, name: 'renamed-selector', class: 'variantSelector', point: true, x: 48, y: 48,
       properties: properties({ action: 'sit', targetObjectId: 90, variants: 'book' }) },
-    { id: 21, name: 'renamed-wardrobe', class: 'wardrobe', x: 80, y: 80, width: 32, height: 16 },
+    { id: 21, name: 'renamed-wardrobe', class: 'wardrobe', x: 80, y: 80, width: 32, height: 16,
+      properties: properties({ visualObjectId: 91 }) },
     { id: 22, name: 'custom-zone', class: 'customZone', x: 128, y: 80, width: 32, height: 16,
-      properties: properties({ theme: 'quiet', customFlag: true }) },
+      properties: properties({ visualObjectId: 92, theme: 'quiet', customFlag: true }) },
   ];
-  const world = parse(authored, [target(90, 48, 64, { book: 102 })]);
+  const world = parse(authored, [target(90, 48, 64, { book: 102 }),
+    createTestVisual(91, { x: 96, y: 88 }), createTestVisual(92, { x: 144, y: 88 })]);
   assert.equal(world.selectors[0]?.id, '20');
   assert.equal(world.zones.find(zone => zone.kind === 'wardrobe')?.id, '21');
   assert.deepEqual(world.zones.find(zone => zone.kind === 'customZone')?.properties,
-    { theme: 'quiet', customFlag: true });
+    { visualObjectId: 92, theme: 'quiet', customFlag: true });
+});
+
+test('each active zone requires visualObjectId, including a zone with no registered handler', () => {
+  const room = { id: 30, name: 'quiet-room', class: 'privateArea', x: 32, y: 64, width: 32, height: 32 };
+  for (const [kind, config] of Object.entries({
+    board: { resourceId: 'notes' },
+    pomodoro: { resourceId: 'timer' },
+    wardrobe: {},
+    privateAreaControl: { areaObjectId: 30 },
+    web: { resourceId: 'site' },
+    attachment: { mode: 'single-unique', attachmentIds: 'party-crown' },
+    customPlugin: { resourceId: 'custom' },
+  })) {
+    const zone = { ...room, id: 31, name: 'active-zone', class: kind, properties: properties(config) };
+    assert.throws(() => parse([room, zone]), /requires visualObjectId/, kind);
+  }
+  const portal = { ...room, id: 32, name: 'portal', class: 'Portal', properties: properties({ targetMap: 'map', targetSpawn: 'entry' }) };
+  assert.deepEqual(parse([room, portal]).zones.map(zone => zone.visual), [undefined, undefined]);
+});
+
+test('zone visuals cannot share a tile object with a variant selector', () => {
+  const board = { id: 21, name: 'notes', class: 'board', x: 64, y: 64, width: 16, height: 16,
+    properties: properties({ resourceId: 'notes', visualObjectId: 90 }) };
+  assert.throws(() => parse([selector(20, 90), board], [target(90)]), /own decorative tile object/);
 });
 
 test('private areas are numeric-ID rectangles and reject overlap', () => {
@@ -94,20 +121,27 @@ test('private areas are numeric-ID rectangles and reject overlap', () => {
 test('attachment sources require known distinct IDs and the correct count for each mode', () => {
   const source = (mode: string, attachmentIds: string): TiledObject => ({
     id: 40, name: 'attachment-source', class: 'attachment', x: 32, y: 64, width: 32, height: 32,
-    properties: properties({ mode, attachmentIds }),
+    properties: properties({ mode, attachmentIds, visualObjectId: 90 }),
   });
-  assert.equal(parse([source('single-unique', 'party-crown')]).zones[0]?.kind, 'attachment');
-  assert.equal(parse([source('multiple-unlimited-random', 'cookie,grape')]).zones[0]?.kind, 'attachment');
+  const decor = [createTestVisual(90, { x: 48, y: 80 })];
+  assert.equal(parse([source('single-unique', 'party-crown')], decor).zones[0]?.kind, 'attachment');
+  assert.equal(parse([source('multiple-unlimited-random', 'cookie,grape')], decor).zones[0]?.kind, 'attachment');
   for (const [mode, ids] of [
     ['single-unique', 'cookie,grape'], ['single-unlimited', 'unknown'],
     ['multiple-unlimited-random', 'cookie'], ['multiple-unlimited-random', 'cookie,cookie'],
-  ]) assert.throws(() => parse([source(mode!, ids!)]));
-  const visual = source('single-unique', 'party-crown');
-  visual.properties!.push(...properties({ visualGid: 82, visualX: 64, visualY: 96 }));
-  assert.equal(parse([visual]).zones[0]?.properties.visualGid, 82);
-  assert.throws(() => parse([{ ...visual, properties: properties({ mode: 'single-unique', attachmentIds: 'party-crown', visualGid: 82 }) }]));
-  assert.throws(() => parse([{ ...visual, properties: properties({ mode: 'single-unique', attachmentIds: 'party-crown', visualGid: 82, visualX: 63, visualY: 96 }) }]));
-  assert.throws(() => parse([{ ...visual, properties: properties({ mode: 'single-unique', attachmentIds: 'party-crown', visualGid: 82, visualX: 320, visualY: 96 }) }]));
+  ]) assert.throws(() => parse([source(mode!, ids!)], decor));
+});
+
+test('attachment source maps reject manual visual coordinates with or without an object reference', () => {
+  const config = { mode: 'single-unique', attachmentIds: 'party-crown' };
+  const source = { id: 40, name: 'attachment-source', class: 'attachment', x: 32, y: 64, width: 32, height: 32 };
+  const decor = [createTestVisual(90, { x: 48, y: 80 })];
+  const oldVisual = { visualGid: 82, visualX: 64, visualY: 96, visualWidth: 16, visualHeight: 32 };
+  assert.throws(() => parse([{ ...source, properties: properties({ ...config, ...oldVisual }) }]), /Remove manual visual coordinates/);
+  for (const field of properties(oldVisual)) {
+    assert.throws(() => parse([{ ...source, properties: [...properties({ ...config, visualObjectId: 90 }), field] }], decor),
+      /Remove manual visual coordinates/, field.name);
+  }
 });
 
 test('parser rejects malformed variant declarations and unresolved or invalid targets', () => {
@@ -198,24 +232,15 @@ test('attachment visual references use native tile-object GIDs and bottom-left c
     { name: 'source-visuals', type: 'objectgroup', objects: [tile] },
   ] });
   const zone = parseWorldMap(map).zones[0]!;
-  assert.equal(zone.properties.visualObjectId, 90);
-  assert.equal(zone.properties.visualGid, 82);
-  assert.equal(zone.properties.visualX, 80.5);
-  assert.equal(zone.properties.visualY, 88.5);
-  assert.equal(zone.properties.visualWidth, 16);
-  assert.equal(zone.properties.visualHeight, 16);
+  assert.deepEqual(zone.properties, { mode: 'single-unique', attachmentIds: 'party-crown', visualObjectId: 90 });
+  assert.deepEqual(zone.visual, { gid: 82, x: 80.5, y: 88.5, width: 16, height: 16 });
   const wideZone = parse([source], [{ ...tile, width: 32, height: 24 }]).zones[0]!;
-  assert.equal(wideZone.properties.visualWidth, 32);
-  assert.equal(wideZone.properties.visualHeight, 24);
-  assert.equal(wideZone.properties.visualX, 64.5);
-  assert.equal(wideZone.properties.visualY, 72.5);
-  assert.throws(() => parse([source]), /./, 'missing object rejected');
+  assert.deepEqual(wideZone.visual, { gid: 82, x: 64.5, y: 72.5, width: 32, height: 24 });
+  assert.throws(() => parse([source]), /visualObjectId 90 does not reference a Tiled object/);
   assert.throws(() => parse([source], [{ ...tile, width: 0 }]));
   assert.throws(() => parse([source], [{ ...tile, height: 0 }]));
   assert.throws(() => parse([source], [{ ...tile, x: 304, width: 32 }]), /stay inside map bounds/);
   assert.throws(() => parse([source], [{ ...tile, gid: 0x80000052 }]));
   assert.throws(() => parse([source], [{ ...tile, y: 8 }]));
-  assert.throws(() => parse([{ ...source, properties: properties({ mode: 'single-unique', attachmentIds: 'party-crown',
-    visualObjectId: 90, visualGid: 82, visualX: 64, visualY: 80 }) }], [tile]), /cannot be combined/);
   assert.throws(() => parse([source, { ...source, id: 51, name: 'duplicate-owner' }], [tile]), /own decorative/);
 });

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { z } from 'zod';
-import { createTestMap } from '../../../packages/shared/test-fixtures/world.js';
+import { createTestMap, createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
 import { parseWorldMap, stepMovement, canStand, contains, TILE_SIZE, MIN_TILE_SIZE, MAX_TILE_SIZE,
   PLAYER_SPEED_TILES, PLAYER_FOOTPRINT_TILES, physicsFor, PLAYER_FOOTPRINT, PLAYER_SPEED, TICK_MS,
   InteractionRegistry, validateMapRegistry, validateWorldRegistry, spaceDefinitionSchema,
@@ -34,6 +34,9 @@ const objects = (layer: Record<string, unknown>) => array(layer.objects).map(rec
 
 test('authored Tiled source supplies map geometry and action anchors', () => {
   const authoredWorld = parseWorldMap(authoredRaw);
+  for (const zone of authoredWorld.zones) {
+    if (zone.kind !== 'Portal' && zone.kind !== 'privateArea') assert.ok(zone.visual, zone.id);
+  }
   for (const point of Object.values(authoredWorld.spawns)) assert.equal(canStand(authoredWorld, point.x, point.y), true);
   for (const anchor of authoredWorld.actions) {
     assert.equal(canStand(authoredWorld, anchor.x + anchor.offsetX, anchor.y + anchor.offsetY), true);
@@ -290,13 +293,14 @@ test('interaction kinds are extensible and only registered semantics are validat
   });
   const map = mutate((_map, layers) => {
     layers[3].objects = [{ name: 'custom-zone', class: 'custom', x: 16, y: 16, width: 32, height: 32,
-      properties: [{ name: 'destination', value: 'work' }] }];
+      properties: [{ name: 'destination', value: 'work' }, visualObjectProperty(99)] }];
+    layers[4].objects = [createTestVisual(99, { x: 32, y: 32 })];
   });
   assert.equal(parseWorldMap(map, definitions).zones[0].kind, 'custom');
   assert.equal(parseWorldMap(map).zones[0].properties.destination, 'work');
   const broken = structuredClone(map);
   const layers = array(broken.layers).map(record); const zones = objects(layers[3]);
-  zones[0].properties = []; layers[3].objects = zones; broken.layers = layers;
+  zones[0].properties = [visualObjectProperty(99)]; layers[3].objects = zones; broken.layers = layers;
   assert.throws(() => parseWorldMap(broken, definitions));
   assert.throws(() => definitions.register('custom', { validate() {} }));
 });
@@ -325,7 +329,7 @@ for (const [name, change] of Object.entries({
   'tile size below minimum': (map: Record<string, unknown>) => { map.tilewidth = 7; map.tileheight = 7; },
   'tile size above maximum': (map: Record<string, unknown>) => { map.tilewidth = 65; map.tileheight = 65; },
   'infinite world': (map: Record<string, unknown>) => { map.infinite = true; },
-  'missing semantic layer': (_map: Record<string, unknown>, layers: Record<string, unknown>[]) => { layers.pop(); },
+  'missing semantic layer': (_map: Record<string, unknown>, layers: Record<string, unknown>[]) => { layers.splice(3, 1); },
   'duplicate semantic layers': (_map: Record<string, unknown>, layers: Record<string, unknown>[]) => { layers.push(layers[1]); },
   'spawn in wall': (_map: Record<string, unknown>, layers: Record<string, unknown>[]) => { const list = objects(layers[1]); list[0].x = 350; list[0].y = 250; layers[1].objects = list; },
   'rotated collision': (_map: Record<string, unknown>, layers: Record<string, unknown>[]) => { const list = objects(layers[2]); list[0].rotation = 45; layers[2].objects = list; },
@@ -532,131 +536,26 @@ test('physicsFor scales movement, footprint clearance, thin-wall anti-tunneling,
   }
 });
 
-test('attachment visual alignment and visualObjectId dimensions respect map tileSize', () => {
-  const makeAttachmentMap = (
-    tileSize: number,
-    attachmentProps: { name: string; value: unknown }[],
-    decorObjects: Record<string, unknown>[] = [],
-  ) => {
-    const base = record(createTestMap(tileSize));
-    const layers = array(base.layers).map(record);
-    const interactions = objects(layers[3]);
-    interactions.push({
-      id: 80, name: 'snack-source', class: 'attachment',
-      x: 2 * tileSize, y: 2 * tileSize, width: tileSize, height: tileSize,
-      properties: attachmentProps,
+test('attachment visual tile objects preserve fractional positions and authored sizes across map tile sizes', () => {
+  for (const tileSize of [21, 32, 64]) {
+    const map = createTestMap(tileSize);
+    const visual = createTestVisual(90, { x: 64.5 + tileSize / 2, y: 64.5 + tileSize / 2 }, tileSize, 12);
+    map.layers[4].objects.push(visual);
+    map.layers[3].objects.push({
+      id: 80, name: 'snack-source', class: 'attachment', x: 2 * tileSize, y: 2 * tileSize,
+      width: tileSize, height: tileSize,
+      properties: [
+        { name: 'mode', type: 'string', value: 'single-unique' },
+        { name: 'attachmentIds', type: 'string', value: 'party-crown' },
+        visualObjectProperty(90),
+      ],
     });
-    layers[3].objects = interactions;
-    if (decorObjects.length) {
-      layers.push({ id: 5, name: 'decor', type: 'objectgroup', objects: decorObjects });
-    }
-    base.layers = layers;
-    return base;
-  };
-
-  // Manual visual grid alignment on 32px map: 32px multiples pass, 16px multiples fail.
-  const validManual32 = parseWorldMap(makeAttachmentMap(32, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualGid', value: 5 },
-    { name: 'visualX', value: 32 },
-    { name: 'visualY', value: 64 },
-  ]));
-  const manualZone32 = validManual32.zones.find(zone => zone.id === 'snack-source')!;
-  assert.equal(manualZone32.properties.visualX, 32);
-  assert.equal(manualZone32.properties.visualY, 64);
-  assert.equal(manualZone32.properties.visualWidth, 32);
-  assert.equal(manualZone32.properties.visualHeight, 32);
-  assert.deepEqual(manualZone32.visual, { gid: 5, x: 32, y: 64, width: 32, height: 32 });
-
-  assert.throws(() => parseWorldMap(makeAttachmentMap(32, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualGid', value: 5 },
-    { name: 'visualX', value: 16 },
-    { name: 'visualY', value: 64 },
-  ])), /align to the tile grid/);
-
-  assert.throws(() => parseWorldMap(makeAttachmentMap(32, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualGid', value: 5 },
-    { name: 'visualX', value: 32 },
-    { name: 'visualY', value: 16 },
-  ])), /align to the tile grid/);
-
-  // Manual visual bounds check uses tileSize / visualWidth / visualHeight.
-  assert.throws(() => parseWorldMap(makeAttachmentMap(32, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualGid', value: 5 },
-    { name: 'visualX', value: 48 * 32 },
-    { name: 'visualY', value: 0 },
-  ])), /stay inside map bounds/);
-
-  assert.throws(() => parseWorldMap(makeAttachmentMap(32, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualGid', value: 5 },
-    { name: 'visualX', value: 47 * 32 },
-    { name: 'visualY', value: 0 },
-    { name: 'visualWidth', value: 64 },
-  ])), /stay inside map bounds/);
-
-  // Odd tileSize (21px) manual visual alignment.
-  const validManual21 = parseWorldMap(makeAttachmentMap(21, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualGid', value: 5 },
-    { name: 'visualX', value: 42 },
-    { name: 'visualY', value: 63 },
-  ]));
-  const manualZone21 = validManual21.zones.find(zone => zone.id === 'snack-source')!;
-  assert.equal(manualZone21.properties.visualWidth, 21);
-  assert.equal(manualZone21.properties.visualHeight, 21);
-  assert.throws(() => parseWorldMap(makeAttachmentMap(21, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualGid', value: 5 },
-    { name: 'visualX', value: 32 },
-    { name: 'visualY', value: 63 },
-  ])), /align to the tile grid/);
-
-  // visualObjectId accepts 32×32 and arbitrary upright positive width/height tile objects.
-  const objectVisual32 = parseWorldMap(makeAttachmentMap(32, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualObjectId', value: 90 },
-  ], [{ id: 90, name: 'crown', gid: 12, x: 64.5, y: 96.5, width: 32, height: 32 }]));
-  const objZone32 = objectVisual32.zones.find(zone => zone.id === 'snack-source')!;
-  assert.equal(objZone32.properties.visualGid, 12);
-  assert.equal(objZone32.properties.visualX, 64.5);
-  assert.equal(objZone32.properties.visualY, 64.5);
-  assert.equal(objZone32.properties.visualWidth, 32);
-  assert.equal(objZone32.properties.visualHeight, 32);
-
-  const arbitrarySizeVisual = parseWorldMap(makeAttachmentMap(32, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualObjectId', value: 91 },
-  ], [{ id: 91, name: 'tall-prop', gid: 14, x: 100, y: 148, width: 24, height: 48 }]));
-  const arbitraryZone = arbitrarySizeVisual.zones.find(zone => zone.id === 'snack-source')!;
-  assert.equal(arbitraryZone.properties.visualX, 100);
-  assert.equal(arbitraryZone.properties.visualY, 100);
-  assert.equal(arbitraryZone.properties.visualWidth, 24);
-  assert.equal(arbitraryZone.properties.visualHeight, 48);
-
-  // visualObjectId still rejects out-of-bounds or non-positive sizes.
-  assert.throws(() => parseWorldMap(makeAttachmentMap(32, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualObjectId', value: 92 },
-  ], [{ id: 92, name: 'zero-prop', gid: 14, x: 100, y: 148, width: 0, height: 32 }])));
-  assert.throws(() => parseWorldMap(makeAttachmentMap(32, [
-    { name: 'mode', value: 'single-unique' },
-    { name: 'attachmentIds', value: 'party-crown' },
-    { name: 'visualObjectId', value: 93 },
-  ], [{ id: 93, name: 'oob-prop', gid: 14, x: 48 * 32 - 16, y: 64, width: 32, height: 32 }])), /stay inside map bounds/);
+    const world = parseWorldMap(map);
+    assert.deepEqual(world.zones.find(zone => zone.id === 'snack-source')?.visual,
+      { gid: 12, x: 64.5, y: 64.5, width: tileSize, height: tileSize });
+    visual.x = (map.width - 1) * tileSize + 0.5;
+    assert.throws(() => parseWorldMap(map), /stay inside map bounds/);
+  }
 });
 
 test('voiceRadiusForTileSize, canHear, and canConnectVoice preserve logical-tile distance across tile sizes', () => {
@@ -770,6 +669,9 @@ test('private area controls reject missing room references and invalid overlaps'
 
 test('interaction lab control resolves to a walkable spot inside the private room', () => {
   const lab = parseWorldMap(JSON.parse(readFileSync(new URL('../../../assets/maps/interaction-lab.tmj', import.meta.url), 'utf8')));
+  for (const zone of lab.zones) {
+    if (zone.kind !== 'Portal' && zone.kind !== 'privateArea') assert.ok(zone.visual, zone.id);
+  }
   const control = lab.zones.find(zone => zone.kind === 'privateAreaControl')!;
   const area = lab.zones.find(zone => zone.kind === 'privateArea' && zone.id === control.resourceId)!;
   const x = control.x + control.width / 2, y = control.y + control.height / 2;
