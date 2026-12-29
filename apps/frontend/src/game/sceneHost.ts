@@ -3,6 +3,7 @@ import type { Room } from '@colyseus/sdk';
 import type { RegisteredMap, SpaceProtocol } from '@impartation/shared';
 import { z } from 'zod';
 import { SpaceScene, type SceneHooks } from '../SpaceScene';
+import { getThemeColors } from '../theme';
 
 const MAP_FETCH_TIMEOUT_MS = 12_000;
 
@@ -101,6 +102,8 @@ export class SceneHost {
         zoneChanged: id => { if (isCurrent()) hooks.zoneChanged(id); },
         activate: () => { if (isCurrent()) hooks.activate(); },
         onTargetClick: target => { if (isCurrent()) hooks.onTargetClick?.(target); },
+        onLoadProgress: progress => { if (isCurrent()) hooks.onLoadProgress?.(progress); },
+        onSceneCreated: () => { if (isCurrent()) hooks.onSceneCreated?.(); },
         ...(hooks.onRenderSync ? {
           onRenderSync: (camera, ownAnchor, playerAnchors) => {
             if (isCurrent()) hooks.onRenderSync?.(camera, ownAnchor, playerAnchors);
@@ -113,7 +116,7 @@ export class SceneHost {
         parent: this.parent,
         width: entry.world.width,
         height: entry.world.height,
-        backgroundColor: '#2b423e',
+        backgroundColor: getThemeColors().mapBg,
         pixelArt: true,
         scale: { mode: Phaser.Scale.RESIZE },
         scene,

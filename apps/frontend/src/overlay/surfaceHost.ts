@@ -1,4 +1,5 @@
 import type { Point, Rect, Zone } from '@impartation/shared';
+import { createIcon } from '../ui/icons.js';
 import type { ModalControls, ModalOpenOptions } from './modalHost';
 
 export type SurfaceOpenOptions = ModalOpenOptions & {
@@ -59,13 +60,13 @@ export class SurfaceHost {
     const close = doc.createElement('button');
     close.type = 'button';
     close.className = 'interaction-surface-close';
-    close.textContent = '×';
+    close.append(createIcon('x', 'imp-icon-sm'));
     close.setAttribute('aria-label', '关闭');
     header.append(title, subtitle, close);
 
     const grip = doc.createElement('span');
     grip.className = 'interaction-surface-grip';
-    grip.textContent = '⠿';
+    grip.append(createIcon('grip', 'imp-icon-sm'));
     grip.setAttribute('aria-hidden', 'true');
 
     const body = doc.createElement('div');

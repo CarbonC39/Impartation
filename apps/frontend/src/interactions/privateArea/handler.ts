@@ -34,17 +34,19 @@ export class PrivateAreaInteraction extends PanelInteraction {
     const doc = body.ownerDocument;
     const container = doc.createElement('div');
     container.id = 'private-area-body';
+    container.className = 'imp-private-area-body';
 
     const members = doc.createElement('p');
     members.id = 'private-area-members';
+    members.className = 'imp-private-area-members';
 
     const controls = doc.createElement('div');
-    controls.className = 'timer-controls';
+    controls.className = 'timer-controls imp-private-area-controls';
 
     const lock = doc.createElement('button');
     lock.id = 'private-area-lock';
     lock.type = 'button';
-    lock.className = 'secondary';
+    lock.className = 'secondary imp-private-area-lock';
 
     const invite = doc.createElement('label');
     invite.textContent = '邀请在线玩家';

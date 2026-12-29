@@ -16,6 +16,7 @@ import {
   type ResolvedEmote,
 } from './catalog.js';
 import { createEmoteMedia, isReducedMotionPreferred } from './media.js';
+import { createIcon, iconMarkup } from '../ui/icons.js';
 
 const EMOJI_TAB_ID = 'emoji';
 const VIEWPORT_EDGE_PX = 8;
@@ -93,7 +94,11 @@ export class EmotePickerController {
     closeButton.type = 'button';
     closeButton.className = 'secondary emote-picker-close';
     closeButton.setAttribute('aria-label', '关闭表情面板');
-    closeButton.textContent = '✕';
+    if (typeof document !== 'undefined') {
+      closeButton.append(createIcon('x', 'imp-icon-sm'));
+    } else {
+      closeButton.innerHTML = iconMarkup('x', 'imp-icon-sm');
+    }
 
     head.append(this.searchInput, closeButton);
 

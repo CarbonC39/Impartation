@@ -1,4 +1,5 @@
 import type { ClientPluginToolWindowHandle } from '@impartation/shared';
+import { createIcon } from '../ui/icons.js';
 import { releaseToolFocus } from './toolStage.js';
 
 const MIN_TV_WIDTH = 360;
@@ -64,6 +65,10 @@ export class ToolWindow {
     this.closeButton = options.closeButton ?? requireElement<HTMLButtonElement>('tool-close');
     this.screen = options.screen ?? requireElement('tool-screen');
     this.links = options.links ?? requireElement('tool-links');
+    this.root.classList.add('imp-tool-tv');
+    if (!this.closeButton.querySelector('svg')) {
+      this.closeButton.replaceChildren(createIcon('x', 'imp-icon-sm'));
+    }
 
     const listenerOptions: AddEventListenerOptions = { signal: this.controller.signal };
 

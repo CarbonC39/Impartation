@@ -2,10 +2,8 @@ import type { Room } from '@colyseus/sdk';
 import { boardPostSchema, type SpaceProtocol } from '@impartation/shared';
 import type { SurfaceHost } from '../../overlay/surfaceHost';
 import type { ModalControls } from '../../overlay/modalHost';
+import { createIcon } from '../../ui/icons.js';
 import { PanelInteraction } from '../panel';
-
-// Trash icon: pixelarticons (MIT, © 2019 Gerrit Halfmann), https://github.com/halfmage/pixelarticons
-const TRASH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16 2v4h6v2h-2v14H4V8H2V6h6V2h8zm-2 2h-4v2h4V4zm0 4H6v12h12V8h-4zm-5 2h2v8H9v-8zm6 0h-2v8h2v-8z"/></svg>';
 
 interface MountedBoardView {
   notes: HTMLOListElement;
@@ -31,13 +29,16 @@ export class BoardInteraction extends PanelInteraction {
     const doc = body.ownerDocument ?? document;
     const container = doc.createElement('div');
     container.id = 'board-body';
+    container.className = 'imp-board-body';
 
     const notes = doc.createElement('ol');
     notes.id = 'board-notes';
+    notes.className = 'imp-board-notes';
     notes.setAttribute('aria-label', '已发布留言');
 
     const form = doc.createElement('form');
     form.id = 'board-form';
+    form.className = 'imp-board-form';
 
     const label = doc.createElement('label');
     label.htmlFor = 'board-text';
@@ -45,13 +46,14 @@ export class BoardInteraction extends PanelInteraction {
 
     const text = doc.createElement('textarea');
     text.id = 'board-text';
+    text.className = 'imp-board-text';
     text.maxLength = 500;
     text.rows = 3;
     text.required = true;
 
     const post = doc.createElement('button');
     post.id = 'board-post';
-    post.className = 'primary';
+    post.className = 'primary imp-board-post';
     post.type = 'submit';
     post.textContent = '发布';
 
@@ -125,7 +127,7 @@ export class BoardInteraction extends PanelInteraction {
         const label = note.authorUserId === player.userId ? '删除我的留言' : '管理员删除';
         button.type = 'button';
         button.className = 'note-delete';
-        button.innerHTML = TRASH_SVG;
+        button.append(createIcon('trash2', 'imp-icon-sm'));
         button.setAttribute('aria-label', label);
         button.title = label;
         button.dataset.noteId = id;

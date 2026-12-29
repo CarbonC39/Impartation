@@ -1,4 +1,5 @@
 import { hexToHsv, hexToRgb, hsvToHex, rgbToHex, type Hsv } from '@impartation/shared';
+import { createIcon } from './ui/icons.js';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 type EyeDropperWindow = Window & { EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> } };
@@ -43,7 +44,7 @@ export function createColorPicker(label: string, initial: string, onChange: (hex
     const dropper = make('button', 'picker-dropper');
     dropper.type = 'button';
     dropper.setAttribute('aria-label', '吸管取色');
-    dropper.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path fill="currentColor" d="M7 0h2v1h1v2H9v1H8v1H7V4H6v1H5v1H4v1H3v1H2v1H1v1H0V9h1V8h1V7h1V6h1V5h1V4h1V3H5V2h1V1h1z"/></svg>';
+    dropper.append(createIcon('pipette', 'imp-icon-sm'));
     dropper.addEventListener('click', () => {
       void new eyeDropper().open().then(result => pickHex(result.sRGBHex)).catch(() => { /* Cancelled. */ });
     });
