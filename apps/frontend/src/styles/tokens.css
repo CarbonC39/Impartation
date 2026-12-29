@@ -36,9 +36,9 @@
     --z-hud-floating: 7;
     --z-overlay: 8;
     --z-surface: 10;
-    --z-popover: 16;
     --z-tool: 20;
     --z-stage: 22;
+    --z-popover: 24;
     --z-autocomplete: 26;
     --z-modal: 30;
     --z-notice: 40;

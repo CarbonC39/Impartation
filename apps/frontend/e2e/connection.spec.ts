@@ -44,7 +44,6 @@ test('a production backend can stop and restart without leaving the browser look
     expect(response.status()).toBe(200);
     await page.goto(origin);
     await page.locator('#world-list [data-world="main"]').click();
-    await page.locator('#join').click(); await page.locator('#prejoin-enter').click();
     await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
     await stop();
     await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'disconnected');

@@ -170,7 +170,23 @@
     .imp-action-bar {
       right: 10px;
       bottom: calc(20px + min(24vh, 190px));
+      width: min(250px, calc(100vw - 20px));
       max-width: calc(100vw - 20px);
+    }
+
+    .action-list {
+      flex-wrap: wrap;
+    }
+
+    .action-list button {
+      min-width: 56px;
+      min-height: 52px;
+      padding: 4px;
+    }
+
+    .action-preview {
+      width: 24px;
+      height: 36px;
     }
 
     .imp-object-feedback,

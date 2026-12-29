@@ -199,7 +199,7 @@ const lobbyVoice = mountLobbyVoice({
 });
 function refreshVoiceDevices() {
   void fillMicrophoneSelect(voiceDevice, voice?.deviceId || preferredMicrophone());
-  if (!isMapOpen()) lobbyVoice.sync();
+  if (!isMapOpen() && !spaceEnterPending && connectionState !== 'connecting' && !pendingJoinStream) lobbyVoice.sync();
 }
 navigator.mediaDevices?.addEventListener?.('devicechange', refreshVoiceDevices);
 let worldRegistry: MapCollection | undefined;
@@ -666,12 +666,36 @@ function restoreWardrobeNavigation() {
   back.dataset.back = 'login-screen';
   back.textContent = '返回大厅';
 }
-element<HTMLButtonElement>('open-wardrobe').addEventListener('click', () => {
-  if (!currentProfile) return;
+let wardrobeOpenPending = false;
+async function openLobbyWardrobe() {
+  if (!currentProfile || wardrobeOpenPending) return;
+  wardrobeOpenPending = true;
+  element('account-feedback').textContent = '';
+  const previousProfile = currentProfile;
+  try {
+    const latest = await loadProfile();
+    if (!latest) {
+      syncAccountProfile(undefined);
+      clearIdentity();
+      element('account-feedback').textContent = '登录已失效，请重新登录。';
+      return;
+    }
+    showIdentity(latest);
+    joinFeedback.textContent = latest.id === previousProfile.id
+      ? ''
+      : '当前登录账号已切换；已清除原账号未保存的造型草稿，请确认新账号资料。';
+  } catch (error) {
+    element('account-feedback').textContent = `读取账号失败：${error instanceof Error ? error.message : String(error)}`;
+    return;
+  } finally {
+    wardrobeOpenPending = false;
+  }
   lobbyVoice.stopPreview();
-  joinFeedback.textContent = '';
   restoreWardrobeNavigation();
   showScreen('avatar-screen');
+}
+element<HTMLButtonElement>('open-wardrobe').addEventListener('click', () => {
+  void openLobbyWardrobe();
 });
 function renderWelcome() {
   element('welcome-name').textContent = nameInput.value.trim() || '小访客';
@@ -787,7 +811,7 @@ function showIdentity(value: Profile) {
   } else {
     quickOutfits.syncActive();
   }
-  if (!isMapOpen()) lobbyVoice.sync();
+  if (!isMapOpen() && !spaceEnterPending && connectionState !== 'connecting' && !pendingJoinStream) lobbyVoice.sync();
 }
 function clearIdentity() {
   currentProfile = undefined;
