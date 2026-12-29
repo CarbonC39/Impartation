@@ -97,7 +97,7 @@
    "data": [
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 37, 0, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 91, 0, 0, 0, 0, 0, 33, 0, 0, 0, 0, 0, 69, 0, 0, 91, 0, 0, 35, 0, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 33, 0, 0, 0, 0, 0, 69, 0, 0, 0, 0, 0, 35, 0, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 33, 68, 0, 0, 0, 0, 85, 0, 0, 0, 0, 0, 35, 0, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 41, 0, 0, 33, 84, 0, 0, 52, 0, 70, 0, 55, 84, 53, 0, 35, 90, 74, 90, 74, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 52, 0, 0, 0, 0, 0, 0, 56, 57, 0, 0, 33, 0, 52, 0, 84, 0, 0, 0, 0, 0, 0, 0, 35, 0, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -477,6 +477,11 @@
        "name": "areaObjectId",
        "type": "object",
        "value": 30
+      },
+      {
+       "name": "visualObjectId",
+       "type": "object",
+       "value": 220
       }
      ],
      "rotation": 0,
@@ -491,6 +496,13 @@
      "id": 31,
      "name": "outside-mirror",
      "opacity": 1,
+     "properties": [
+      {
+       "name": "visualObjectId",
+       "type": "object",
+       "value": 221
+      }
+     ],
      "rotation": 0,
      "type": "wardrobe",
      "visible": true,
@@ -503,6 +515,13 @@
      "id": 32,
      "name": "private-mirror",
      "opacity": 1,
+     "properties": [
+      {
+       "name": "visualObjectId",
+       "type": "object",
+       "value": 222
+      }
+     ],
      "rotation": 0,
      "type": "wardrobe",
      "visible": true,
@@ -733,13 +752,18 @@
        "name": "resourceId",
        "type": "string",
        "value": "shared-document"
+      },
+      {
+       "name": "visualObjectId",
+       "type": "object",
+       "value": 223
       }
      ],
      "rotation": 0,
      "type": "web",
      "visible": true,
-     "width": 48,
-     "x": 288,
+     "width": 64,
+     "x": 272,
      "y": 160
     },
     {
@@ -752,6 +776,11 @@
        "name": "resourceId",
        "type": "string",
        "value": "shared-canvas"
+      },
+      {
+       "name": "visualObjectId",
+       "type": "object",
+       "value": 224
       }
      ],
      "rotation": 0,
@@ -771,12 +800,17 @@
        "name": "resourceId",
        "type": "string",
        "value": "shared-drawing"
+      },
+      {
+       "name": "visualObjectId",
+       "type": "object",
+       "value": 225
       }
      ],
      "rotation": 0,
      "type": "web",
      "visible": true,
-     "width": 64,
+     "width": 80,
      "x": 272,
      "y": 240
     },
@@ -790,12 +824,17 @@
        "name": "resourceId",
        "type": "string",
        "value": "lounge-screen"
+      },
+      {
+       "name": "visualObjectId",
+       "type": "object",
+       "value": 226
       }
      ],
      "rotation": 0,
      "type": "web",
      "visible": true,
-     "width": 48,
+     "width": 64,
      "x": 384,
      "y": 160
     }
@@ -975,10 +1014,113 @@
    "visible": true,
    "x": 0,
    "y": 0
+  },
+  {
+   "draworder": "topdown",
+   "id": 12,
+   "name": "interaction-visuals",
+   "objects": [
+    {
+     "gid": 188,
+     "height": 16,
+     "id": 220,
+     "name": "private-room-control-panel",
+     "opacity": 1,
+     "rotation": 0,
+     "type": "",
+     "visible": true,
+     "width": 16,
+     "x": 208,
+     "y": 128
+    },
+    {
+     "gid": 91,
+     "height": 16,
+     "id": 221,
+     "name": "outside-wardrobe-mirror",
+     "opacity": 1,
+     "rotation": 0,
+     "type": "",
+     "visible": true,
+     "width": 16,
+     "x": 400,
+     "y": 48
+    },
+    {
+     "gid": 91,
+     "height": 16,
+     "id": 222,
+     "name": "private-wardrobe-mirror",
+     "opacity": 1,
+     "rotation": 0,
+     "type": "",
+     "visible": true,
+     "width": 16,
+     "x": 160,
+     "y": 48
+    },
+    {
+     "gid": 156,
+     "height": 16,
+     "id": 223,
+     "name": "shared-document-clipboard",
+     "opacity": 1,
+     "rotation": 0,
+     "type": "",
+     "visible": true,
+     "width": 16,
+     "x": 272,
+     "y": 192
+    },
+    {
+     "gid": 171,
+     "height": 16,
+     "id": 224,
+     "name": "shared-canvas-whiteboard",
+     "opacity": 1,
+     "rotation": 0,
+     "type": "",
+     "visible": true,
+     "width": 16,
+     "x": 352,
+     "y": 320
+    },
+    {
+     "gid": 9,
+     "height": 16,
+     "id": 225,
+     "name": "shared-drawing-tablet",
+     "opacity": 1,
+     "rotation": 0,
+     "type": "",
+     "visible": true,
+     "width": 16,
+     "x": 336,
+     "y": 272
+    },
+    {
+     "gid": 155,
+     "height": 16,
+     "id": 226,
+     "name": "lounge-screen-display",
+     "opacity": 1,
+     "rotation": 0,
+     "type": "",
+     "visible": true,
+     "width": 16,
+     "x": 432,
+     "y": 192
+    }
+   ],
+   "opacity": 1,
+   "type": "objectgroup",
+   "visible": true,
+   "x": 0,
+   "y": 0
   }
  ],
- "nextlayerid": 12,
- "nextobjectid": 220,
+ "nextlayerid": 13,
+ "nextobjectid": 227,
  "orientation": "orthogonal",
  "properties": [
   {
