@@ -64,6 +64,7 @@ export class ProximityVoice {
     this.micButton.title = micLabel;
     this.disconnectButton.hidden = !enabled;
     const extras = `${this.muted ? ' · 麦克风已关' : ''}${this.voiceGain <= 0 ? ' · 声音已关' : ''}`;
+    this.status.dataset.voiceState = this.error ? 'error' : enabled ? 'active' : 'off';
     this.status.textContent = this.error ? `语音错误：${this.error}` : enabled ?
       `语音已开启${extras} · 附近 ${this.peers.size} 人` : '语音已关闭';
   }
@@ -95,6 +96,7 @@ export class ProximityVoice {
     if (capabilityError) { options.stream?.getTracks().forEach(track => track.stop()); this.error = capabilityError; this.render(); return; }
     const generation = ++this.generation;
     this.error = '';
+    this.status.dataset.voiceState = 'connecting';
     this.status.textContent = '正在请求麦克风…';
     this.micButton.disabled = true;
     let captured: MediaStream | undefined = options.stream;

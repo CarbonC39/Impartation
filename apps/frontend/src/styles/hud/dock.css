@@ -1,0 +1,300 @@
+@layer layout {
+  /* Bottom-Center compact Voice-Only 2-button pill (single outer capsule, zero inner borders) */
+  .map-dock,
+  .imp-voice-pill {
+    position: absolute;
+    z-index: var(--z-hud);
+    left: 50%;
+    bottom: var(--space-5);
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--hud-glass);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow-control);
+  }
+
+  .map-dock .icon-button,
+  .imp-voice-pill .icon-button {
+    width: 42px;
+    min-width: 42px;
+    min-height: 42px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--ink);
+    box-shadow: none;
+  }
+
+  .map-dock .icon-button:hover:not(:disabled),
+  .imp-voice-pill .icon-button:hover:not(:disabled) {
+    background: var(--tint);
+    box-shadow: none;
+    transform: none;
+  }
+
+  .map-dock .icon-button:active:not(:disabled),
+  .imp-voice-pill .icon-button:active:not(:disabled) {
+    transform: none;
+    box-shadow: none;
+  }
+
+  .map-dock .state-icon svg,
+  .imp-voice-pill .state-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* Active open microphone stands out clearly with tertiary green/teal */
+  .imp-voice-pill .imp-voice-mic[aria-pressed="true"],
+  .imp-voice-pill .imp-voice-mic[aria-pressed="true"]:hover:not(:disabled),
+  .map-dock .state-icon:last-child[aria-pressed="true"],
+  .map-dock .state-icon:last-child[aria-pressed="true"]:hover:not(:disabled) {
+    background: var(--tertiary);
+    color: var(--tertiary-ink);
+    border: 0;
+  }
+
+  /* Muted speaker uses gentle secondary cue */
+  .imp-voice-pill .imp-sound-toggle[aria-pressed="false"],
+  .imp-voice-pill .imp-sound-toggle[aria-pressed="false"]:hover:not(:disabled),
+  .map-dock .state-icon:first-child[aria-pressed="false"],
+  .map-dock .state-icon:first-child[aria-pressed="false"]:hover:not(:disabled) {
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+    border: 0;
+  }
+
+  /* Right-click / long-press Quick Volume & Quick Mic Popovers */
+  .imp-voice-popover {
+    position: fixed;
+    z-index: var(--z-popover);
+    width: min(272px, calc(100vw - 24px));
+    padding: var(--space-3) var(--space-4);
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-window);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .imp-voice-popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .imp-voice-popover-head strong {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+
+  .imp-voice-popover-sliders {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .imp-voice-slider-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .imp-voice-popover-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    max-height: 220px;
+    overflow-y: auto;
+  }
+
+  .imp-voice-device-item {
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+    justify-content: space-between;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .imp-voice-device-item span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .imp-voice-device-item:hover:not(:disabled) {
+    transform: none;
+    background: var(--tint);
+    box-shadow: none;
+  }
+
+  .imp-voice-device-item:active:not(:disabled) {
+    transform: none;
+    box-shadow: none;
+  }
+
+  .imp-voice-device-item[aria-checked="true"] {
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+    font-weight: 700;
+  }
+
+  .imp-voice-popover-actions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: var(--border-control) dashed var(--line-soft);
+  }
+
+  .imp-voice-popover-actions button {
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  /* [E] World interaction prompt pill inline at rightmost end of Top-Left HUD row */
+  .world-prompts {
+    position: static;
+    transform: none;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .world-prompts:not(:has(button:not([hidden]))) {
+    display: none;
+  }
+
+  .world-prompts button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 34px;
+    min-height: 34px;
+    padding: 4px 12px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--hud-glass);
+    backdrop-filter: blur(8px);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.2;
+    box-shadow: var(--shadow-sm);
+    white-space: nowrap;
+    animation: imp-caption-in 140ms ease-out;
+  }
+
+  .world-prompts button:hover:not(:disabled) {
+    transform: translateY(-2px);
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+  }
+
+  .world-prompts button:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  .world-prompts button kbd {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: var(--radius-xs);
+    background: var(--secondary);
+    color: var(--secondary-ink);
+    border-color: var(--line);
+    box-shadow: none;
+  }
+
+  .imp-caption-cycle {
+    padding-inline: 10px;
+    font-family: var(--pixel);
+    background: var(--tint);
+  }
+
+  /* World-anchored whisper badge */
+  .world-whisper,
+  .world-overlay > span[role="status"] {
+    white-space: nowrap;
+    padding: 5px 12px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.25;
+    animation: imp-whisper-in 140ms ease-out;
+  }
+
+  @keyframes imp-caption-in {
+    from {
+      opacity: 0;
+      transform: translateY(-5px);
+    }
+  }
+
+  @keyframes imp-whisper-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @media (max-width: 700px) {
+    .map-dock,
+    .imp-voice-pill {
+      left: auto;
+      right: 10px;
+      bottom: auto;
+      top: 50px;
+      transform: none;
+      gap: 2px;
+      padding: 3px;
+    }
+
+    .map-dock .icon-button,
+    .imp-voice-pill .icon-button {
+      width: 34px;
+      min-width: 34px;
+      min-height: 34px;
+    }
+
+    .map-dock .state-icon svg,
+    .imp-voice-pill .state-icon svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    body.zen-mode .map-dock,
+    body.zen-mode .imp-voice-pill {
+      left: 50%;
+      right: auto;
+      top: auto;
+      bottom: 14px;
+      transform: translateX(-50%);
+    }
+  }
+}

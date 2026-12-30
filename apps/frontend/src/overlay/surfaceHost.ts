@@ -1,4 +1,5 @@
 import type { Point, Rect, Zone } from '@impartation/shared';
+import { createIcon } from '../ui/icons.js';
 import type { ModalControls, ModalOpenOptions } from './modalHost';
 
 export type SurfaceOpenOptions = ModalOpenOptions & {
@@ -59,13 +60,13 @@ export class SurfaceHost {
     const close = doc.createElement('button');
     close.type = 'button';
     close.className = 'interaction-surface-close';
-    close.textContent = '×';
+    close.append(createIcon('x', 'imp-icon-sm'));
     close.setAttribute('aria-label', '关闭');
     header.append(title, subtitle, close);
 
     const grip = doc.createElement('span');
     grip.className = 'interaction-surface-grip';
-    grip.textContent = '⠿';
+    grip.append(createIcon('grip', 'imp-icon-sm'));
     grip.setAttribute('aria-hidden', 'true');
 
     const body = doc.createElement('div');
@@ -118,13 +119,19 @@ export class SurfaceHost {
     if (!anchor) return;
     const { clientWidth, clientHeight } = this.host.ownerDocument.documentElement;
     const safeTop = this.topbar.getBoundingClientRect().bottom + 8;
-    const safeBottom = clientHeight - 12;
+    const preferredSafeBottom = clientHeight - 84;
+    const fallbackSafeBottom = clientHeight - 12;
     const safeLeft = 12;
     const safeRight = clientWidth - 12;
     const { offsetWidth: width, offsetHeight: height } = record.element;
     const spaceAbove = anchor.top - CARET_GAP - safeTop;
-    const spaceBelow = safeBottom - anchor.bottom - CARET_GAP;
-    if (anchor.centerX < safeLeft || anchor.centerX > safeRight || anchor.bottom < safeTop || anchor.top > safeBottom ||
+    const preferredSpaceBelow = preferredSafeBottom - anchor.bottom - CARET_GAP;
+    const fallbackSpaceBelow = fallbackSafeBottom - anchor.bottom - CARET_GAP;
+    const spaceBelow =
+      spaceAbove < height && preferredSpaceBelow < height && fallbackSpaceBelow >= height
+        ? fallbackSpaceBelow
+        : preferredSpaceBelow;
+    if (anchor.centerX < safeLeft || anchor.centerX > safeRight || anchor.bottom < safeTop || anchor.top > fallbackSafeBottom ||
         (spaceAbove < height && spaceBelow < height)) {
       this.close();
       return;

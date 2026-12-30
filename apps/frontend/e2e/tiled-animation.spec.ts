@@ -134,10 +134,6 @@ async function enter(page: Page, canvasOnly: boolean) {
   await expect(page.locator('#account-status')).toContainText(`@${account.username}`);
   await captureScene(page);
   await page.locator('#world-list [data-world="main"]').click();
-  await expect(page.locator('#avatar-screen')).toBeVisible();
-  await page.locator('#name').fill('TileAnimation');
-  await page.locator('#join').click();
-  await page.locator('#prejoin-enter').click();
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
   await expect(page.locator('#game canvas')).toBeVisible();
   await page.waitForFunction(() => Boolean((window as RenderingWindow).sceneUnderTest));
@@ -482,6 +478,13 @@ test('one E press opens an anchored bubble that tracks the camera and detaches w
 
   await moveCamera(page, 0, -140, 1);
   await page.locator('#settings-toggle').click();
+  await expect(page.locator('#settings-panel')).toBeVisible();
+  await expect(page.locator('#settings-panel')).toHaveAttribute('open', '');
+  await page.keyboard.press('e');
+  await waitForFrames();
+  await expect(board).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#settings-panel')).toBeHidden();
   await canvas.focus();
   await page.keyboard.down('e');
   await expectAnchored(page, board, 'above', anchor);
@@ -489,7 +492,6 @@ test('one E press opens an anchored bubble that tracks the camera and detaches w
   await waitForFrames();
   await page.keyboard.up('e');
   await expect(board).toBeVisible();
-  await expect(page.locator('#settings-panel')).toBeHidden();
 
   const initial = (await board.boundingBox())!;
   await moveCamera(page, -80, -80);

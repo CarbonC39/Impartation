@@ -21,6 +21,7 @@ npm run dev
 | 命令 | 用途 |
 | --- | --- |
 | `npm run check` | 类型检查、Node 测试和生产构建 |
+| `npm run check:css` | 静态校验前端 `@layer` 样式令牌、选择器、渐变与层级规则 |
 | `npm run validate:world -- --world <目录>` | 静态校验世界目录、地图、BGM、表情包与插件配置（不执行插件代码） |
 | `npm run test:e2e` | Chromium 浏览器测试 |
 | `npm run check:all` | 执行 `check` 与 `test:e2e` |
@@ -44,6 +45,7 @@ npm run dev
 | [托管指南](docs/hosting.md) | 统一世界目录（`WORLD_DIR`）、Space、地图 BGM、Docker 与排查 |
 | [插件与世界扩展](docs/plugins.md) | 外置 TS 插件、示范插件（投票/点唱机）与自定义表情包 |
 | [架构](docs/architecture.md) | 模块、状态归属和功能边界 |
+| [前端维护规范（EN）](docs/frontend.md) | `@layer` 样式令牌、外部 `custom.css` 覆写、弹窗与 HUD 约定、图标规范 |
 | [账号与权限](docs/account-system.md) | 注册、session、造型保存和管理员操作 |
 | [地图制作](docs/tiled.md) | 制图与地图验证契约 |
 | [集成说明](docs/integrations.md) | 内置互动与外部服务边界 |

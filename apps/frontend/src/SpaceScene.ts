@@ -9,6 +9,7 @@ import { tiledLayerLayout } from './tiledLayerLayout';
 import { YSortedTiles } from './ySortedTiles';
 import { claimedSelector, createTargets, isZoneVisualAvailable, pointerCandidate, variantVisualKey, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
 import { isEditableTarget } from './overlay/inputRouter';
+import { getThemeColors, onThemeChange } from './theme';
 
 type PlayerVisual = { sprite: Phaser.GameObjects.Sprite; cameraAnchor: Phaser.GameObjects.Zone; layers: Phaser.GameObjects.Sprite[]; attachment: Phaser.GameObjects.Sprite; status: CharacterStatus;
   groundX: number; groundY: number; animation: string; elapsed: number };
@@ -39,6 +40,10 @@ export type SceneHooks = {
   speaking(sessionId: string): boolean;
   /** Optional external keyboard input gate; falls back to inline DOM focus/map-open check when omitted. */
   canReceiveKeyboardInput?(): boolean;
+  /** Real Phaser loader progress updates in the range 0..1. */
+  onLoadProgress?(progress: number): void;
+  /** Invoked once the map, layers, and camera are fully set up at the end of create(). */
+  onSceneCreated?(): void;
   /** Invoked after camera/player visual positions sync so DOM overlays can track world anchors with zero lag. */
   onRenderSync?(
     camera: Phaser.Cameras.Scene2D.Camera,
@@ -105,6 +110,15 @@ export class SpaceScene extends Phaser.Scene {
     this.bubbles.delete(sessionId);
   }
   preload() {
+    const onProgress = (value: number) => this.hooks.onLoadProgress?.(value);
+    this.load.on('progress', onProgress);
+    const cleanupProgress = () => this.load.off('progress', onProgress);
+    this.load.once('complete', () => {
+      cleanupProgress();
+      this.hooks.onLoadProgress?.(1);
+    });
+    this.events.once('shutdown', cleanupProgress);
+    this.events.once('destroy', cleanupProgress);
     this.cache.tilemap.add('world', { format: Phaser.Tilemaps.Formats.TILED_JSON, data: this.renderMap });
     for (const [index, tileset] of this.renderMap.tilesets.entries()) {
       if (tileset.image) this.load.image(`tiles-${index}`, tileset.image);
@@ -119,6 +133,12 @@ export class SpaceScene extends Phaser.Scene {
   }
   create() {
     this.tornDown = false;
+    const syncThemeBackground = () => {
+      if (this.tornDown || !this.cameras?.main) return;
+      this.cameras.main.setBackgroundColor(getThemeColors().mapBg);
+    };
+    const unsubscribeTheme = onThemeChange(syncThemeBackground);
+    syncThemeBackground();
     prepareStatusTextures(this);
     const map = this.make.tilemap({ key: 'world' });
     const layouts = tiledLayerLayout(this.renderMap.layers, map.tileWidth, map.tileHeight);
@@ -294,9 +314,11 @@ export class SpaceScene extends Phaser.Scene {
       canvas.style.cursor = '';
       window.removeEventListener('blur', stop);
       document.removeEventListener('visibilitychange', visibility);
+      unsubscribeTheme();
     };
     this.events.once('shutdown', teardown);
     this.events.once('destroy', teardown);
+    this.hooks.onSceneCreated?.();
   }
   getCamera(): Phaser.Cameras.Scene2D.Camera | undefined {
     if (this.tornDown) return undefined;

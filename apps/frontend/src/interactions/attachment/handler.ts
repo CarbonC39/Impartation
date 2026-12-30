@@ -1,7 +1,18 @@
 import type { Room } from '@colyseus/sdk';
 import { ATTACHMENTS, type AttachmentId, type SpaceProtocol, type Zone } from '@impartation/shared';
+import { createIcon, type IconName } from '../../ui/icons';
 import type { InteractionHandler } from '../dispatcher';
 import { animateIconIn, animateIconOut, animateEntryLayout } from '../entryMotion';
+
+const ATTACHMENT_ICONS: Record<AttachmentId, IconName> = {
+  punch: 'cupSoda',
+  cookie: 'cookie',
+  grape: 'grape',
+  guava: 'citrus',
+  cheese: 'cakeSlice',
+  ham: 'ham',
+  'party-crown': 'crown',
+};
 
 export interface AttachmentFeedback {
   confirm(zone: Zone): void;
@@ -50,10 +61,13 @@ export class AttachmentInteraction implements InteractionHandler {
       if (this.exit) this.exit.onfinish = hide; else hide();
     }
     if (asset && this.currentAsset !== player?.attachmentId) {
-      const icon = document.createElement('img');
-      icon.src = asset.path;
-      icon.alt = '';
-      this.clear.replaceChildren(icon);
+      const iconName: IconName = ATTACHMENT_ICONS[player?.attachmentId as AttachmentId] ?? 'sparkle';
+      const icon = createIcon(iconName, 'imp-icon-sm imp-attachment-icon');
+      const label = document.createElement('span');
+      label.className = 'imp-attachment-label';
+      label.textContent = asset.name;
+      const close = createIcon('x', 'imp-icon-xs imp-attachment-close');
+      this.clear.replaceChildren(icon, label, close);
       this.clear.title = `当前附着：${asset.name}；清除`;
       this.clear.setAttribute('aria-label', `当前附着：${asset.name}；清除`);
       this.currentAsset = player?.attachmentId ?? '';

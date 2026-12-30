@@ -28,20 +28,39 @@ async function signInFresh(page: Page, displayName: string): Promise<TestAccount
   return account;
 }
 
+async function openSettingsTab(
+  page: Page,
+  tab: 'theme' | 'display' | 'audio' | 'alerts',
+  source: 'map' | 'lobby' = 'map',
+) {
+  await page.locator(source === 'lobby' ? '#lobby-settings' : '#settings-toggle').click();
+  await expect(page.locator('#settings-panel')).toHaveAttribute('open', '');
+  await page.locator(`#settings-panel button[role="tab"][data-settings-tab="${tab}"]`).click();
+  await expect(page.locator(`#settings-panel [data-settings-panel="${tab}"]`)).toBeVisible();
+}
+
+async function closeSettings(page: Page) {
+  await page.locator('#settings-close').click();
+  await expect(page.locator('#settings-panel')).toBeHidden();
+}
+
 async function enter(page: Page, name: string, outfit = 'mint', prepare?: () => Promise<void>): Promise<TestAccount> {
   const account = await signInFresh(page, name);
   await prepare?.();
-  await openAvatarScreen(page);
-  await page.locator('#name').fill(name);
-  if (outfit === 'amber') {
-    await page.locator('[data-appearance-category="hair"]').click();
-    await page.locator('#appearance-choices [data-appearance-item="hair2"]').click();
-  } else if (outfit === 'violet') {
-    await page.locator('[data-appearance-category="top"]').click();
-    await page.locator('#appearance-choices [data-appearance-item="shirt"]').click();
+  if (outfit !== 'mint') {
+    await openAvatarScreen(page);
+    await page.locator('#name').fill(name);
+    if (outfit === 'amber') {
+      await page.locator('[data-appearance-category="hair"]').click();
+      await page.locator('#appearance-choices [data-appearance-item="hair2"]').click();
+    } else if (outfit === 'violet') {
+      await page.locator('[data-appearance-category="top"]').click();
+      await page.locator('#appearance-choices [data-appearance-item="shirt"]').click();
+    }
+    await page.locator('#join').click();
+    await expect(page.locator('#login-screen')).toBeVisible();
   }
-  await page.locator('#join').click();
-  await page.locator('#prejoin-enter').click();
+  await page.locator('#world-list [data-world="main"]').click();
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
   await expect(page.locator('#game canvas')).toBeVisible();
   return account;
@@ -88,7 +107,7 @@ test('registration and sign-in create a session and clear credential fields afte
   await expect(page.locator('#sign-in-form [name="password"]')).toHaveValue('');
 });
 
-test('choosing a world refreshes remote appearance while preserving only edited wardrobe layers', async ({ page, browser }) => {
+test('opening the wardrobe refreshes remote appearance and saving preserves only edited layers', async ({ page, browser }) => {
   const account = await signInFresh(page, 'E2EAppearanceSync');
   const secondDevice = await browser.newPage();
   try {
@@ -104,14 +123,12 @@ test('choosing a world refreshes remote appearance while preserving only edited 
       data: { name: 'E2EAppearanceSync', avatar: 'mint', appearance: remoteAppearance },
     });
     expect(updated.status()).toBe(200);
-    await page.locator('#world-list [data-world="main"]').click();
-    await expect(page.locator('#avatar-screen')).toBeVisible();
+    await openAvatarScreen(page);
     await page.locator('[data-appearance-category="top"]').click();
     await expect(page.locator('#appearance-choices [data-appearance-item="shirt"]')).toHaveAttribute('aria-pressed', 'true');
 
     await page.locator('[data-appearance-category="hair"]').click();
     await page.locator('#appearance-choices [data-appearance-item="hair2"]').click();
-    await page.locator('#avatar-screen [data-back="login-screen"]').click();
     const latestAppearance = structuredClone(DEFAULT_APPEARANCE);
     latestAppearance.top.assetId = 'suit';
     latestAppearance.hair.assetId = 'hair3';
@@ -120,8 +137,9 @@ test('choosing a world refreshes remote appearance while preserving only edited 
     });
     expect(latestUpdate.status()).toBe(200);
 
-    await page.locator('#world-list [data-world="main"]').click();
-    await expect(page.locator('#avatar-screen')).toBeVisible();
+    await page.locator('#join').click();
+    await expect(page.locator('#login-screen')).toBeVisible();
+    await openAvatarScreen(page);
     await page.locator('[data-appearance-category="hair"]').click();
     await expect(page.locator('#appearance-choices [data-appearance-item="hair2"]')).toHaveAttribute('aria-pressed', 'true');
     await page.locator('[data-appearance-category="top"]').click();
@@ -134,7 +152,6 @@ test('a second tab switching the shared session cannot receive another account t
   await openAvatarScreen(page);
   await page.locator('[data-appearance-category="hair"]').click();
   await page.locator('#appearance-choices [data-appearance-item="hair2"]').click();
-  await page.locator('#avatar-screen [data-back="login-screen"]').click();
 
   const second = await page.context().newPage();
   try {
@@ -145,8 +162,9 @@ test('a second tab switching the shared session cannot receive another account t
     });
     expect(response.status()).toBe(200);
     await expect.poll(async () => (await page.request.get(new URL('/api/me', test.info().project.use.baseURL!).toString())).status()).toBe(200);
-    await page.locator('#world-list [data-world="main"]').click();
+    await page.locator('#join').click();
     await expect(page.locator('#avatar-screen')).toBeVisible();
+    await expect(page.locator('#join-feedback')).toContainText('登录账号已切换');
     await expect(page.locator('#name')).toHaveValue('E2ESecondTab');
     await page.locator('[data-appearance-category="hair"]').click();
     await expect(page.locator(`#appearance-choices [data-appearance-item="${DEFAULT_APPEARANCE.hair.assetId}"]`)).toHaveAttribute('aria-pressed', 'true');
@@ -162,7 +180,9 @@ test('a display name edited in the wardrobe is saved when entering a world', asy
   await openAvatarScreen(page);
   await page.locator('#name').fill('衣橱里改的名字');
   await page.locator('#join').click();
-  await page.locator('#prejoin-enter').click();
+  await expect(page.locator('#login-screen')).toBeVisible();
+  await expect(page.locator('#welcome-name')).toHaveText('衣橱里改的名字');
+  await page.locator('#world-list [data-world="main"]').click();
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
   const response = await page.request.get(new URL('/api/me', test.info().project.use.baseURL!).toString());
   const profile = await response.json() as { displayName: string; name: string };
@@ -191,10 +211,11 @@ test('voice requests microphone only after opt-in and clears controls on leave',
   await page.locator('#voice-mic').click();
   await expect(page.locator('#voice-status')).not.toContainText('麦克风已关');
   expect(await page.evaluate(() => (window as Window & { voiceCaptureCalls?: number }).voiceCaptureCalls)).toBe(1);
-  await page.locator('#settings-toggle').click();
+  await openSettingsTab(page, 'audio');
   await page.locator('#voice-disconnect').click();
   await expect(page.locator('#voice-status')).toContainText('语音已关闭');
   await expect(page.locator('#voice-disconnect')).toBeHidden();
+  await closeSettings(page);
   await page.locator('#voice-mic').click();
   await expect(page.locator('#voice-status')).toContainText('语音已开启');
   await page.locator('#leave').click();
@@ -269,10 +290,12 @@ test('two nearby opted-in browsers exchange WebRTC audio and stop on peer leave'
     await expect.poll(() => aliceCredentialRequests).toBeGreaterThanOrEqual(1);
     await expect.poll(() => bobCredentialRequests).toBeGreaterThanOrEqual(1);
     await page.waitForTimeout(300);
-    await page.locator('#settings-toggle').click();
+    await openSettingsTab(page, 'audio');
     await page.locator('#voice-disconnect').click();
-    await bob.locator('#settings-toggle').click();
+    await closeSettings(page);
+    await openSettingsTab(bob, 'audio');
     await bob.locator('#voice-disconnect').click();
+    await closeSettings(bob);
     await page.locator('#voice-mic').click();
     await bob.locator('#voice-mic').click();
     await expect(page.locator('#voice-status')).toContainText('附近 1 人', { timeout: 10000 });
@@ -406,7 +429,7 @@ function privateAreaMaskState(page: Page) {
   });
 }
 
-test('pre-join check opens the microphone once, enters muted, and shows a mic over the speaking character', async ({ page }) => {
+test('lobby voice readiness opens the microphone once, enters muted, and shows a mic over the speaking character', async ({ page }) => {
   test.setTimeout(60000);
   await page.addInitScript(() => {
     const typedWindow = window as Window & { voiceCaptureCalls?: number };
@@ -425,17 +448,18 @@ test('pre-join check opens the microphone once, enters muted, and shows a mic ov
   const captures = () => page.evaluate(() => (window as Window & { voiceCaptureCalls?: number }).voiceCaptureCalls);
   await signInFresh(page, 'VoicePrejoin');
   await captureRenderedScene(page);
-  await openAvatarScreen(page);
-  await page.locator('#name').fill('VoicePrejoin');
-  await page.locator('#join').click();
-  await expect(page.locator('#prejoin-dialog')).toBeVisible();
+  await expect(page.locator('#lobby-voice')).toBeVisible();
+  expect(await captures()).toBe(0);
+  await page.locator('#lobby-voice > summary').click();
+  await expect(page.locator('#prejoin-mic')).toBeVisible();
   expect(await captures()).toBe(0);
   await page.locator('#prejoin-mic').click();
   await expect(page.locator('#prejoin-mic-options')).toBeVisible();
   await expect(page.locator('#prejoin-status')).toContainText('麦克风正常');
   await expect(page.locator('#prejoin-device option')).not.toHaveCount(0);
   await page.locator('#prejoin-muted').check();
-  await page.locator('#prejoin-enter').click();
+  await expect(page.locator('#lobby-voice-summary')).toHaveText('开麦 · 初始静音');
+  await page.locator('#world-list [data-world="main"]').click();
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
   await expect(page.locator('#voice-status')).toContainText('语音已开启 · 麦克风已关');
   expect(await captures()).toBe(1);
@@ -452,15 +476,18 @@ test('pre-join check opens the microphone once, enters muted, and shows a mic ov
   await expect(page.locator('#voice-status')).toContainText('语音已关闭');
 });
 
-test('pre-join check without the microphone enters with voice off and can go back', async ({ page }) => {
+test('lobby voice readiness without the microphone enters directly with voice off and returns cleanly on leave', async ({ page }) => {
   await signInFresh(page, 'VoicePrejoinCancel');
-  await openAvatarScreen(page);
-  await page.locator('#join').click();
+  await page.locator('#lobby-voice > summary').click();
   await expect(page.locator('#prejoin-mic')).toHaveAttribute('aria-checked', 'false');
   await expect(page.locator('#prejoin-mic-options')).toBeHidden();
-  await page.locator('#prejoin-cancel').click();
-  await expect(page.locator('#prejoin-dialog')).toBeHidden();
-  await expect(page.locator('#avatar-screen')).toBeVisible();
+  await expect(page.locator('#lobby-voice-summary')).toHaveText('不开麦进入');
+  await page.locator('#world-list [data-world="main"]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
+  await expect(page.locator('#voice-status')).toContainText('语音已关闭');
+  await expect(page.locator('#voice-mic')).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#leave').click();
+  await expect(page.locator('#login-screen')).toBeVisible();
 });
 
 test('camera zoom defaults to map tiles and settings apply integer zoom', async ({ page }, testInfo) => {
@@ -493,7 +520,8 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
     return {
       zoom, frame: Number(sprite.frame.name),
       objectImages: scene.children.list.filter(child => child.type === 'Image' &&
-        !child.name.startsWith('__ySort_') && !child.name.startsWith('__attachment_') && !child.name.startsWith('zone:')).length,
+        !child.name.startsWith('__ySort_') && !child.name.startsWith('__attachment_') && !child.name.startsWith('zone:') &&
+        !child.name.startsWith('badge:')).length,
       zoneImages: scene.children.list.filter(child => child.type === 'Image' && child.name.startsWith('zone:')).length,
       targetImages: scene.children.list.filter(child => child.type === 'Image' && (child as Phaser.GameObjects.Image).frame.name === 'world-variant-8').length,
       origin: [sprite.originX, sprite.originY],
@@ -512,7 +540,7 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
   const avatar = avatars.mint;
   const cameraZoom = 3;
   expect(initial.zoom).toBe(cameraZoom);
-  await page.locator('#settings-toggle').click();
+  await openSettingsTab(page, 'display');
   await expect(page.locator('#camera-zoom-auto')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#camera-zoom')).toHaveValue('3');
   await expect(page.locator('#camera-zoom-value')).toHaveText('自动 · 3x');
@@ -535,7 +563,7 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
   await expect.poll(async () => (await renderState())?.screenSize).toEqual([avatar.frameWidth * 5, avatar.frameHeight * 5]);
   await page.locator('#camera-zoom-auto').click();
   await expect.poll(async () => (await renderState())?.zoom).toBe(cameraZoom);
-  await page.locator('#settings-toggle').click();
+  await closeSettings(page);
   await page.locator('#game canvas').focus();
   await page.keyboard.down('d');
   try {
@@ -552,11 +580,13 @@ test('camera zoom defaults to map tiles and settings apply integer zoom', async 
 
 test('map zoom choice persists across visits', async ({ page }) => {
   await enter(page, 'ZoomPreference');
-  await page.locator('#settings-toggle').click();
+  await openSettingsTab(page, 'display');
   await page.locator('#camera-zoom').fill('6');
   await page.reload();
-  await expect(page.locator('#camera-zoom')).toHaveValue('6');
   await expect(page.locator('#account-status')).toContainText('@');
+  await openSettingsTab(page, 'display', 'lobby');
+  await expect(page.locator('#camera-zoom')).toHaveValue('6');
+  await closeSettings(page);
   await captureRenderedScene(page);
   await joinSavedProfile(page);
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected', { timeout: 7_000 });
@@ -572,7 +602,7 @@ test('pagehide releases the current room and bfcache restore allows rejoining', 
     await expect(page.locator('#game canvas')).toHaveCount(0);
     await expect.poll(() => observer.state.players.has(sessionId)).toBe(false);
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
-    await expect(page.locator('#avatar-screen')).toBeVisible();
+    await expect(page.locator('#login-screen')).toBeVisible();
     await joinSavedProfile(page);
     const rejoinedSessionId = await sessionOf(page);
     expect(rejoinedSessionId).not.toBe(sessionId);
@@ -582,7 +612,6 @@ test('pagehide releases the current room and bfcache restore allows rejoining', 
 
 test('a room that resolves after pagehide is released instead of replacing the restored page', async ({ page }) => {
   await signInFresh(page, 'PendingJoinPagehide');
-  await openAvatarScreen(page);
   let releaseMatchmake!: () => void;
   let signalMatchmake!: () => void;
   let signalSocketClose!: () => void;
@@ -598,18 +627,17 @@ test('a room that resolves after pagehide is released instead of replacing the r
     await route.fulfill({ response });
   });
   try {
-    await page.locator('#join').click();
-    await page.locator('#prejoin-enter').click();
+    await page.locator('#world-list [data-world="main"]').click();
     await requested;
     await page.evaluate(() => {
       window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
       window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     });
-    await expect(page.locator('#avatar-screen')).toBeVisible();
+    await expect(page.locator('#login-screen')).toBeVisible();
     releaseMatchmake();
     await socketClosed;
     await expect(page.locator('#game canvas')).toHaveCount(0);
-    await expect(page.locator('#avatar-screen')).toBeVisible();
+    await expect(page.locator('#login-screen')).toBeVisible();
     await joinSavedProfile(page);
     await page.unroute(matchmakeRoute);
   } finally {
@@ -631,11 +659,10 @@ test('pagehide during SDK reconnection retires pending attempts before a fresh j
       window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
       window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     });
-    await expect(page.locator('#avatar-screen')).toBeVisible();
+    await expect(page.locator('#login-screen')).toBeVisible();
     await expect(page.locator('#connection-notice')).toBeHidden();
     await expect.poll(() => observer.state.players.has(previous), { timeout: 10_000 }).toBe(false);
-    await page.locator('#join').click(); await page.locator('#prejoin-enter').click();
-    await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
+    await joinSavedProfile(page);
     expect(await sessionOf(page)).not.toBe(previous);
     await page.waitForTimeout(600);
     await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
@@ -644,7 +671,6 @@ test('pagehide during SDK reconnection retires pending attempts before a fresh j
 
 test('closing the queue dialog cancels its ticket and returns to Space selection', async ({ page }) => {
   await signInFresh(page, 'QueueCancel');
-  await openAvatarScreen(page);
   const ticket = '11111111-1111-4111-8111-111111111111';
   let cancelled = 0;
   let matchmade = false;
@@ -654,8 +680,7 @@ test('closing the queue dialog cancels its ticket and returns to Space selection
     return route.fulfill({ json: { ticket, ahead: 2, ready: false } });
   });
   await page.route('**/matchmake/joinOrCreate/space', route => { matchmade = true; return route.continue(); });
-  await page.locator('#join').click();
-  await page.locator('#prejoin-enter').click();
+  await page.locator('#world-list [data-world="main"]').click();
   await expect(page.locator('#space-queue-panel')).toBeVisible();
   await expect(page.locator('#space-queue-panel')).toHaveAttribute('open', '');
   await expect(page.locator('#space-queue-status')).toHaveText('前面还有 2 人');
@@ -664,9 +689,7 @@ test('closing the queue dialog cancels its ticket and returns to Space selection
   await expect(page.locator('#login-screen')).toBeVisible();
   await expect(page.locator('#world-list')).toBeVisible();
   await expect.poll(() => cancelled).toBe(1);
-  await openAvatarScreen(page);
-  await page.locator('#join').click();
-  await page.locator('#prejoin-enter').click();
+  await page.locator('#world-list [data-world="main"]').click();
   await expect(page.locator('#space-queue-panel')).toHaveAttribute('open', '');
   await page.keyboard.press('Escape');
   await expect(page.locator('#login-screen')).toBeVisible();
@@ -724,11 +747,12 @@ test('chat alerts cover hidden tabs and unfocused windows but skip focused windo
   const sender = await browser.newPage();
   try {
     await enter(sender, 'AlertSender');
-    await page.locator('#settings-toggle').click();
+    await openSettingsTab(page, 'alerts');
     await page.locator('#chat-notification-switch').click();
     await expect(page.locator('#chat-notification-switch')).toHaveAttribute('aria-checked', 'true');
     await page.locator('#chat-sound-alert-switch').click();
     await expect(page.locator('#chat-sound-alert-switch')).toHaveAttribute('aria-checked', 'true');
+    await closeSettings(page);
     await page.evaluate(() => { (window as unknown as { __chatAlertTest: { hidden: boolean } }).__chatAlertTest.hidden = true; });
     await sender.locator('#message').fill('后台新消息');
     await sender.locator('#send').click();
@@ -908,15 +932,13 @@ test('in-place walk and jump actions preserve ground position, animate locally, 
 
 async function openAvatarScreen(page: Page) {
   if (await page.locator('#login-screen').isVisible()) {
-    await page.locator('#world-list [data-world="main"]').click();
+    await page.locator('#open-wardrobe').click();
   }
   await expect(page.locator('#avatar-screen')).toBeVisible();
 }
 
 async function joinSavedProfile(page: Page) {
-  await openAvatarScreen(page);
-  await page.locator('#join').click();
-  await page.locator('#prejoin-enter').click();
+  await page.locator('#world-list [data-world="main"]').click();
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
   await expect(page.locator('#game canvas')).toBeVisible();
 }
@@ -1215,9 +1237,15 @@ test('mobile seat activation renders the character and releases occupancy when w
   try {
     await expect.poll(() => player()?.name).toBe('E2ESeat');
     await expect(button).toBeEnabled();
+    await expect(page.locator('#action-list [data-key="E"]')).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await canvas.scrollIntoViewIfNeeded();
     await canvas.focus();
+    // Pressing E with no highlighted target must not sit on the floor.
+    await expect(page.locator('#world-caption')).toBeHidden();
+    await page.keyboard.press('e');
+    await page.waitForTimeout(200);
+    expect(player().action).toBe('none');
     await page.keyboard.down('d');
     try {
       await expect.poll(async () => {
@@ -1338,9 +1366,10 @@ test('two browser guests render their avatars and exchange plain-text chat throu
     await expect(page.locator('#messages')).toContainText('E2EBob：折叠时');
 
     // Turning off "let others see I'm typing" stops sending the hint.
-    await page.locator('#settings-toggle').click();
+    await openSettingsTab(page, 'display');
     await page.locator('#typing-switch').click();
     await expect(page.locator('#typing-switch')).toHaveAttribute('aria-checked', 'false');
+    await closeSettings(page);
     await page.locator('#message').pressSequentially('悄悄打字');
     await bob.waitForTimeout(800);
     expect(await aliceTyping()).toBe(false);
@@ -1458,8 +1487,9 @@ test('chat box drags by its heading, resizes from its corner, and keeps the layo
   const restored = (await card.boundingBox())!;
   expect(Math.round(restored.x)).toBe(Math.round(resized.x));
   expect(Math.round(restored.width)).toBe(Math.round(resized.width));
-  await page.locator('#settings-toggle').click();
+  await openSettingsTab(page, 'display');
   await page.locator('#chat-reset').click();
+  await closeSettings(page);
   expect(Math.round((await card.boundingBox())!.x)).toBe(Math.round(before.x));
 });
 
@@ -1564,7 +1594,7 @@ test.describe('touch device', () => {
     await joinSavedProfile(page);
     const restored = (await pad.boundingBox())!;
     expect(Math.abs(restored.x - moved.x)).toBeLessThanOrEqual(1);
-    await page.locator('#settings-toggle').click();
+    await openSettingsTab(page, 'display');
     await page.locator('#layout-edit').click();
     await expect(page.locator('#layout-panel')).toBeVisible();
     await page.locator('#layout-reset').click();
@@ -1955,11 +1985,11 @@ test('Portal switches rendered maps, loads multiple tilesets and preserves the c
 test('wardrobe previews items, keeps three named outfit slots and remembers display preferences', async ({ page }) => {
   test.setTimeout(45000); // Two reloads plus a profile save and a room join.
   await signInFresh(page, 'E2EWardrobe');
-  await page.locator('#theme-toggle').click();
+  await openSettingsTab(page, 'theme', 'lobby');
   await page.locator('.theme-option', { hasText: '自定义' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'custom');
-  await expect(page.locator('.theme-slot')).toHaveCount(4);
-  await page.locator('#theme-toggle').click();
+  await expect(page.locator('.theme-slot')).toHaveCount(5);
+  await closeSettings(page);
   await openAvatarScreen(page);
   await page.locator('#name').fill('E2EWardrobe');
   await expect(page.locator('#avatar-name-tag')).toHaveText('E2EWardrobe');
@@ -1993,10 +2023,11 @@ test('wardrobe previews items, keeps three named outfit slots and remembers disp
   await page.keyboard.press('Escape');
 
   await page.locator('#join').click();
-  await page.locator('#prejoin-enter').click();
+  await expect(page.locator('#login-screen')).toBeVisible();
+  await page.locator('#world-list [data-world="main"]').click();
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
   await expect(page.locator('#chat-card')).toHaveAttribute('data-mode', 'half');
-  await page.locator('#settings-toggle').click();
+  await openSettingsTab(page, 'display');
   // The opacity slider takes any value and snaps to its 0/50/100 marks when released near them.
   await page.locator('#chat-opacity').fill('30');
   await expect(page.locator('#chat-card')).toHaveAttribute('data-mode', 'half');
@@ -2006,6 +2037,7 @@ test('wardrobe previews items, keeps three named outfit slots and remembers disp
   await expect(page.locator('#chat-card')).toHaveAttribute('data-mode', 'solid');
   await page.locator('#names-switch').click();
   await expect(page.locator('#names-switch')).toHaveAttribute('aria-checked', 'false');
+  await closeSettings(page);
   await page.locator('#leave').click();
   await page.reload();
   await expect(page.locator('#chat-card')).toHaveAttribute('data-mode', 'solid');
@@ -2062,7 +2094,7 @@ test('scene selectors render chosen tiles, private members control locks, and a 
     await page.locator('#appearance-choices [data-appearance-item="shirt"]').click();
     await page.locator('#join').click();
     await expect(page.locator('#map-screen')).toBeVisible();
-    await expect(page.locator('#prejoin-dialog')).not.toBeVisible();
+    await expect(page.locator('#prejoin-dialog')).toHaveCount(0);
     await expect.poll(() => JSON.parse(player().appearance).top.assetId).toBe('shirt');
     expect(await page.evaluate(() => (window as RenderingWindow).sceneUnderTest?.['room'].roomId)).toBe(roomId);
     expect(await sessionOf(page)).toBe(sessionId);
@@ -2175,8 +2207,6 @@ test('Space tiles follow the registry and selecting a Space uses its own initial
   expect(await page.locator('#world-list [data-world]').evaluateAll(tiles => tiles.map(tile => tile.getAttribute('data-world'))))
     .toEqual(registry.spaces.map(space => space.id));
   await page.locator('#world-list [data-world="other"]').click();
-  await page.locator('#name').fill('OtherSpace');
-  await page.locator('#join').click(); await page.locator('#prejoin-enter').click();
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
   await expect(page.locator('#map-world-name')).toHaveText('Other');
   const main = await observe('main');
@@ -2240,10 +2270,7 @@ test('Space occupancy is shown in the list and quick travel follows live map occ
   test.setTimeout(45_000);
   await signInFresh(page, 'MapNavigation');
   await expect(page.locator('#world-list [data-world="main"] .world-online')).toContainText(/在线人数\s+\d+\s+\/\s+\d+/);
-  await openAvatarScreen(page);
-  await page.locator('#name').fill('MapNavigation');
-  await page.locator('#join').click();
-  await page.locator('#prejoin-enter').click();
+  await page.locator('#world-list [data-world="main"]').click();
   await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
   const sessionId = await sessionOf(page);
   const observer = await observe();

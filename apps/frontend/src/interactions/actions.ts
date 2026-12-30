@@ -3,6 +3,7 @@ import { activateActionSchema, CHARACTER_ACTIONS, CHARACTER_ACTION_NAMES, isChar
   type ActivateActionInput, type CharacterActionName, type InteractionResult, type SpaceProtocol, type WorldMap } from '@impartation/shared';
 import { characterAppearance, characterFacing, characterFrame, jumpSample, JUMP_PREVIEW_SCALE } from '../characters';
 import { drawAppearancePreview } from '../appearancePreview';
+import { createIcon, type IconName } from '../ui/icons.js';
 import { element } from './panel';
 
 /** Character abilities from the shared catalog. The server resolves anchors and validates the request. */
@@ -33,13 +34,20 @@ export class CharacterActions {
     const player = this.room.state?.players.get(this.room.sessionId);
     if (this.connected && player?.connected && this.room.connection.isOpen) this.room.send('face', facing);
   };
+  private syncToggle(expanded: boolean) {
+    this.toggle.setAttribute('aria-expanded', String(expanded));
+    const label = expanded ? '收起动作栏' : '展开动作栏';
+    this.toggle.setAttribute('aria-label', label);
+    this.toggle.title = label;
+    this.toggle.replaceChildren(createIcon(expanded ? 'chevronRight' : 'chevronLeft', 'imp-icon-sm'));
+  }
+
   private readonly toggleClick = () => {
-    const collapsed = this.body.hidden;
-    this.body.hidden = !collapsed;
-    this.toggle.setAttribute('aria-expanded', String(collapsed));
-    this.toggle.textContent = collapsed ? '收起' : '展开';
-    this.list.closest('.positional-controls')?.classList.toggle('collapsed', !collapsed);
-    if (collapsed) this.startPreview(); else this.stopPreview();
+    const expanded = this.body.hidden;
+    this.body.hidden = !expanded;
+    this.syncToggle(expanded);
+    this.list.closest('.positional-controls')?.classList.toggle('collapsed', !expanded);
+    if (expanded) this.startPreview(); else this.stopPreview();
     this.toggle.blur();
   };
 
@@ -68,6 +76,19 @@ export class CharacterActions {
         this.buttons.set(`${action}:${animated}`, button);
       }
     }
+    const facingIcons: Record<string, IconName> = {
+      up: 'chevronUp',
+      left: 'chevronLeft',
+      down: 'chevronDown',
+      right: 'chevronRight',
+    };
+    for (const button of this.facing.querySelectorAll<HTMLButtonElement>('button[data-facing]')) {
+      const iconName = button.dataset.facing ? facingIcons[button.dataset.facing] : undefined;
+      if (iconName && !button.querySelector('svg')) {
+        button.replaceChildren(createIcon(iconName, 'imp-icon-sm'));
+      }
+    }
+    this.syncToggle(!this.body.hidden);
     this.list.replaceChildren(...this.buttons.values());
     this.room.onStateChange(this.renderState);
     this.list.addEventListener('click', this.click);
@@ -111,7 +132,7 @@ export class CharacterActions {
   refresh() {
     const player = this.room.state?.players.get(this.room.sessionId);
     const connected = Boolean(this.connected && player?.connected && this.room.connection.isOpen);
-    const keyAction = this.keyAction(); const world = this.world();
+    const world = this.world();
     for (const [key, button] of this.buttons) {
       const [action, mode] = key.split(':');
       if (!action || !isCharacterAction(action)) continue;
@@ -125,8 +146,6 @@ export class CharacterActions {
       const modeLabel = definition.selectableAnimation && animated ? '（动画）' : '';
       button.title = `${definition.label}${modeLabel}${anchor ? `；目标：${'name' in anchor ? anchor.name : anchor.id}${required}` : ''}`;
       button.setAttribute('aria-pressed', String(active && player.actionAnimated === animated));
-      const keyboardMode = action === this.selected ? this.selectedAnimated : !definition.selectableAnimation;
-      if (action === keyAction && animated === keyboardMode) button.dataset.key = 'E'; else delete button.dataset.key;
     }
     for (const button of this.facing.querySelectorAll<HTMLButtonElement>('button[data-facing]')) {
       button.disabled = !connected;

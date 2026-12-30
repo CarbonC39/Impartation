@@ -1,0 +1,245 @@
+@layer components {
+  input,
+  select,
+  textarea {
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px 12px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--field);
+    color: var(--ink);
+    font-size: 14px;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+  }
+
+  input:focus,
+  select:focus,
+  textarea:focus {
+    border-color: var(--primary);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--ink-3);
+  }
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .settings-field,
+  .mic-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .settings-field select,
+  .mic-field select {
+    min-height: 38px;
+    padding: 6px 10px;
+  }
+
+  .settings-field select:disabled,
+  .mic-field select:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .settings-field:has(select:disabled),
+  .mic-field:has(select:disabled) {
+    color: var(--ink-2);
+    opacity: 0.72;
+  }
+
+  .check-field {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .check-field input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    min-height: 18px;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--primary);
+  }
+
+  /* Mic level meter */
+  .mic-options {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .mic-meter {
+    height: 12px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--tint-2);
+    overflow: hidden;
+  }
+
+  .mic-meter span {
+    --level: 0;
+    display: block;
+    height: 100%;
+    width: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--tertiary);
+    transform: scaleX(var(--level));
+    transform-origin: left;
+    transition: transform 0.06s linear;
+  }
+
+  /* Soft craft range slider (ZERO gradients; tactile --secondary thumb) */
+  .range {
+    --fill: 0%;
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    min-height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    cursor: pointer;
+    touch-action: pan-y;
+  }
+
+  .range::-webkit-slider-runnable-track {
+    height: 10px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--tint-2);
+  }
+
+  .range::-moz-range-track {
+    height: 10px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--tint-2);
+  }
+
+  .range::-moz-range-progress {
+    height: 10px;
+    border-radius: var(--radius-pill);
+    background: var(--primary);
+  }
+
+  .range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    margin-top: -7px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--secondary);
+    box-shadow: var(--shadow-sm);
+    transition: transform 0.1s ease, background-color 0.12s ease;
+  }
+
+  .range::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--secondary);
+    box-shadow: var(--shadow-sm);
+    transition: transform 0.1s ease, background-color 0.12s ease;
+  }
+
+  .range:hover::-webkit-slider-thumb {
+    transform: scale(1.08);
+  }
+
+  .range:hover::-moz-range-thumb {
+    transform: scale(1.08);
+  }
+
+  .range:active::-webkit-slider-thumb {
+    background: var(--primary);
+    transform: scale(0.96);
+  }
+
+  .range:active::-moz-range-thumb {
+    background: var(--primary);
+    transform: scale(0.96);
+  }
+
+  /* Slider + readout + ticks field */
+  .zoom-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .zoom-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  .zoom-head label {
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .zoom-head output {
+    font-family: var(--pixel);
+    font-size: 12px;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .zoom-row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+
+  .zoom-track {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .zoom-ticks {
+    position: relative;
+    height: 16px;
+    font-family: var(--pixel);
+    font-size: 11px;
+    color: var(--ink-2);
+  }
+
+  .zoom-ticks span {
+    position: absolute;
+    top: 0;
+    left: calc(10px + (100% - 20px) * var(--t));
+    transform: translateX(-50%);
+  }
+
+  .zoom-auto {
+    flex: none;
+    min-height: 32px;
+    padding: 4px 12px;
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+  }
+}

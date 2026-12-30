@@ -13,6 +13,33 @@ function required<T extends HTMLElement>(id: string): T {
 }
 function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 
+function renderUserSkeletons(container: HTMLElement, count = 3): void {
+  const rows: HTMLElement[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const row = document.createElement('div');
+    row.className = 'imp-admin-skeleton';
+    row.setAttribute('aria-hidden', 'true');
+
+    const avatar = document.createElement('div');
+    avatar.className = 'imp-skeleton imp-admin-skeleton-avatar';
+
+    const lines = document.createElement('div');
+    lines.className = 'imp-admin-skeleton-lines';
+
+    const title = document.createElement('div');
+    title.className = 'imp-skeleton imp-skeleton-line imp-admin-skeleton-title';
+
+    const meta = document.createElement('div');
+    meta.className = 'imp-skeleton imp-skeleton-line imp-admin-skeleton-meta';
+
+    lines.append(title, meta);
+    row.append(avatar, lines);
+    rows.push(row);
+  }
+  container.setAttribute('aria-busy', 'true');
+  container.replaceChildren(...rows);
+}
+
 export function mountAccounts(onProfile: (profile: Profile | undefined) => void) {
   const status = required<HTMLElement>('account-status');
   const feedback = required<HTMLElement>('account-feedback');
@@ -39,6 +66,12 @@ export function mountAccounts(onProfile: (profile: Profile | undefined) => void)
     status.textContent = profile
       ? `已登录：${profile.displayName ?? profile.name}（@${profile.username ?? '匿名'} · ${profile.role === 'admin' ? '管理员' : '成员'}）`
       : '';
+    const handle = document.getElementById('welcome-handle');
+    if (handle) {
+      handle.textContent = profile
+        ? `@${profile.username ?? '匿名'} · ${profile.role === 'admin' ? '管理员' : '成员'}`
+        : '';
+    }
     signInForm.hidden = Boolean(profile) || mode !== 'sign-in' || Boolean(resetToken);
     registerForm.hidden = Boolean(profile) || mode !== 'register' || Boolean(resetToken);
     accountActions.hidden = !profile;
@@ -102,10 +135,12 @@ export function mountAccounts(onProfile: (profile: Profile | undefined) => void)
   });
   required<HTMLButtonElement>('open-admin').addEventListener('click', () => { adminDialog.showModal(); void refreshUsers(); });
   required<HTMLButtonElement>('close-admin').addEventListener('click', () => adminDialog.close());
+  adminDialog.addEventListener('click', event => { if (event.target === adminDialog) adminDialog.close(); });
 
   const passwordDialog = required<HTMLDialogElement>('password-dialog');
   required<HTMLButtonElement>('open-password').addEventListener('click', () => passwordDialog.showModal());
   required<HTMLButtonElement>('close-password').addEventListener('click', () => passwordDialog.close());
+  passwordDialog.addEventListener('click', event => { if (event.target === passwordDialog) passwordDialog.close(); });
   required<HTMLFormElement>('password-form').addEventListener('submit', event => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
@@ -160,12 +195,16 @@ export function mountAccounts(onProfile: (profile: Profile | undefined) => void)
 
   async function refreshUsers() {
     const list = required<HTMLElement>('admin-users');
-    list.textContent = '正在读取账号…';
+    renderUserSkeletons(list, 3);
     try {
       const users = await listAdminUsers();
       const rows = users.map(user => renderUser(user));
       list.replaceChildren(...rows);
-    } catch (error) { list.textContent = errorText(error); }
+    } catch (error) {
+      list.textContent = errorText(error);
+    } finally {
+      list.removeAttribute('aria-busy');
+    }
   }
   function renderUser(user: AdminUser): HTMLElement {
     const row = document.createElement('article');

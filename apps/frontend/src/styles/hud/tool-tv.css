@@ -1,0 +1,496 @@
+@layer layout {
+  /* =========================================================================
+     COZY TABLETOP TV FOR EMBEDDED WEB TOOLS + CO-VIEWING DESK STAGE
+     ========================================================================= */
+
+  /* Theme-aware backdrop (dark-mode safe; never washes out with white) */
+  .tv-backdrop {
+    position: fixed;
+    z-index: var(--z-backdrop);
+    inset: 0;
+    background: var(--backdrop);
+    backdrop-filter: blur(2px);
+    pointer-events: none;
+  }
+
+  .tv-window,
+  .imp-tool-tv {
+    --drag-x: 0px;
+    --drag-y: 0px;
+    position: fixed;
+    z-index: var(--z-tool);
+    left: 50%;
+    top: 50%;
+    width: var(--tv-width, min(920px, calc(100vw - 32px)));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transform: translate(calc(-50% + var(--drag-x)), calc(-50% + var(--drag-y)));
+  }
+
+  /* Cute tabletop TV top handle matching Settings TV motif (solid secondary, zero gradient) */
+  .tv-window::before,
+  .imp-tool-tv::before {
+    content: '';
+    position: absolute;
+    top: -11px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 112px;
+    height: 11px;
+    border: var(--border-window) solid var(--line);
+    border-bottom: 0;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    background: var(--secondary);
+    pointer-events: none;
+  }
+
+  /* Slim pastel TV bezel top bar with secondary channel dot + glowing tertiary power LED */
+  .tv-bar {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px 8px 16px;
+    border: var(--border-window) solid var(--line);
+    border-bottom: var(--border-control) solid var(--line-soft);
+    border-radius: var(--radius-tv) var(--radius-tv) 0 0;
+    background: var(--tint);
+    color: var(--ink);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .tv-bar::before {
+    content: '';
+    order: -2;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    margin-right: -4px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--secondary);
+  }
+
+  .tv-bar::after {
+    content: '';
+    order: -1;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--tertiary);
+    box-shadow: 0 0 0 3px var(--tertiary-soft);
+  }
+
+  .tv-window.dragging .tv-bar,
+  .imp-tool-tv.dragging .tv-bar {
+    cursor: grabbing;
+  }
+
+  .tv-bar h2 {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+
+  .tv-links {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .tv-links a,
+  .tv-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line-soft);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .tv-links a:hover,
+  .tv-link:hover {
+    border-color: var(--line);
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+  }
+
+  .tv-toggle {
+    min-height: 30px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: none;
+    font-size: 12px;
+  }
+
+  .tv-toggle[aria-pressed="true"] {
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+  }
+
+  .tv-close {
+    width: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: none;
+    font-size: 13px;
+  }
+
+  .tv-close:hover:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--danger-ink);
+  }
+
+  /* Maximized screen bezel — slim modern pastel frame, no chunky side dead-box */
+  .tv-bezel {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px 12px;
+    border: var(--border-window) solid var(--line);
+    border-top: 0;
+    border-radius: 0 0 var(--radius-tv) var(--radius-tv);
+    background: var(--tint);
+    box-shadow: var(--shadow-window);
+  }
+
+  .tv-screen {
+    flex: none;
+    width: 100%;
+    min-width: 0;
+    height: var(--tv-screen-height, min(560px, calc(100vh - 160px)));
+    display: flex;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--field);
+    overflow: hidden;
+  }
+
+  .tv-screen iframe {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: var(--field);
+  }
+
+  /* Slim bottom tabletop TV chin accent with tertiary LED & secondary highlight */
+  .tv-knobs {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 6px;
+    height: 10px;
+  }
+
+  .tv-knobs span {
+    width: 18px;
+    height: 5px;
+    border-radius: var(--radius-pill);
+    background: var(--line-soft);
+  }
+
+  .tv-knobs span:nth-child(2) {
+    width: 28px;
+    background: var(--secondary);
+  }
+
+  .tv-knobs span:last-child {
+    width: 9px;
+    height: 9px;
+    border: var(--border-control) solid var(--line);
+    background: var(--tertiary);
+  }
+
+  /* Subtle cute tabletop TV feet matching Settings TV */
+  .tv-stand {
+    width: calc(100% - 88px);
+    height: 8px;
+    border-left: 28px solid var(--line);
+    border-right: 28px solid var(--line);
+    border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  }
+
+  /* =========================================================================
+     CO-VIEWING CHARACTER DESK STAGE (.tool-stage / .imp-tool-stage)
+     ========================================================================= */
+  .tool-stage,
+  .imp-tool-stage {
+    --stage-width: 324px;
+    --seat-scale: 0.62;
+    --char: calc(var(--stage-width) * var(--seat-scale));
+    --desk: calc(var(--stage-width) * 0.29);
+    position: fixed;
+    z-index: var(--z-stage);
+    right: var(--space-6);
+    bottom: var(--space-6);
+    width: var(--stage-width);
+    height: calc(var(--stage-width) * 1.05);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .tool-stage.adjusting,
+  .imp-tool-stage.adjusting {
+    cursor: grabbing;
+  }
+
+  .tool-stage-seats {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    clip-path: inset(-100vh -100vw 0 -100vw);
+  }
+
+  .tool-stage-seat {
+    position: relative;
+    flex: none;
+    width: calc(var(--char) * 0.82);
+    height: 100%;
+    transition: width 0.4s ease;
+  }
+
+  .tool-stage-seat canvas {
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--desk) - var(--char) * 0.31);
+    width: var(--char);
+    height: calc(var(--char) * 1.5);
+    margin-left: calc(var(--char) * -0.5);
+    image-rendering: pixelated;
+    transition: width 0.4s ease, height 0.4s ease, margin 0.4s ease, bottom 0.4s ease;
+  }
+
+  .tool-stage-seat.entering {
+    animation: imp-seat-open 0.45s ease-out;
+  }
+
+  .tool-stage-seat.entering canvas {
+    animation: imp-seat-slide 0.45s ease-out;
+  }
+
+  .tool-stage-seat.speaking canvas {
+    animation: imp-seat-bounce 0.45s ease-in-out infinite;
+  }
+
+  /* Theme-aware typing indicator pill (ZERO gradients, ZERO hardcoded colors) */
+  .tool-stage-seat.typing::after {
+    content: '•••';
+    position: absolute;
+    z-index: var(--z-hud);
+    left: 50%;
+    bottom: calc(var(--desk) + var(--char) * 1.12);
+    min-width: calc(var(--char) * 0.42);
+    height: calc(var(--char) * 0.17);
+    transform: translateX(-50%);
+    padding: 0 6px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--surface);
+    color: var(--secondary);
+    font-size: 13px;
+    letter-spacing: 2px;
+    line-height: 1;
+    animation: imp-seat-dots 1s ease-in-out infinite;
+  }
+
+  /* Theme-harmonized tabletop desk with secondary trim (ZERO hardcoded hex) */
+  .tool-stage-desk {
+    position: absolute;
+    z-index: var(--z-hud);
+    left: calc(var(--stage-width) * -0.05);
+    right: calc(var(--stage-width) * -0.05);
+    bottom: 0;
+    height: var(--desk);
+    border: var(--border-window) solid var(--line);
+    border-radius: var(--radius-lg) var(--radius-lg) var(--radius-md) var(--radius-md);
+    background: var(--tint-2);
+    box-shadow: var(--shadow-window);
+    overflow: hidden;
+  }
+
+  .tool-stage-desk::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 10px;
+    background: var(--secondary-soft);
+    border-bottom: var(--border-control) solid var(--line-soft);
+  }
+
+  .resize-grip {
+    position: absolute;
+    z-index: var(--z-hud-floating);
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    touch-action: none;
+  }
+
+  .resize-grip svg {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+  }
+
+  .tool-stage-grip {
+    left: -8px;
+    top: -8px;
+    cursor: nwse-resize;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  .tool-stage-grip svg,
+  .tv-resize svg {
+    transform: scaleX(-1);
+  }
+
+  .tv-resize {
+    left: -10px;
+    top: -10px;
+    cursor: nwse-resize;
+  }
+
+  .tool-stage:hover .tool-stage-grip,
+  .tool-stage.adjusting .tool-stage-grip {
+    opacity: 1;
+  }
+
+  @media (pointer: coarse) {
+    .tool-stage-grip {
+      opacity: 1;
+    }
+  }
+
+  body.tool-adjusting .tv-screen iframe {
+    pointer-events: none;
+  }
+
+  body.tool-open .chat-card,
+  body.tool-open .imp-chat-card {
+    z-index: var(--z-stage);
+  }
+
+  body.tool-open .positional-controls,
+  body.tool-open .imp-action-bar {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  body.tool-open .map-dock,
+  body.tool-open .imp-voice-pill {
+    z-index: var(--z-stage);
+    left: var(--space-4);
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    flex-direction: column;
+  }
+
+  @keyframes imp-seat-open {
+    from {
+      width: 0;
+    }
+  }
+
+  @keyframes imp-seat-slide {
+    from {
+      transform: translateX(calc(var(--stage-width) * 0.5 * var(--enter-from, 1)));
+      opacity: 0;
+    }
+  }
+
+  @keyframes imp-seat-bounce {
+    50% {
+      transform: translateY(calc(var(--char) * -0.06));
+    }
+  }
+
+  @keyframes imp-seat-dots {
+    50% {
+      opacity: 0.5;
+    }
+  }
+
+  @media (max-width: 700px) {
+    .tv-window,
+    .imp-tool-tv {
+      width: calc(100vw - 16px);
+    }
+
+    .tv-window::before,
+    .imp-tool-tv::before {
+      width: 84px;
+      height: 8px;
+      top: -8px;
+    }
+
+    .tv-resize,
+    .tv-knobs,
+    .tv-stand {
+      display: none;
+    }
+
+    .tv-bezel {
+      padding: 8px;
+    }
+
+    .tv-screen {
+      height: min(60vh, calc(100vh - 140px));
+    }
+
+    body.tool-open .map-dock,
+    body.tool-open .imp-voice-pill {
+      left: auto;
+      right: 10px;
+      top: 104px;
+      transform: none;
+      flex-direction: row;
+    }
+
+    .tool-stage,
+    .imp-tool-stage {
+      --stage-width: 200px;
+      right: 12px;
+      bottom: 12px;
+    }
+  }
+}

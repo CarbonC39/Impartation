@@ -56,16 +56,17 @@ export class VariantSelectorInteraction implements InteractionHandler {
         const doc = body.ownerDocument ?? document;
         const container = doc.createElement('div');
         container.id = 'variant-body';
+        container.className = 'imp-variant-body';
 
         const choices = doc.createElement('div');
         choices.id = 'variant-choices';
-        choices.className = 'map-state-choices';
+        choices.className = 'map-state-choices imp-variant-choices';
         choices.setAttribute('role', 'group');
         choices.setAttribute('aria-label', '选择图块');
 
         const clear = doc.createElement('button');
         clear.id = 'variant-clear';
-        clear.className = 'secondary';
+        clear.className = 'secondary imp-variant-clear';
         clear.type = 'button';
         clear.textContent = '清空';
 

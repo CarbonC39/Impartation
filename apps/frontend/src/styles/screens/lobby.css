@@ -1,0 +1,518 @@
+@layer layout {
+  .imp-app-shell {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: var(--space-5) var(--space-4) var(--space-8);
+  }
+
+  /* Slim, uncluttered top brand bar (no redundant user menu/settings chrome) */
+  .masthead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    flex-wrap: wrap;
+    margin-bottom: var(--space-6);
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    text-decoration: none;
+    color: var(--ink);
+  }
+
+  .brand-badge,
+  .brand-icon {
+    width: 38px;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    border: var(--border-control) solid var(--line);
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+    box-shadow: var(--shadow-sm);
+    flex: none;
+  }
+
+  .brand span {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .brand b {
+    font-family: var(--pixel);
+    font-weight: 700;
+    font-size: 22px;
+    line-height: 1.1;
+    color: var(--ink);
+  }
+
+  .brand small {
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+
+  /* Lobby 2-column layout: Left 3px-outlined Profile Card + Right canvas-direct Space Showcase */
+  .welcome-grid,
+  .imp-lobby-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+    align-items: start;
+  }
+
+  @media (min-width: 860px) {
+    .welcome-grid,
+    .imp-lobby-grid {
+      grid-template-columns: clamp(300px, 32vw, 356px) minmax(0, 1fr);
+      gap: clamp(20px, 2.5vw, 32px);
+    }
+  }
+
+  /* Left Profile Card (3px outlined craft card; flat un-nested interior!) */
+  .welcome-card,
+  .imp-profile-card {
+    padding: var(--space-5);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+
+  .welcome-card h1,
+  .imp-profile-card h1 {
+    font-size: 24px;
+    line-height: 1.25;
+  }
+
+  /* Character Stage: flat two-tone wall + secondary-soft floor band (ZERO gradients) */
+  .last-outfit,
+  .imp-lobby-stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--tint);
+    overflow: hidden;
+  }
+
+  .last-outfit::after,
+  .imp-lobby-stage::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 30%;
+    background: var(--secondary-soft);
+    border-top: var(--border-control) solid var(--line-soft);
+    pointer-events: none;
+  }
+
+  .last-outfit-stage {
+    position: relative;
+    z-index: var(--z-map);
+    width: 96px;
+    height: 126px;
+    flex: none;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 6px;
+  }
+
+  .last-outfit-stage canvas {
+    width: 72px;
+    height: 108px;
+    image-rendering: pixelated;
+  }
+
+  .last-outfit-text {
+    position: relative;
+    z-index: var(--z-map);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .last-outfit-text small {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+
+  .last-outfit-text strong {
+    font-size: 19px;
+    font-weight: 800;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  .imp-profile-handle {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+
+  .imp-wardrobe-trigger {
+    align-self: flex-start;
+    margin-top: 2px;
+  }
+
+  /* Quick outfit slot switcher chips */
+  .imp-quick-outfits {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .imp-outfit-chip {
+    min-height: 32px;
+    padding: 4px 12px;
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--field);
+  }
+
+  .imp-outfit-chip[aria-pressed="true"] {
+    background: var(--secondary);
+    color: var(--secondary-ink);
+  }
+
+  /* Inline collapsible voice readiness inside left card (flat tint, no nested border) */
+  .imp-lobby-voice {
+    border-radius: var(--radius-md);
+    background: var(--tint);
+    padding: var(--space-3) var(--space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .imp-lobby-voice summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .imp-lobby-voice summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .imp-lobby-voice-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .imp-lobby-voice-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .imp-details-chevron {
+    color: var(--ink-2);
+    transition: transform 0.14s ease;
+  }
+
+  .imp-lobby-voice[open] .imp-details-chevron {
+    transform: rotate(180deg);
+  }
+
+  .imp-lobby-voice-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: var(--border-control) dashed var(--line-soft);
+  }
+
+  /* Profile utility footer (Settings + Password / Admin / Sign Out) */
+  .imp-profile-footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding-top: var(--space-4);
+    border-top: var(--border-control) dashed var(--line-soft);
+  }
+
+  .imp-profile-footer .account-buttons:not([hidden]) {
+    display: contents;
+  }
+
+  .imp-profile-footer button {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  /* Right Space Showcase Area: sits directly on dotted canvas (NO outer card box!) */
+  .worlds-card,
+  .imp-spaces-area {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .imp-spaces-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  .worlds-card h2,
+  .imp-spaces-area h2 {
+    font-size: 26px;
+    line-height: 1.25;
+  }
+
+  /* Adaptive Space Grid */
+  .world-grid,
+  .imp-space-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: var(--space-4);
+    align-content: start;
+  }
+
+  /* Single-space Hero horizontal showcase card */
+  .world-grid[data-count="1"],
+  .imp-space-grid[data-count="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .world-tile,
+  .imp-space-card {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+    overflow: hidden;
+    border: var(--border-window) solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-window);
+    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+  }
+
+  .world-tile:hover:not(:disabled),
+  .imp-space-card:hover:not(:disabled) {
+    transform: translateY(-3px);
+    background: var(--surface);
+    border-color: var(--primary);
+    box-shadow: var(--shadow-window);
+  }
+
+  .world-tile:active:not(:disabled),
+  .imp-space-card:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  .world-art {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    max-height: 148px;
+    object-fit: cover;
+    background-color: var(--tint);
+    border-bottom: var(--border-control) solid var(--line-soft);
+    image-rendering: pixelated;
+  }
+
+  .world-art.sunny {
+    background: url('/maps/tiles.png') center / cover, var(--tint);
+  }
+
+  .world-art.cloud {
+    background-color: var(--tint-2);
+  }
+
+  .world-art.create {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 112px;
+    background: var(--tint);
+  }
+
+  .world-art.create svg {
+    width: 36px;
+    height: 36px;
+    color: var(--primary);
+  }
+
+  .imp-space-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    flex: 1;
+  }
+
+  .world-title {
+    padding: var(--space-3) var(--space-4) 0;
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+
+  .imp-space-body .world-title {
+    padding: 0;
+  }
+
+  .world-online {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-start;
+    margin: var(--space-2) var(--space-4) 0;
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--tertiary-soft);
+    color: var(--tertiary-ink);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .imp-space-body .world-online {
+    margin: 0;
+  }
+
+  .world-description {
+    padding: var(--space-2) var(--space-4) 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--ink-2);
+  }
+
+  .imp-space-body .world-description {
+    padding: 0;
+  }
+
+  .world-join {
+    margin-top: auto;
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--primary);
+  }
+
+  .imp-space-body .world-join {
+    padding: var(--space-2) 0 0;
+  }
+
+  .world-tile:hover:not(:disabled) .world-join,
+  .imp-space-card:hover:not(:disabled) .world-join {
+    color: var(--primary-hover);
+  }
+
+  /* Compact horizontal showcase card when only 1 space exists on wide viewports */
+  @media (min-width: 720px) {
+    .world-grid[data-count="1"] .world-tile,
+    .imp-space-grid[data-count="1"] .imp-space-card {
+      display: grid;
+      grid-template-columns: 236px minmax(0, 1fr);
+      max-width: 580px;
+      width: 100%;
+      align-items: stretch;
+    }
+
+    .world-grid[data-count="1"] .world-art,
+    .imp-space-grid[data-count="1"] .world-art {
+      height: 100%;
+      min-height: 204px;
+      max-height: 232px;
+      aspect-ratio: auto;
+      border-bottom: 0;
+      border-right: var(--border-control) solid var(--line-soft);
+    }
+
+    .world-grid[data-count="1"] .imp-space-body,
+    .imp-space-grid[data-count="1"] .imp-space-body {
+      padding: var(--space-5);
+      justify-content: center;
+      gap: var(--space-2);
+    }
+
+    .world-grid[data-count="1"] .world-title,
+    .imp-space-grid[data-count="1"] .world-title {
+      font-size: 22px;
+    }
+
+    .world-grid[data-count="1"] .world-join,
+    .imp-space-grid[data-count="1"] .world-join {
+      margin-top: var(--space-2);
+      align-self: flex-start;
+      padding: 7px 16px;
+      border-radius: var(--radius-pill);
+      border: var(--border-control) solid var(--line);
+      background: var(--primary);
+      color: var(--primary-ink);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .world-grid[data-count="1"] .world-tile:hover:not(:disabled) .world-join,
+    .imp-space-grid[data-count="1"] .imp-space-card:hover:not(:disabled) .world-join {
+      background: var(--primary-hover);
+      color: var(--primary-ink);
+    }
+  }
+
+  .create-tile {
+    padding: var(--space-4);
+    gap: var(--space-3);
+    border: var(--border-control) dashed var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+  }
+
+  .create-tile form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  @media (max-width: 700px) {
+    .welcome-card h1,
+    .imp-profile-card h1 {
+      font-size: 22px;
+    }
+
+    .worlds-card h2,
+    .imp-spaces-area h2 {
+      font-size: 22px;
+    }
+  }
+}

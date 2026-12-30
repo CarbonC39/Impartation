@@ -1,0 +1,587 @@
+@layer layout {
+  /* World-anchored DOM overlays & status pills */
+  .world-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-overlay);
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .interaction-panels {
+    position: fixed;
+    z-index: var(--z-hud-floating);
+    top: 112px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+  }
+
+  .imp-feature-status,
+  .imp-tool-status,
+  .interaction-panels > p {
+    padding: 5px 12px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .imp-feature-status:empty,
+  .imp-tool-status:empty,
+  .interaction-panels > p:empty {
+    display: none;
+  }
+
+  /* =========================================================================
+     WORLD-ANCHORED INTERACTION BUBBLES (Cozy Rounded Outlined Soft Craft)
+     ========================================================================= */
+  .interaction-surface {
+    position: fixed;
+    z-index: var(--z-surface);
+    display: flex;
+    flex-direction: column;
+    max-height: min(420px, 52dvh);
+    overflow: visible;
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .interaction-surface-window {
+    width: min(var(--bubble-width, 416px), calc(100vw - 24px));
+    padding: 0;
+    border: var(--border-window) solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-window);
+  }
+
+  .interaction-surface-window[data-size="sm"] {
+    --bubble-width: 356px;
+  }
+
+  .interaction-surface-window[data-size="lg"] {
+    --bubble-width: 520px;
+  }
+
+  .interaction-surface[data-detached="true"] {
+    max-height: min(620px, calc(100dvh - 16px));
+  }
+
+  /* Smooth rounded-style directional carets aligned to --bubble-caret-x */
+  .interaction-surface[data-placement]::before,
+  .interaction-surface[data-placement]::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .interaction-surface[data-detached="true"]::before,
+  .interaction-surface[data-detached="true"]::after {
+    display: none;
+  }
+
+  .interaction-surface-window[data-placement="above"]::before {
+    left: calc(var(--bubble-caret-x) - 10px);
+    top: 100%;
+    width: 20px;
+    height: 11px;
+    background: var(--line);
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+
+  .interaction-surface-window[data-placement="above"]::after {
+    left: calc(var(--bubble-caret-x) - 7px);
+    top: calc(100% - 1px);
+    width: 14px;
+    height: 8px;
+    background: var(--surface);
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+
+  .interaction-surface-window[data-placement="below"]::before {
+    left: calc(var(--bubble-caret-x) - 10px);
+    bottom: 100%;
+    width: 20px;
+    height: 11px;
+    background: var(--line);
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  }
+
+  .interaction-surface-window[data-placement="below"]::after {
+    left: calc(var(--bubble-caret-x) - 7px);
+    bottom: calc(100% - 1px);
+    width: 14px;
+    height: 8px;
+    background: var(--tint);
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  }
+
+  .interaction-surface-compact[data-placement="above"]::before {
+    left: calc(var(--bubble-caret-x) - 8px);
+    top: 100%;
+    width: 16px;
+    height: 9px;
+    background: var(--line);
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+
+  .interaction-surface-compact[data-placement="above"]::after {
+    left: calc(var(--bubble-caret-x) - 6px);
+    top: calc(100% - 1px);
+    width: 12px;
+    height: 7px;
+    background: var(--surface);
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+
+  .interaction-surface-compact[data-placement="below"]::before {
+    left: calc(var(--bubble-caret-x) - 8px);
+    bottom: 100%;
+    width: 16px;
+    height: 9px;
+    background: var(--line);
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  }
+
+  .interaction-surface-compact[data-placement="below"]::after {
+    left: calc(var(--bubble-caret-x) - 6px);
+    bottom: calc(100% - 1px);
+    width: 12px;
+    height: 7px;
+    background: var(--surface);
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  }
+
+  .floating-drag-handle {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .floating-drag-handle.is-dragging {
+    cursor: grabbing;
+  }
+
+  /* Mini-TV pastel header strip inside interaction window */
+  .interaction-surface-window > header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 6px 10px 6px 14px;
+    border-radius: calc(var(--radius-lg) - 3px) calc(var(--radius-lg) - 3px) 0 0;
+    background: var(--tint);
+    border-bottom: var(--border-control) solid var(--line-soft);
+    color: var(--ink);
+  }
+
+  /* Secondary-colored indicator dot on window header */
+  .interaction-surface-window > header::before {
+    content: '';
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: var(--radius-pill);
+    border: var(--border-control) solid var(--line);
+    background: var(--secondary);
+  }
+
+  .interaction-surface-window > header strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 800;
+    line-height: 1.2;
+    color: var(--ink);
+  }
+
+  .interaction-surface-window > header small {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    margin-left: 2px;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
+    font-family: var(--sans);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .interaction-surface-close {
+    margin-left: auto;
+    flex: none;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1;
+    box-shadow: none;
+  }
+
+  .interaction-surface-close:hover:not(:disabled) {
+    transform: none;
+    background: var(--danger-soft);
+    color: var(--danger-ink);
+    box-shadow: none;
+  }
+
+  .interaction-surface-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .interaction-surface-window .interaction-surface-body {
+    padding: 8px 12px 10px;
+    gap: 6px;
+  }
+
+  .interaction-surface-window > .interaction-surface-status {
+    flex: none;
+    padding: 5px 12px 7px;
+    border-top: var(--border-control) dashed var(--line-soft);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-2);
+    line-height: 1.35;
+  }
+
+  .interaction-surface > p,
+  .interaction-surface-body p {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .interaction-surface-body form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .interaction-surface input,
+  .interaction-surface textarea,
+  .interaction-surface select {
+    user-select: text;
+    font-size: 14px;
+  }
+
+  .interaction-surface input,
+  .interaction-surface select {
+    min-height: 36px;
+    padding: 6px 10px;
+  }
+
+  .interaction-surface textarea {
+    padding: 8px 10px;
+    line-height: 1.5;
+    resize: vertical;
+    min-height: 54px;
+    max-height: 140px;
+  }
+
+  .interaction-surface-window .interaction-surface-body button {
+    min-height: 34px;
+    padding: 5px 12px;
+    font-size: 13px;
+  }
+
+  /* Message board content (semantic classes + structural rules inside .interaction-surface) */
+  .imp-board-body,
+  .interaction-surface-body > div:has(> ol) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .imp-board-notes,
+  .interaction-surface-body ol {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 150px;
+    overflow-y: auto;
+  }
+
+  .imp-board-notes li,
+  .interaction-surface-body ol li {
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    background: var(--tint);
+    font-size: 13px;
+    line-height: 1.38;
+  }
+
+  .imp-board-notes li small,
+  .interaction-surface-body ol li small {
+    display: block;
+    font-size: 11.5px;
+    line-height: 1.3;
+    color: var(--ink-2);
+  }
+
+  .imp-board-notes li p,
+  .interaction-surface-body ol li p {
+    margin-top: 2px;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  .note-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .note-row > div {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .interaction-surface-window .interaction-surface-body .note-delete,
+  .note-delete {
+    flex: none;
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-pill);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: var(--ink-2);
+    box-shadow: none;
+  }
+
+  .interaction-surface-window .interaction-surface-body .note-delete:hover:not(:disabled),
+  .note-delete:hover:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--danger-ink);
+    transform: none;
+    box-shadow: none;
+  }
+
+  .note-delete svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+
+  .imp-board-form,
+  .interaction-surface-body > div:has(> ol) form {
+    gap: 5px;
+    padding-top: 6px;
+    border-top: var(--border-control) dashed var(--line-soft);
+  }
+
+  .imp-board-form label,
+  .interaction-surface-body > div:has(> ol) form label {
+    gap: 4px;
+  }
+
+  .imp-board-text {
+    height: 54px;
+    min-height: 54px;
+  }
+
+  .imp-board-post,
+  .interaction-surface-body > div:has(> ol) form button[type="submit"] {
+    align-self: flex-end;
+    padding: 6px 18px;
+  }
+
+  /* Shared Pomodoro timer content */
+  .imp-pomodoro-body,
+  .interaction-surface-body > div:has(> output) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .imp-pomodoro-status,
+  .interaction-surface-body > div:has(> output) > p[role="status"] {
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--ink-2);
+    text-align: center;
+  }
+
+  .imp-pomodoro-time,
+  .interaction-surface-body output {
+    display: block;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: var(--tint);
+    font-family: var(--pixel), var(--sans);
+    font-variant-numeric: tabular-nums;
+    font-size: 36px;
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: 0.06em;
+    text-align: center;
+    color: var(--ink);
+  }
+
+  .timer-controls {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: end;
+    gap: var(--space-2);
+  }
+
+  .timer-controls > label {
+    flex: 1 1 100%;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+
+  /* Private area panel content */
+  .imp-private-area-body,
+  .interaction-surface-body > div:has(> p + .timer-controls):not(:has(> output)) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .imp-private-area-members,
+  .interaction-surface-body > div:has(> p + .timer-controls):not(:has(> output)) > p {
+    padding: 9px 11px;
+    border-radius: var(--radius-md);
+    background: var(--tint);
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--ink-2);
+    overflow-wrap: anywhere;
+  }
+
+  /* Seated desk compact toolbar */
+  .interaction-surface-compact {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px var(--space-2);
+    width: max-content;
+    max-width: min(480px, calc(100vw - 24px));
+    align-items: center;
+    padding: 6px 10px;
+    border: var(--border-control) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    box-shadow: var(--shadow-control);
+  }
+
+  .interaction-surface-grip {
+    display: grid;
+    place-items: center;
+    min-width: 22px;
+    min-height: 30px;
+    padding-right: 6px;
+    border-right: var(--border-control) solid var(--line-soft);
+    color: var(--ink-2);
+    font-size: 14px;
+    line-height: 1;
+  }
+
+  .interaction-surface-grip:hover,
+  .interaction-surface-grip.is-dragging {
+    color: var(--ink);
+  }
+
+  .interaction-surface-compact > .interaction-surface-status {
+    grid-column: 1 / -1;
+    padding: 4px 4px 2px;
+    border-top: var(--border-control) dashed var(--line-soft);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-2);
+    line-height: 1.3;
+  }
+
+  .interaction-surface-compact .interaction-surface-body {
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px;
+  }
+
+  .interaction-surface-compact .interaction-surface-body > div {
+    display: inline-flex;
+    width: max-content;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .map-state-choices {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .map-state-choices button {
+    min-height: 30px;
+    padding: 4px 12px;
+    border-radius: var(--radius-pill);
+    font-size: 12.5px;
+    box-shadow: none;
+  }
+
+  .map-state-choices button[aria-pressed="true"] {
+    background: var(--secondary);
+    color: var(--secondary-ink);
+    opacity: 1;
+  }
+
+  .imp-variant-clear,
+  .interaction-surface-compact .interaction-surface-body > div > button {
+    min-height: 30px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--tint);
+    color: var(--ink);
+    font-size: 12px;
+    box-shadow: none;
+  }
+
+  @media (max-width: 520px) {
+    .interaction-surface-window .interaction-surface-body {
+      padding: 10px 12px 12px;
+    }
+
+    .imp-pomodoro-time,
+    .interaction-surface-body output {
+      font-size: 30px;
+    }
+  }
+}

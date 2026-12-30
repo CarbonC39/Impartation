@@ -1,6 +1,7 @@
 import type { Room } from '@colyseus/sdk';
 import { pomodoroDurationsFor, pomodoroModeSchema, type SpaceProtocol, type Zone } from '@impartation/shared';
 import type { ModalControls } from '../../overlay/modalHost';
+import { createIcon } from '../../ui/icons.js';
 import { PanelInteraction } from '../panel';
 import type { SurfaceHost } from '../../overlay/surfaceHost';
 
@@ -48,14 +49,17 @@ export class PomodoroInteraction extends PanelInteraction {
     const doc = body.ownerDocument ?? document;
     const container = doc.createElement('div');
     container.id = 'pomodoro-body';
+    container.className = 'imp-pomodoro-body';
 
     const status = doc.createElement('p');
     status.id = 'pomodoro-status';
+    status.className = 'imp-pomodoro-status';
     status.setAttribute('role', 'status');
     status.textContent = '准备开始';
 
     const time = doc.createElement('output');
     time.id = 'pomodoro-time';
+    time.className = 'imp-pomodoro-time';
     time.setAttribute('aria-label', '剩余时间');
 
     const controlsRow = doc.createElement('div');
@@ -113,7 +117,7 @@ export class PomodoroInteraction extends PanelInteraction {
     }
 
     const pin = this.hud
-      ? makeButton('pomodoro-pin-btn', 'secondary', '钉在角落') : undefined;
+      ? makeButton('pomodoro-pin-btn', 'secondary imp-pomodoro-pin', '钉在角落') : undefined;
     if (pin) {
       controlsRow.append(pin);
       pin.addEventListener('click', () => {
@@ -149,9 +153,17 @@ export class PomodoroInteraction extends PanelInteraction {
     if (!this.hud) return;
     this.hud.hidden = !this.pinned;
     if (!this.pinned) return;
+    this.hud.classList.add('imp-pomodoro-cap');
+    let textNode = this.hud.querySelector<HTMLSpanElement>('.imp-pomodoro-pin-text');
+    if (!textNode || !this.hud.querySelector('.imp-icon')) {
+      const icon = createIcon('timer', 'imp-icon-xs');
+      textNode = (this.hud.ownerDocument ?? document).createElement('span');
+      textNode.className = 'imp-pomodoro-pin-text';
+      this.hud.replaceChildren(icon, textNode);
+    }
     const { text } = this.countdown(this.pinned);
     const label = `番茄钟 ${text}${this.connected ? '' : ' · 等待重连'}`;
-    if (this.hud.textContent !== label) this.hud.textContent = label;
+    if (textNode.textContent !== label) textNode.textContent = label;
   }
 
   private countdown(zone: Zone) {

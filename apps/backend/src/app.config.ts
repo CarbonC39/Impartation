@@ -8,6 +8,7 @@ import { worldRegistry, renderMaps, worldAssets, worldCovers, worldBgms } from '
 import { loadWebToolsConfig, validateWebTools } from './interactions/web/config.js';
 import { loadedPlugins } from './plugins/index.js';
 import { loadedEmotes } from './emotes/index.js';
+import { EMPTY_CUSTOM_CSS, resolveCustomCssPath } from './custom-css.js';
 
 // Wait for plugin and world validation before evaluating modules that open the database.
 const webTools = loadWebToolsConfig(config.WORLD_ROOT, new URL(config.IDENTITY_BASE_URL).origin);
@@ -77,6 +78,17 @@ export const server = defineServer({
     });
     app.get('/api/occupancy', (_req, res) => { res.json(SpaceRoom.occupancy()); });
     app.get('/api/client-config', (_req, res) => { res.json(clientConfig); });
+    app.get('/api/custom.css', async (_req, res) => {
+      const customCssPath = await resolveCustomCssPath(config.WORLD_ROOT);
+      res.setHeader('Content-Type', 'text/css; charset=utf-8');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store');
+      if (!customCssPath) {
+        res.status(200).send(EMPTY_CUSTOM_CSS);
+        return;
+      }
+      res.sendFile(customCssPath, { dotfiles: 'allow' });
+    });
     app.get('/api/voice-config', (_req, res) => { res.json(voiceConfig); });
     app.get('/api/voice-credentials', async (req, res) => {
       const headers = new Headers();

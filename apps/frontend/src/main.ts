@@ -10,7 +10,7 @@ import { WorldPrompts } from './interactions/worldPrompts';
 import type { InteractionDispatcher } from './interactions/dispatcher';
 import { loadProfile, saveProfile, type Profile } from './identity';
 import { mountAccounts } from './accounts';
-import './style.css';
+import './styles/index.css';
 import { createCharacterActions, type CharacterActions } from './interactions/actions';
 import { readPreference, writePreference } from './preferences';
 import { ChatAlerts } from './chatAlerts';
@@ -20,15 +20,19 @@ import { PluginMapHost } from './interactions/plugin/mapHost';
 import { StatusController } from './statusController';
 import { PresenceFeed } from './presenceFeed';
 import { SpaceQueueClient } from './spaceQueue';
-import { mountThemePanel } from './theme';
 import { Wardrobe } from './wardrobe';
 import { mountOutfitSlots } from './outfitSlots';
 import { ProximityVoice } from './voice';
 import { TouchPad } from './touchPad';
 import { LayoutEditor } from './layoutEditor';
 import { ChatLayout } from './chatLayout';
-import { mountPrejoin, type VoicePlan } from './prejoin';
 import { fillMicrophoneSelect, preferredMicrophone, setPreferredMicrophone } from './microphone';
+import { createIcon } from './ui/icons';
+import { createMapLoader, hideBootLoader, renderSpaceSkeletons } from './ui/loadingOverlay';
+import { mountSettingsModal } from './ui/settingsModal';
+import { mountLobbyVoice, type VoicePlan } from './ui/lobbyVoice';
+import { mountQuickOutfits } from './ui/quickOutfits';
+import { mountVoiceQuickMenus } from './ui/voiceQuickMenu';
 import { automaticCameraZoom, CAMERA_ZOOM_STEP, cameraZoomPreference, formatCameraZoom, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, setCameraZoomPreference } from './cameraZoom';
 import { setRangeFill } from './range';
 import { leaveConnection, watchConnection, type ConnectionState } from './connection';
@@ -53,12 +57,15 @@ function element<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 const status = element('status');
+const hudConnectionDot = element('hud-connection-dot');
+const mapCurrentLabel = element('map-current-label');
 const join = element<HTMLButtonElement>('join');
 const joinFeedback = element('join-feedback');
 const leave = element<HTMLButtonElement>('leave');
 const send = element<HTMLButtonElement>('send');
 const messageInput = element<HTMLInputElement>('message');
 const messages = element<HTMLOListElement>('messages');
+const mapLoader = createMapLoader(element('map-loader'));
 const sceneHost = new SceneHost('game');
 const worldOverlayHost = new WorldOverlayHost(element('world-overlay'));
 const focusTracker = new FocusTracker();
@@ -66,10 +73,8 @@ const worldPrompts = new WorldPrompts(
   worldOverlayHost, element<HTMLButtonElement>('world-caption'), element<HTMLButtonElement>('world-caption-cycle'),
   zone => interactions?.label(zone), activateTarget, cycleTarget,
 );
-let overInactiveControl = false;
 let primaryTarget: TargetCandidate | undefined;
 let surfaceAudience: { mapId: string; areaId: string } | undefined;
-mountThemePanel(element<HTMLButtonElement>('theme-toggle'), element('theme-panel'));
 const client = new Client(import.meta.env.VITE_SERVER_URL || window.location.origin);
 let room: Room<SpaceProtocol> | undefined;
 let connected = false;
@@ -112,7 +117,7 @@ function renderAudioControls(state: AudioMixerState) {
   const label = on ? '关闭声音' : '开启声音';
   soundToggle.setAttribute('aria-pressed', String(on));
   soundToggle.setAttribute('aria-label', label);
-  soundToggle.title = label;
+  soundToggle.title = `${label}（右键或长按调音量）`;
   syncVolumeSlider(volumeMasterInput, volumeMasterValue, state.master);
   syncVolumeSlider(volumeVoiceInput, volumeVoiceValue, state.voice);
   syncVolumeSlider(volumeMusicInput, volumeMusicValue, state.music);
@@ -165,8 +170,8 @@ function setZenMode(enabled: boolean) {
     resetTargeting();
     emotePicker.close();
     emoteAutocomplete.close();
-    settingsPanel.hidden = true;
-    settingsToggle.setAttribute('aria-expanded', 'false');
+    voiceQuickMenus.close();
+    settingsModal.close();
     mapNavigationPanel.hidden = true;
     mapNavigationToggle.setAttribute('aria-expanded', 'false');
     if (document.activeElement === messageInput) messageInput.blur();
@@ -184,10 +189,21 @@ zenExit.addEventListener('click', () => {
   sceneHost.getCanvas()?.focus();
 });
 const voiceDevice = element<HTMLSelectElement>('voice-device');
-function refreshVoiceDevices() { void fillMicrophoneSelect(voiceDevice, voice?.deviceId || preferredMicrophone()); }
-voiceDevice.addEventListener('change', () => {
-  if (voice) void voice.setDevice(voiceDevice.value); else setPreferredMicrophone(voiceDevice.value);
+const lobbyVoice = mountLobbyVoice({
+  root: element('lobby-voice'),
+  micSwitch: element<HTMLButtonElement>('prejoin-mic'),
+  options: element('prejoin-mic-options'),
+  device: element<HTMLSelectElement>('prejoin-device'),
+  level: element('prejoin-level'),
+  muted: element<HTMLInputElement>('prejoin-muted'),
+  status: element('prejoin-status'),
+  summary: element('lobby-voice-summary'),
 });
+function refreshVoiceDevices() {
+  void fillMicrophoneSelect(voiceDevice, voice?.deviceId || preferredMicrophone());
+  voiceQuickMenus.refresh();
+  if (!isMapOpen() && !spaceEnterPending && connectionState !== 'connecting' && !pendingJoinStream) lobbyVoice.sync();
+}
 navigator.mediaDevices?.addEventListener?.('devicechange', refreshVoiceDevices);
 let worldRegistry: MapCollection | undefined;
 let spaceDirectory: WorldRegistry | undefined;
@@ -209,6 +225,7 @@ function closeQueueAndReturn() {
   showScreen('login-screen');
 }
 element<HTMLButtonElement>('space-queue-cancel').addEventListener('click', closeQueueAndReturn);
+element<HTMLButtonElement>('space-queue-close').addEventListener('click', closeQueueAndReturn);
 queuePanel.addEventListener('cancel', event => { event.preventDefault(); closeQueueAndReturn(); });
 let pageLeaving = false;
 let selectedWorld = '阳光大厅';
@@ -276,8 +293,10 @@ function setChatCollapsed(collapsed: boolean) {
   chatCard.classList.toggle('collapsed', collapsed);
   element('chat-body').hidden = collapsed;
   chatToggle.setAttribute('aria-expanded', String(!collapsed));
-  chatToggle.setAttribute('aria-label', collapsed ? '展开聊天' : '折叠聊天');
-  chatToggle.textContent = collapsed ? '展开' : '收起';
+  const label = collapsed ? '展开聊天' : '折叠聊天';
+  chatToggle.setAttribute('aria-label', label);
+  chatToggle.title = label;
+  chatToggle.replaceChildren(createIcon(collapsed ? 'chevronUp' : 'chevronDown', 'imp-icon-sm'));
   if (!collapsed) setUnread(0);
   writePreference('virtual-workspace-chat-collapsed', String(collapsed));
 }
@@ -372,15 +391,54 @@ chatOpacityInput.addEventListener('change', () => {
   chatOpacityInput.blur(); // Return keyboard movement to the map.
 });
 const settingsToggle = element<HTMLButtonElement>('settings-toggle');
-settingsToggle.addEventListener('click', () => {
-  settingsPanel.hidden = !settingsPanel.hidden;
-  settingsToggle.setAttribute('aria-expanded', String(!settingsPanel.hidden));
-  if (!settingsPanel.hidden) {
+const lobbySettingsButton = element<HTMLButtonElement>('lobby-settings');
+const mapNavigationToggle = element<HTMLButtonElement>('map-navigation-toggle');
+const mapNavigationPanel = element('map-navigation-panel');
+const settingsModal = mountSettingsModal({
+  dialog: element<HTMLDialogElement>('settings-panel'),
+  title: element('settings-title'),
+  channelTag: element('settings-channel-tag'),
+  closeButton: element<HTMLButtonElement>('settings-close'),
+  tabs: [...document.querySelectorAll<HTMLButtonElement>('[data-settings-tab]')],
+  panels: [...document.querySelectorAll<HTMLElement>('[data-settings-panel]')],
+  themeHost: element('settings-theme-host'),
+  deviceSelect: voiceDevice,
+  micTestToggle: element<HTMLButtonElement>('settings-mic-test'),
+  micTestMeter: element('settings-mic-level'),
+  micTestStatus: element('settings-mic-status'),
+}, {
+  onOpen: () => {
     emotePicker.close();
+    emoteAutocomplete.close();
+    voiceQuickMenus.close();
     mapNavigationPanel.hidden = true;
     mapNavigationToggle.setAttribute('aria-expanded', 'false');
-    refreshVoiceDevices();
-  }
+    lobbyVoice.stopPreview();
+    settingsToggle.setAttribute('aria-expanded', 'true');
+    lobbySettingsButton.setAttribute('aria-expanded', 'true');
+  },
+  onClose: () => {
+    settingsToggle.setAttribute('aria-expanded', 'false');
+    lobbySettingsButton.setAttribute('aria-expanded', 'false');
+    if (isMapOpen()) {
+      sceneHost.getCanvas()?.focus();
+    } else if (currentProfile) {
+      lobbyVoice.sync();
+    }
+  },
+  onMicrophoneChange: deviceId => {
+    if (voice) void voice.setDevice(deviceId);
+  },
+  refreshVoiceDevices: () => fillMicrophoneSelect(voiceDevice, voice?.deviceId || preferredMicrophone()),
+});
+settingsToggle.addEventListener('click', () => {
+  if (settingsModal.isOpen()) settingsModal.close();
+  else settingsModal.open();
+  settingsToggle.blur();
+});
+lobbySettingsButton.addEventListener('click', () => {
+  settingsModal.open();
+  lobbySettingsButton.blur();
 });
 
 function showScreen(id: string) {
@@ -395,8 +453,6 @@ function showScreen(id: string) {
     touchPad.refresh();
     layoutEditor.refresh();
     chatLayout.refresh();
-    element('theme-panel').hidden = true;
-    element('theme-toggle').setAttribute('aria-expanded', 'false');
     if (connected && room && sceneHost.currentMapId) {
       const entry = worldRegistry?.maps.find(map => map.id === sceneHost.currentMapId);
       if (entry && pluginMapHost && pluginMapHost.currentMapId !== entry.id) {
@@ -413,6 +469,7 @@ function showScreen(id: string) {
     closeInteractionSurfaces();
     emotePicker.close();
     emoteAutocomplete.close();
+    voiceQuickMenus.close();
     emoteBubbles.clearAll();
     toolWindow.close();
     toolStage.hide();
@@ -422,9 +479,16 @@ function showScreen(id: string) {
   syncWorldPromptVisibility();
   if (id === 'login-screen') {
     renderWelcome();
-    if (currentProfile && !document.body.dataset.resetActive) loadLobbyData();
+    if (currentProfile && !document.body.dataset.resetActive) {
+      loadLobbyData();
+      lobbyVoice.sync();
+      void quickOutfits.refresh();
+    }
   }
-  if (id === 'avatar-screen') labelSaveAppearance();
+  if (id === 'avatar-screen') {
+    lobbyVoice.stopPreview();
+    labelSaveAppearance();
+  }
   if (currentProfile && !document.body.dataset.resetActive) occupancyPoller.start();
 }
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
@@ -433,7 +497,9 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
     promise.then(value => { window.clearTimeout(timer); resolve(value); }, error => { window.clearTimeout(timer); reject(error); });
   });
 }
+let spaceEnterPending = false;
 async function chooseWorld(spaceId: string) {
+  if (spaceEnterPending || connectionState === 'connecting') return;
   const space = spaceDirectory?.spaces.find(entry => entry.id === spaceId);
   if (!space) return;
   if (!currentProfile) {
@@ -442,9 +508,9 @@ async function chooseWorld(spaceId: string) {
     element('sign-in-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
+  spaceEnterPending = true;
+  element('account-feedback').textContent = '';
   const previousProfile = currentProfile;
-  const wardrobeDraft = wardrobe.value;
-  const displayNameDraft = nameInput.value;
   try {
     const latest = await loadProfile();
     if (!latest) {
@@ -453,28 +519,22 @@ async function chooseWorld(spaceId: string) {
       element('account-feedback').textContent = '登录已失效，请重新登录后进入空间。';
       return;
     }
-    const sameAccount = latest.id === previousProfile.id;
     showIdentity(latest);
-    if (sameAccount) {
-      wardrobe.replace(mergeAppearanceDraft(wardrobeDraft, previousProfile, latest), false);
-      if (displayNameDraft.trim() !== (previousProfile.displayName ?? previousProfile.name)) {
-        nameInput.value = displayNameDraft;
-        wardrobe.renderName();
-        renderWelcome();
-      }
-    } else {
-      joinFeedback.textContent = '当前登录账号已切换；已清除原账号未保存的造型草稿，请确认新账号资料。';
+    if (latest.id !== previousProfile.id) {
+      element('account-feedback').textContent = '当前登录账号已切换，请确认新账号资料后再次点击进入空间。';
+      return;
     }
   } catch (error) {
     element('account-feedback').textContent = `读取账号失败：${error instanceof Error ? error.message : String(error)}`;
     return;
+  } finally {
+    spaceEnterPending = false;
   }
   selectedSpaceId = space.id;
   selectedWorld = space.name;
-  element('chosen-world-label').textContent = space.name;
-  element('join-world-name').textContent = space.name;
   element('map-world-name').textContent = space.name;
-  showScreen('avatar-screen');
+  const plan = lobbyVoice.consumePlan();
+  void enterWorld(plan);
 }
 element<HTMLDivElement>('world-list').addEventListener('click', event => {
   const tile = (event.target as HTMLElement).closest<HTMLButtonElement>('.world-tile[data-world]');
@@ -482,36 +542,91 @@ element<HTMLDivElement>('world-list').addEventListener('click', event => {
 });
 async function loadSpaces() {
   const list = element('world-list');
+  delete list.dataset.count;
+  renderSpaceSkeletons(list, 2);
   try {
     const response = await fetch('/api/world', { signal: AbortSignal.timeout(12_000) });
     if (!response.ok) throw new Error('空间目录加载失败');
     spaceDirectory = validateWorldRegistry(worldRegistryResponseSchema.parse(await response.json()));
+    list.removeAttribute('aria-busy');
+    list.dataset.count = String(spaceDirectory.spaces.length);
     list.replaceChildren(...spaceDirectory.spaces.map(space => {
       const tile = document.createElement('button');
-      tile.type = 'button'; tile.className = 'world-tile'; tile.dataset.world = space.id;
+      tile.type = 'button';
+      tile.className = 'world-tile imp-space-card';
+      tile.dataset.world = space.id;
+
       const cover = document.createElement('img');
-      cover.className = 'world-art'; cover.src = space.cover; cover.alt = '';
-      const name = document.createElement('span'); name.className = 'world-title'; name.textContent = space.name;
-      const online = document.createElement('span'); online.className = 'world-online'; online.dataset.spaceOnline = space.id;
-      const action = document.createElement('span'); action.className = 'world-join';
-      tile.append(cover, name, online);
+      cover.className = 'world-art';
+      cover.src = space.cover;
+      cover.alt = '';
+
+      const body = document.createElement('div');
+      body.className = 'imp-space-body';
+
+      const name = document.createElement('span');
+      name.className = 'world-title';
+      name.textContent = space.name;
+
+      const online = document.createElement('span');
+      online.className = 'world-online';
+      online.dataset.spaceOnline = space.id;
+
+      body.append(name, online);
       if (space.description) {
-        const description = document.createElement('span'); description.className = 'world-description'; description.textContent = space.description;
-        tile.append(description);
+        const description = document.createElement('span');
+        description.className = 'world-description';
+        description.textContent = space.description;
+        body.append(description);
       }
-      tile.append(action);
+
+      const action = document.createElement('span');
+      action.className = 'world-join';
+      const actionLabel = document.createElement('span');
+      actionLabel.className = 'imp-space-join-label';
+      actionLabel.textContent = '进入空间';
+      action.append(actionLabel, createIcon('arrowRight', 'imp-icon-sm'));
+      body.append(action);
+
+      tile.append(cover, body);
       return tile;
     }));
     renderWorldTiles();
-  } catch (error) { list.textContent = `空间目录加载失败：${String(error)}`; }
+  } catch (error) {
+    list.removeAttribute('aria-busy');
+    delete list.dataset.count;
+    list.textContent = `空间目录加载失败：${String(error)}`;
+  }
 }
 function renderWorldTiles() {
   const singleSpace = (spaceDirectory?.spaces.length ?? 0) <= 1;
-  element('world-title').textContent = singleSpace ? '进入空间' : '去哪儿？';
-  for (const action of document.querySelectorAll('#world-list .world-join')) action.textContent = currentProfile ? '去换装' : '登录后进入';
+  element('world-title').textContent = singleSpace ? '进入空间' : '选择空间';
+  const totalBadge = element('lobby-online-total');
+  if (occupancy && occupancy.spaces.length > 0) {
+    const totalOnline = occupancy.spaces.reduce((sum, item) => sum + item.online, 0);
+    totalBadge.hidden = false;
+    const dot = document.createElement('span');
+    dot.className = 'imp-status-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.textContent = `当前 ${totalOnline} 人在线`;
+    totalBadge.replaceChildren(dot, text);
+  } else {
+    totalBadge.hidden = true;
+  }
+  for (const action of document.querySelectorAll('#world-list .imp-space-join-label')) {
+    action.textContent = currentProfile ? '进入空间' : '登录后进入';
+  }
   for (const count of document.querySelectorAll<HTMLElement>('#world-list .world-online')) {
     const item = occupancy?.spaces.find(space => space.id === count.dataset.spaceOnline);
-    count.textContent = item ? `在线人数 ${item.online} / ${item.capacity}` : occupancyLoaded ? '人数暂不可用' : '正在读取人数…';
+    if (item) {
+      const dot = document.createElement('span');
+      dot.className = 'imp-status-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      count.replaceChildren(dot, document.createTextNode(`在线人数 ${item.online} / ${item.capacity}`));
+    } else {
+      count.textContent = occupancyLoaded ? '人数暂不可用' : '正在读取人数…';
+    }
   }
 }
 let lobbyDataStarted = false;
@@ -528,6 +643,10 @@ document.querySelectorAll<HTMLButtonElement>('[data-back]').forEach(button => {
       const own = room?.state.players.get(room.sessionId);
       if (own) wardrobe.replace(appearanceSchema.parse(JSON.parse(own.appearance)), false);
       restoreWardrobeNavigation();
+    } else if (target === 'login-screen' && currentProfile) {
+      nameInput.value = currentProfile.displayName ?? currentProfile.name;
+      wardrobe.replace(appearanceSchema.parse(currentProfile.currentAppearance ?? currentProfile.appearance), false);
+      renderWelcome();
     }
     showScreen(target);
   });
@@ -547,11 +666,42 @@ const wardrobe = new Wardrobe({
 });
 function restoreWardrobeNavigation() {
   worldWardrobe = false;
-  const label = document.createElement('span'); label.id = 'join-world-name'; label.textContent = selectedWorld;
-  join.replaceChildren('进入', label);
+  join.textContent = '保存并返回大厅';
   const back = document.querySelector<HTMLButtonElement>('#avatar-screen [data-back]')!;
-  back.dataset.back = 'login-screen'; back.textContent = '返回空间列表';
+  back.dataset.back = 'login-screen';
+  back.textContent = '返回大厅';
 }
+let wardrobeOpenPending = false;
+async function openLobbyWardrobe() {
+  if (!currentProfile || wardrobeOpenPending) return;
+  wardrobeOpenPending = true;
+  element('account-feedback').textContent = '';
+  const previousProfile = currentProfile;
+  try {
+    const latest = await loadProfile();
+    if (!latest) {
+      syncAccountProfile(undefined);
+      clearIdentity();
+      element('account-feedback').textContent = '登录已失效，请重新登录。';
+      return;
+    }
+    showIdentity(latest);
+    joinFeedback.textContent = latest.id === previousProfile.id
+      ? ''
+      : '当前登录账号已切换；已清除原账号未保存的造型草稿，请确认新账号资料。';
+  } catch (error) {
+    element('account-feedback').textContent = `读取账号失败：${error instanceof Error ? error.message : String(error)}`;
+    return;
+  } finally {
+    wardrobeOpenPending = false;
+  }
+  lobbyVoice.stopPreview();
+  restoreWardrobeNavigation();
+  showScreen('avatar-screen');
+}
+element<HTMLButtonElement>('open-wardrobe').addEventListener('click', () => {
+  void openLobbyWardrobe();
+});
 function renderWelcome() {
   element('welcome-name').textContent = nameInput.value.trim() || '小访客';
   void drawAppearancePreview(element<HTMLCanvasElement>('welcome-canvas'), wardrobe.value).catch(() => {});
@@ -582,21 +732,46 @@ async function persistProfile() {
   const options = joinSchema.parse({ name: nameInput.value, avatar: currentAvatar, appearance: wardrobe.value });
   showIdentity(await saveProfile(options));
 }
+let loadedQuickOutfitsForUser: string | undefined;
+const quickOutfits = mountQuickOutfits(element('quick-outfits'), {
+  current: () => wardrobe.value,
+  onSelect: async appearance => {
+    element('account-feedback').textContent = '';
+    wardrobe.replace(appearance, false);
+    renderWelcome();
+    try {
+      await persistProfile();
+    } catch (error) {
+      element('account-feedback').textContent = `切换造型失败：${error instanceof Error ? error.message : String(error)}`;
+      if (currentProfile) {
+        wardrobe.replace(appearanceSchema.parse(currentProfile.currentAppearance ?? currentProfile.appearance), false);
+        renderWelcome();
+      }
+      throw error;
+    }
+  },
+});
 const outfits = mountOutfitSlots(element<HTMLDialogElement>('outfit-dialog'), element('outfit-slots'), element('outfit-status'), {
   current: () => wardrobe.value,
   wear: appearance => wardrobe.replace(appearance),
   saved: async () => {
-    try { await persistProfile(); return '也已设为当前身份的造型'; }
-    catch (error) { return `但同步到身份失败：${error instanceof Error ? error.message : String(error)}`; }
+    try {
+      await persistProfile();
+      void quickOutfits.refresh();
+      return '也已设为当前身份的造型';
+    } catch (error) {
+      return `但同步到身份失败：${error instanceof Error ? error.message : String(error)}`;
+    }
   },
 });
 /** The button reads 保存造型 only until it is first used (or an outfit already exists); after that it opens 我的造型. */
 const saveAppearance = element<HTMLButtonElement>('save-appearance');
+const saveAppearanceLabel = element('save-appearance-label');
 const OUTFITS_OPENED_KEY = 'virtual-workspace-outfits-opened';
 function labelSaveAppearance() {
   const opened = readPreference(OUTFITS_OPENED_KEY) === '1';
-  saveAppearance.textContent = opened ? '我的造型' : '保存造型';
-  if (!opened) void outfits.hasSaved().then(saved => { if (saved) saveAppearance.textContent = '我的造型'; });
+  saveAppearanceLabel.textContent = opened ? '我的造型' : '保存造型';
+  if (!opened) void outfits.hasSaved().then(saved => { if (saved) saveAppearanceLabel.textContent = '我的造型'; });
 }
 saveAppearance.addEventListener('click', () => {
   outfits.open();
@@ -616,9 +791,9 @@ const layoutEditor = new LayoutEditor({
   actionBar: element('positional-controls'),
 }, touchPad);
 touchPad.onEditRequest = () => layoutEditor.open();
+element<HTMLButtonElement>('layout-close').addEventListener('click', () => layoutEditor.close());
 element<HTMLButtonElement>('layout-edit').addEventListener('click', () => {
-  element('settings-panel').hidden = true;
-  element('settings-toggle').setAttribute('aria-expanded', 'false');
+  settingsModal.close();
   layoutEditor.open();
 });
 
@@ -632,17 +807,29 @@ function showIdentity(value: Profile) {
   currentAvatar = value.avatar;
   wardrobe.replace(appearanceSchema.parse(value.currentAppearance ?? value.appearance), false);
   element('account-status').textContent = `已登录：${value.displayName ?? value.name}（@${value.username ?? '匿名'} · ${value.role === 'admin' ? '管理员' : '成员'}）`;
+  element('welcome-handle').textContent = `@${value.username ?? '匿名'} · ${value.role === 'admin' ? '管理员' : '成员'}`;
   syncAccountProfile(value);
   renderWelcome();
+  if (loadedQuickOutfitsForUser !== value.id) {
+    loadedQuickOutfitsForUser = value.id;
+    void quickOutfits.refresh();
+  } else {
+    quickOutfits.syncActive();
+  }
+  if (!isMapOpen() && !spaceEnterPending && connectionState !== 'connecting' && !pendingJoinStream) lobbyVoice.sync();
 }
 function clearIdentity() {
   currentProfile = undefined;
+  loadedQuickOutfitsForUser = undefined;
   occupancyPoller.stop();
+  lobbyVoice.stopPreview();
+  quickOutfits.clear();
   setLoginRoute(true, location.pathname !== '/login');
   showScreen('login-screen');
   nameInput.value = '小访客';
   currentAvatar = 'mint';
   wardrobe.replace(appearanceSchema.parse(DEFAULT_APPEARANCE), false);
+  element('welcome-handle').textContent = '';
   syncAccountProfile(undefined);
   renderWelcome();
 }
@@ -653,8 +840,13 @@ const accounts = mountAccounts(value => {
   renderWorldTiles();
 });
 syncAccountProfile = accounts.syncProfile;
-const identityReady = accounts.ready.then(value => { currentProfile = value; if (value) showIdentity(value); renderWorldTiles(); })
-  .catch(error => { status.textContent = error instanceof Error ? error.message : String(error); });
+const identityReady = accounts.ready
+  .then(value => {
+    if (value && (!currentProfile || currentProfile.id !== value.id)) showIdentity(value);
+    renderWorldTiles();
+  })
+  .catch(error => { status.textContent = error instanceof Error ? error.message : String(error); })
+  .finally(() => { hideBootLoader(); });
 
 function setConnected(value: boolean) {
   connected = value;
@@ -679,6 +871,7 @@ function renderMapNavigation() {
   const own = activeRoom?.state.players.get(activeRoom.sessionId);
   const mapId = own?.mapId ?? '';
   const current = worldRegistry?.maps.find(map => map.id === mapId);
+  mapCurrentLabel.textContent = current ? current.id : '';
   element('map-navigation-position').textContent = current ? `当前位置：${current.id}` : '当前位置：等待地图数据…';
   const counts = new Map<string, number>();
   if (activeRoom) for (const player of activeRoom.state.players.values()) {
@@ -710,6 +903,10 @@ async function quickTravel(mapId: string) {
     const result: InteractionResult = await activeRoom.request('quickTravel', { mapId });
     if (room !== activeRoom) return;
     element('map-navigation-feedback').textContent = result.ok ? result.message : `前往失败：${result.message}`;
+    if (result.ok) {
+      mapNavigationPanel.hidden = true;
+      mapNavigationToggle.setAttribute('aria-expanded', 'false');
+    }
   } catch (error) {
     if (room === activeRoom) element('map-navigation-feedback').textContent = `前往失败：${error instanceof Error ? error.message : String(error)}`;
   } finally {
@@ -719,9 +916,6 @@ async function quickTravel(mapId: string) {
     }
   }
 }
-const mapNavigationToggle = element<HTMLButtonElement>('map-navigation-toggle');
-const mapNavigationPanel = element('map-navigation-panel');
-const settingsPanel = element('settings-panel');
 const awayBlurDelay = element<HTMLSelectElement>('away-blur-delay');
 const awayIdleTimeout = element<HTMLSelectElement>('away-idle-timeout');
 let clientConfig = DEFAULT_CLIENT_CONFIG;
@@ -809,7 +1003,6 @@ function syncWorldPromptVisibility(): void {
 
 function resetTargeting(): void {
   focusTracker.reset();
-  overInactiveControl = false;
   primaryTarget = undefined;
   worldPrompts.clear();
 }
@@ -831,7 +1024,6 @@ function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined
     interactions?.setZones(zones.filter(zone => zone.kind === 'Portal'));
     return;
   }
-  overInactiveControl = zones.some(zone => !isZoneEligible(zone, player.privateAreaId));
   let surfaceZones = zones;
   if (surfaceHost.isOpen()) {
     const activeZone = surfaceHost.activeZone();
@@ -899,6 +1091,7 @@ const toolWindow = new ToolWindow({
   onOpen: () => {
     emotePicker.close();
     emoteAutocomplete.close();
+    voiceQuickMenus.close();
     worldPrompts.clearWhisper();
     syncWorldPromptVisibility();
   },
@@ -908,6 +1101,7 @@ const toolWindow = new ToolWindow({
 });
 const surfaceHost = new SurfaceHost(element('interaction-window-host'), document.querySelector<HTMLElement>('.map-topbar')!, () => {
   closeInteractionPanels();
+  voiceQuickMenus.close();
   const player = room?.state?.players.get(room.sessionId);
   surfaceAudience = player && { mapId: player.mapId, areaId: player.privateAreaId };
 });
@@ -942,8 +1136,7 @@ const emotePicker = new EmotePickerController({
   },
   onOpen: () => {
     emoteAutocomplete.close();
-    settingsPanel.hidden = true;
-    settingsToggle.setAttribute('aria-expanded', 'false');
+    voiceQuickMenus.close();
     mapNavigationPanel.hidden = true;
     mapNavigationToggle.setAttribute('aria-expanded', 'false');
   },
@@ -955,16 +1148,48 @@ const emotePicker = new EmotePickerController({
     else sceneHost.getCanvas()?.focus();
   },
 });
+const voiceQuickMenus = mountVoiceQuickMenus({
+  soundToggle,
+  voiceMic,
+  volumePopover: element('voice-volume-popover'),
+  micPopover: element('voice-mic-popover'),
+  audioMixer,
+  getCurrentDeviceId: () => voice?.deviceId || preferredMicrophone(),
+  isVoiceActive: () => Boolean(voice && !voiceDisconnect.hidden),
+  onSelectDevice: async deviceId => {
+    if (voice) await voice.setDevice(deviceId);
+    else setPreferredMicrophone(deviceId);
+    refreshVoiceDevices();
+  },
+  onDisconnect: () => {
+    voice?.disable();
+  },
+  onOpenAudioSettings: () => {
+    settingsModal.open('audio');
+  },
+  onOpen: () => {
+    emotePicker.close();
+    emoteAutocomplete.close();
+    mapNavigationPanel.hidden = true;
+    mapNavigationToggle.setAttribute('aria-expanded', 'false');
+  },
+});
 setZenMode(zenMode);
 const inputRouter = new InputRouter({
   isMapOpen,
-  isModalOpen: () => surfaceHost.isBlockingMapInput(),
+  isModalOpen: () => surfaceHost.isBlockingMapInput() || settingsModal.isOpen(),
   isMapInteractionBlocked: () => toolWindow.isOpen(),
   closeToolWindow: () => toolWindow.close(),
+  closeModal: () => {
+    if (!settingsModal.isOpen()) return false;
+    settingsModal.close();
+    return true;
+  },
   closeSurface: () => surfaceHost.close(),
   closeAuxiliaryLayers: () => {
     if (emoteAutocomplete.close()) return true;
     if (emotePicker.close()) return true;
+    if (voiceQuickMenus.close()) return true;
     let closed = closeInteractionPanels();
     if (!closed && zenMode) {
       setZenMode(false);
@@ -973,15 +1198,11 @@ const inputRouter = new InputRouter({
     return closed;
   },
   activatePrimaryEntry: () => !zenMode && Boolean(primaryTarget && activateTarget(primaryTarget, false)),
-  activateFallbackAction: () => {
-    if (!zenMode && !overInactiveControl && !primaryTarget) void actions?.activate();
-  },
+  activateFallbackAction: () => {},
   focusMapCanvas: () => { sceneHost.getCanvas()?.focus(); },
 });
 function closeInteractionPanels(): boolean {
-  const closed = !settingsPanel.hidden || !mapNavigationPanel.hidden;
-  settingsPanel.hidden = true;
-  settingsToggle.setAttribute('aria-expanded', 'false');
+  const closed = !mapNavigationPanel.hidden;
   mapNavigationPanel.hidden = true;
   mapNavigationToggle.setAttribute('aria-expanded', 'false');
   return closed;
@@ -992,22 +1213,31 @@ mapNavigationToggle.addEventListener('click', () => {
   mapNavigationToggle.setAttribute('aria-expanded', String(!mapNavigationPanel.hidden));
   if (!mapNavigationPanel.hidden) {
     emotePicker.close();
-    settingsPanel.hidden = true;
-    settingsToggle.setAttribute('aria-expanded', 'false');
+    voiceQuickMenus.close();
     renderMapNavigation();
   }
   mapNavigationToggle.blur();
+});
+document.addEventListener('pointerdown', event => {
+  if (mapNavigationPanel.hidden) return;
+  const target = event.target;
+  if (target instanceof Node && (mapNavigationPanel.contains(target) || mapNavigationToggle.contains(target))) return;
+  mapNavigationPanel.hidden = true;
+  mapNavigationToggle.setAttribute('aria-expanded', 'false');
 });
 function setConnectionState(value: ConnectionState, message: string, notify = false) {
   connectionState = value;
   document.body.dataset.connectionState = value;
   status.dataset.connectionState = value;
   status.textContent = message;
+  hudConnectionDot.dataset.tone = value === 'connected' ? 'online' : value === 'disconnected' ? 'offline' : 'warn';
   setConnected(value === 'connected');
   connectionNotice.hidden = !notify;
   if (notify || value === 'disconnected') {
+    mapLoader.hide();
     emotePicker.close();
     emoteAutocomplete.close();
+    voiceQuickMenus.close();
     toolWindow.close();
     toolStage.hide();
   }
@@ -1028,6 +1258,8 @@ function setConnectionState(value: ConnectionState, message: string, notify = fa
 }
 function cleanup() {
   delete status.dataset.sessionId;
+  mapLoader.hide();
+  settingsModal.close();
   stopConnectionWatch?.();
   stopConnectionWatch = undefined;
   queueAttempt?.cancel();
@@ -1043,6 +1275,7 @@ function cleanup() {
   travelPending = false;
   mapNavigationPanel.hidden = true;
   mapNavigationToggle.setAttribute('aria-expanded', 'false');
+  mapCurrentLabel.textContent = '';
   element('map-navigation-feedback').textContent = '';
   renderMapNavigation();
   resetTargeting();
@@ -1054,6 +1287,9 @@ function cleanup() {
   pluginMapHost = undefined;
   voice?.dispose();
   voice = undefined;
+  const voiceStatusEl = element('voice-status');
+  voiceStatusEl.dataset.voiceState = 'off';
+  voiceStatusEl.textContent = '语音已关闭';
   interactions = undefined;
   actions?.dispose();
   actions = undefined;
@@ -1064,6 +1300,7 @@ function cleanup() {
   presenceFeed = undefined;
   emotePicker.close();
   emoteAutocomplete.close();
+  voiceQuickMenus.close();
   emoteBubbles.clearAll();
   toolWindow.close();
   toolStage.detachRoom();
@@ -1076,28 +1313,34 @@ function cleanup() {
   join.disabled = false;
   leave.disabled = true;
 }
-const prejoin = mountPrejoin({
-  dialog: element<HTMLDialogElement>('prejoin-dialog'), worldLabels: [element('prejoin-world'), element('prejoin-enter-world')],
-  micSwitch: element<HTMLButtonElement>('prejoin-mic'), options: element('prejoin-mic-options'),
-  device: element<HTMLSelectElement>('prejoin-device'), level: element('prejoin-level'),
-  muted: element<HTMLInputElement>('prejoin-muted'), status: element('prejoin-status'),
-  enter: element<HTMLButtonElement>('prejoin-enter'), cancel: element<HTMLButtonElement>('prejoin-cancel'),
-}, plan => { void enterWorld(plan); });
 element<HTMLFormElement>('join-form').addEventListener('submit', event => {
   event.preventDefault();
   if (join.disabled) return;
   joinFeedback.textContent = '';
+  join.disabled = true;
   if (worldWardrobe && room) {
-    join.disabled = true;
     const wardrobeRoom = room;
     void persistProfile().then(() => {
       if (room !== wardrobeRoom || !worldWardrobe) return;
+      void quickOutfits.refresh();
       restoreWardrobeNavigation();
       showScreen('map-screen');
-    }).catch(error => { joinFeedback.textContent = `保存失败：${String(error)}`; }).finally(() => { join.disabled = false; });
+    }).catch(error => {
+      joinFeedback.textContent = `保存失败：${error instanceof Error ? error.message : String(error)}`;
+    }).finally(() => {
+      join.disabled = false;
+    });
     return;
   }
-  prejoin.open(selectedWorld);
+  void persistProfile().then(() => {
+    void quickOutfits.refresh();
+    renderWelcome();
+    showScreen('login-screen');
+  }).catch(error => {
+    joinFeedback.textContent = `保存失败：${error instanceof Error ? error.message : String(error)}`;
+  }).finally(() => {
+    join.disabled = false;
+  });
 });
 async function enterWorld(plan: VoicePlan, retry = false) {
   if (!currentProfile) {
@@ -1110,6 +1353,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
   pendingJoinStream = plan.stream;
   join.disabled = true;
   joinFeedback.textContent = '';
+  element('account-feedback').textContent = '';
   leavingIntentionally = false;
   setConnectionState('connecting', retry ? '正在重新连接空间…' : '连接中…', retry);
   const generation = ++joinGeneration;
@@ -1131,19 +1375,18 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     if (!space || !spaceDirectory) throw new Error('请先选择空间');
     worldRegistry = { initialMap: space.initialMap, maps: space.maps.map(id => spaceDirectory!.maps.find(map => map.id === id)!) };
     const roomOptions = spaceJoinSchema.parse({ ...options, spaceId: space.id });
-    joinFeedback.textContent = '正在检查空间人数…';
     const attempt = new SpaceQueueClient(space.id, ahead => {
       if (!isCurrentJoin()) return;
       if (!queuePanel.open) queuePanel.showModal();
-      joinFeedback.textContent = '';
       queueStatus.textContent = ahead === 0 ? '前面没有其他人，等待空位…' : `前面还有 ${ahead} 人`;
     });
     queueAttempt = attempt;
     const queueTicket = await attempt.wait();
     if (!isCurrentJoin()) { stopPlannedStream(); attempt.cancel(); return; }
     if (queuePanel.open) queuePanel.close();
-    joinFeedback.textContent = '';
     showScreen('map-screen');
+    mapLoader.show(`正在进入 ${selectedWorld}…`, wardrobe.value);
+    mapLoader.setProgress(0.15);
     status.textContent = '轮到你了，正在连接…';
     const pluginsReady = getClientPlugins();
     const emoteCatalogReady = getEmoteCatalog();
@@ -1422,14 +1665,15 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       return;
     }
     setConnectionState('disconnected', '连接未建立');
-    showScreen(currentProfile ? 'avatar-screen' : 'login-screen');
-    joinFeedback.textContent = `进入失败：${error instanceof Error ? error.message : String(error)}`;
+    showScreen('login-screen');
+    element('account-feedback').textContent = `进入失败：${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
 window.addEventListener('pagehide', () => {
   pageLeaving = true;
   occupancyPoller.stop();
+  lobbyVoice.stopPreview();
   joinGeneration++;
   const departingRoom = room;
   room = undefined;
@@ -1443,7 +1687,7 @@ window.addEventListener('pageshow', event => {
   joinGeneration++;
   cleanup();
   setConnectionState('disconnected', '已离开，可以重新进入');
-  showScreen(currentProfile ? 'avatar-screen' : 'login-screen');
+  showScreen('login-screen');
 });
 async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
   const entry = worldRegistry?.maps.find(map => map.id === mapId);
@@ -1453,72 +1697,81 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
   interactions?.setZone(undefined);
   emoteBubbles.clearAll();
   worldOverlayHost.detachCamera();
-  await sceneHost.loadMap({
-    entry,
-    room: activeRoom,
-    isCurrentRoom: () => room === activeRoom,
-    hooks: {
-      canReceiveKeyboardInput: () => inputRouter.canReceiveMapInput(),
-      virtualInput: () => touchPad.read(),
-      activate: () => inputRouter.handlePrimaryInteract(),
-      canInteract: () => !zenMode && inputRouter.canInteractWithMap(),
-      canTarget: target => target.kind === 'seat' || Boolean(interactions?.supportsZone(target.zone)),
-      selectedTargetKey: () => focusTracker.selectionKey,
-      onTargetClick: target => { activateTarget(target); },
-      connected: () => connected && !travelPending && !sceneHost.isRendering && sceneHost.currentMapId === activeRoom.state.players.get(activeRoom.sessionId)?.mapId,
-      zoneChanged: () => {
-        const player = activeRoom.state.players.get(activeRoom.sessionId);
-        syncInteractionTargets(entry, player);
+  mapLoader.show(`正在加载 ${entry.id}…`, wardrobe.value);
+  try {
+    const loaded = await sceneHost.loadMap({
+      entry,
+      room: activeRoom,
+      isCurrentRoom: () => room === activeRoom,
+      hooks: {
+        canReceiveKeyboardInput: () => inputRouter.canReceiveMapInput(),
+        virtualInput: () => touchPad.read(),
+        activate: () => inputRouter.handlePrimaryInteract(),
+        canInteract: () => !zenMode && inputRouter.canInteractWithMap(),
+        canTarget: target => target.kind === 'seat' || Boolean(interactions?.supportsZone(target.zone)),
+        selectedTargetKey: () => focusTracker.selectionKey,
+        onTargetClick: target => { activateTarget(target); },
+        connected: () => connected && !travelPending && !sceneHost.isRendering && sceneHost.currentMapId === activeRoom.state.players.get(activeRoom.sessionId)?.mapId,
+        zoneChanged: () => {
+          const player = activeRoom.state.players.get(activeRoom.sessionId);
+          syncInteractionTargets(entry, player);
+        },
+        namesVisible: () => namesVisible,
+        speaking: id => voice?.isSpeaking(id) ?? false,
+        onLoadProgress: progress => mapLoader.setProgress(progress),
+        onSceneCreated: () => mapLoader.hide(),
+        onRenderSync: (camera, _ownAnchor, playerAnchors) => {
+          surfaceHost.syncPosition(box => {
+            const rect = sceneHost.getCanvas()?.getBoundingClientRect();
+            if (!rect?.width || !rect.height) return;
+            const { x: left, y: top } = projectWorldToViewport(box.x, box.y, camera, rect);
+            const { x: right, y: bottom } = projectWorldToViewport(box.x + box.width, box.y + box.height, camera, rect);
+            return { left, right, top, bottom, centerX: (left + right) / 2, centerY: (top + bottom) / 2 };
+          });
+          emoteBubbles.syncAnchors(playerAnchors);
+          const own = activeRoom.state.players.get(activeRoom.sessionId);
+          if (own && own.connected && own.mapId === entry.id && pluginMapHost?.currentMapId === entry.id) {
+            pluginMapHost.syncPlayerState(own.x, own.y, own.privateAreaId);
+          }
+          syncWorldPromptVisibility();
+        },
       },
-      namesVisible: () => namesVisible,
-      speaking: id => voice?.isSpeaking(id) ?? false,
-      onRenderSync: (camera, _ownAnchor, playerAnchors) => {
-        surfaceHost.syncPosition(box => {
-          const rect = sceneHost.getCanvas()?.getBoundingClientRect();
-          if (!rect?.width || !rect.height) return;
-          const { x: left, y: top } = projectWorldToViewport(box.x, box.y, camera, rect);
-          const { x: right, y: bottom } = projectWorldToViewport(box.x + box.width, box.y + box.height, camera, rect);
-          return { left, right, top, bottom, centerX: (left + right) / 2, centerY: (top + bottom) / 2 };
+      onMapData: (tilewidth, tileheight) => {
+        automaticZoom = automaticCameraZoom(tilewidth, tileheight);
+        renderCameraZoom();
+      },
+      onMapChanged: () => {
+        musicController.setMapBgm(null);
+        pluginMapHost?.leaveMap();
+        emotePicker.close();
+        emoteAutocomplete.close();
+        emoteBubbles.clearAll();
+        toolWindow.close();
+        toolStage.hide();
+        voice?.mapChanged();
+      },
+      onSceneReady: () => {
+        interactions?.refreshContext();
+        if (document.body.classList.contains('map-open')) {
+          musicController.setMapBgm(entry.bgmUrl ?? null, entry.bgmVolume ?? 1);
+          pluginMapHost?.enterMap(entry);
+          const own = activeRoom.state.players.get(activeRoom.sessionId);
+          if (own && own.connected && own.mapId === entry.id) {
+            pluginMapHost?.syncPlayerState(own.x, own.y, own.privateAreaId);
+          }
+        }
+        worldOverlayHost.attachCamera({
+          getCamera: () => sceneHost.getCamera(),
+          getCanvas: () => sceneHost.getCanvas(),
         });
-        emoteBubbles.syncAnchors(playerAnchors);
-        const own = activeRoom.state.players.get(activeRoom.sessionId);
-        if (own && own.connected && own.mapId === entry.id && pluginMapHost?.currentMapId === entry.id) {
-          pluginMapHost.syncPlayerState(own.x, own.y, own.privateAreaId);
-        }
-        syncWorldPromptVisibility();
+        worldOverlayHost.sync();
       },
-    },
-    onMapData: (tilewidth, tileheight) => {
-      automaticZoom = automaticCameraZoom(tilewidth, tileheight);
-      renderCameraZoom();
-    },
-    onMapChanged: () => {
-      musicController.setMapBgm(null);
-      pluginMapHost?.leaveMap();
-      emotePicker.close();
-      emoteAutocomplete.close();
-      emoteBubbles.clearAll();
-      toolWindow.close();
-      toolStage.hide();
-      voice?.mapChanged();
-    },
-    onSceneReady: () => {
-      interactions?.refreshContext();
-      if (document.body.classList.contains('map-open')) {
-        musicController.setMapBgm(entry.bgmUrl ?? null, entry.bgmVolume ?? 1);
-        pluginMapHost?.enterMap(entry);
-        const own = activeRoom.state.players.get(activeRoom.sessionId);
-        if (own && own.connected && own.mapId === entry.id) {
-          pluginMapHost?.syncPlayerState(own.x, own.y, own.privateAreaId);
-        }
-      }
-      worldOverlayHost.attachCamera({
-        getCamera: () => sceneHost.getCamera(),
-        getCanvas: () => sceneHost.getCanvas(),
-      });
-      worldOverlayHost.sync();
-    },
-  });
+    });
+    if (!loaded && !sceneHost.isRendering) mapLoader.hide();
+  } catch (error) {
+    mapLoader.hide();
+    throw error;
+  }
 }
 
 function leaveWorld() {
@@ -1572,7 +1825,7 @@ messageInput.addEventListener('keydown', event => {
   }
 });
 window.addEventListener('keydown', event => {
-  if (event.defaultPrevented || event.isComposing || event.repeat || !connected || zenMode) return;
+  if (event.defaultPrevented || event.isComposing || event.repeat || !connected || zenMode || settingsModal.isOpen()) return;
   if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey &&
       (event.target === document.body || event.target === sceneHost.getCanvas())) {
     if (cycleTarget()) event.preventDefault();

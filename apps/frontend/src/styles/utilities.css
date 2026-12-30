@@ -1,0 +1,41 @@
+@layer utilities {
+  .u-flex {
+    display: flex;
+  }
+
+  .u-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .u-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .u-grow {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .u-truncate {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .u-muted {
+    color: var(--ink-2);
+  }
+
+  .u-pixel-art {
+    image-rendering: pixelated;
+  }
+
+  .u-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}

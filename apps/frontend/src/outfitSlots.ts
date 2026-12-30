@@ -161,6 +161,9 @@ export function mountOutfitSlots(dialog: HTMLDialogElement, list: HTMLElement, s
     confirming = -1;
     requestId++;
   });
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
   return {
     open() {
       const currentRequest = ++requestId;
