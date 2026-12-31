@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='9' fill='%23826eb8' stroke='%237e6e9c' stroke-width='2.5'/%3E%3Cpath d='M14.5 7.5 Q15.2 15.8 23.5 16.5 Q15.2 17.2 14.5 25.5 Q13.8 17.2 5.5 16.5 Q13.8 15.8 14.5 7.5 Z' fill='%23fffdf9'/%3E%3Cpath d='M23 5.5 Q23.4 8.6 26.5 9 Q23.4 9.4 23 12.5 Q22.6 9.4 19.5 9 Q22.6 8.6 23 5.5 Z' fill='%23e296b2'/%3E%3C/svg%3E" />
     <title>Impartation</title>
     <script>
@@ -334,46 +334,68 @@
         <section class="flow-screen map-screen" id="map-screen" aria-label="全屏世界地图" hidden>
           <div id="map-loader" class="imp-map-loader" hidden></div>
 
-          <div class="map-topbar">
-            <div class="imp-hud-left">
-              <button id="map-navigation-toggle" class="imp-hud-title" type="button" aria-expanded="false" aria-controls="map-navigation-panel">
-                <span id="hud-connection-dot" class="imp-status-dot imp-hud-live-dot" data-tone="offline" aria-hidden="true"></span>
-                <strong id="map-world-name">阳光大厅</strong>
-                <span id="map-current-label" class="imp-hud-submap"></span>
-                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
-              </button>
-              <span id="status" class="imp-hud-cap imp-status-text" role="status" aria-live="polite">连接中…</span>
-              <output id="pomodoro-pinned-hud" class="imp-hud-cap imp-pomodoro-cap" aria-label="固定番茄钟" aria-live="off" hidden></output>
-              <div id="map-indicators" class="map-indicators" aria-label="当前状态">
-                <span class="zone-entry-slot"><button id="attachment-clear" class="map-state-icon" type="button" aria-label="清除当前附着" title="清除当前附着" hidden disabled></button></span>
+          <div class="map-header">
+            <div class="map-topbar">
+              <div class="imp-hud-left">
+                <button id="map-navigation-toggle" class="imp-hud-title" type="button" aria-expanded="false" aria-controls="map-navigation-panel">
+                  <span id="hud-connection-dot" class="imp-status-dot imp-hud-live-dot" data-tone="offline" aria-hidden="true"></span>
+                  <strong id="map-world-name">阳光大厅</strong>
+                  <span id="map-current-label" class="imp-hud-submap"></span>
+                  <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="imp-hud-status">
+                  <span id="status" class="imp-hud-cap imp-status-text" role="status" aria-live="polite">连接中…</span>
+                  <output id="pomodoro-pinned-hud" class="imp-hud-cap imp-pomodoro-cap" aria-label="固定番茄钟" aria-live="off" hidden></output>
+                  <div id="map-indicators" class="map-indicators" aria-label="当前状态">
+                    <span class="zone-entry-slot"><button id="attachment-clear" class="map-state-icon" type="button" aria-label="清除当前附着" title="清除当前附着" hidden disabled></button></span>
+                  </div>
+                  <span id="voice-status" class="imp-hud-cap imp-voice-status" data-voice-state="off" role="status" aria-live="polite">语音已关闭</span>
+                  <div class="world-prompts">
+                    <button id="world-caption" type="button" hidden><kbd>E</kbd> <span></span></button>
+                    <button id="world-caption-cycle" class="imp-caption-cycle" type="button" aria-label="切换重叠目标" title="切换重叠目标 (Tab)" hidden></button>
+                  </div>
+                </div>
               </div>
-              <span id="voice-status" class="imp-hud-cap imp-voice-status" data-voice-state="off" role="status" aria-live="polite">语音已关闭</span>
-              <div class="world-prompts">
-                <button id="world-caption" type="button" hidden><kbd>E</kbd> <span></span></button>
-                <button id="world-caption-cycle" class="imp-caption-cycle" type="button" aria-label="切换重叠目标" title="切换重叠目标 (Tab)" hidden></button>
-              </div>
-            </div>
 
-            <div class="hud-buttons imp-hud-right">
-              <div class="imp-mode-group">
-                <button id="focus-toggle" class="imp-mode-pill" type="button" aria-pressed="false" title="专注免打扰">
-                  <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/></svg>
-                  <span>专注</span>
-                </button>
-                <button id="zen-toggle" class="imp-mode-pill" type="button" aria-pressed="false" title="极简挂机视角">
-                  <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-                  <span>挂机</span>
-                </button>
-              </div>
-              <div class="imp-hud-sys-group">
-                <button id="settings-toggle" class="imp-hud-float-btn" type="button" aria-label="设置" title="设置" aria-expanded="false" aria-controls="settings-panel">
-                  <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-                </button>
-                <button id="leave" class="imp-hud-float-btn imp-hud-leave" type="button" aria-label="离开" title="离开">
-                  <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
-                </button>
+              <div class="hud-buttons imp-hud-right">
+                <div class="imp-mode-group">
+                  <button id="focus-toggle" class="imp-mode-pill" type="button" aria-pressed="false" title="专注免打扰">
+                    <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/></svg>
+                    <span>专注</span>
+                  </button>
+                  <button id="zen-toggle" class="imp-mode-pill" type="button" aria-pressed="false" title="极简挂机视角">
+                    <svg class="imp-icon imp-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                    <span>挂机</span>
+                  </button>
+                </div>
+                <div class="imp-hud-sys-group">
+                  <button id="settings-toggle" class="imp-hud-float-btn" type="button" aria-label="设置" title="设置" aria-expanded="false" aria-controls="settings-panel">
+                    <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                  <button id="leave" class="imp-hud-float-btn imp-hud-leave" type="button" aria-label="离开" title="离开">
+                    <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+                  </button>
+                </div>
               </div>
             </div>
+            <div id="voice-dock" class="map-dock imp-voice-pill" role="toolbar" aria-label="语音">
+              <button id="sound-toggle" class="secondary icon-button state-icon imp-sound-toggle" type="button" aria-pressed="true" aria-label="关闭声音" title="关闭声音">
+                <svg class="imp-icon icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg>
+                <svg class="imp-icon icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>
+              </button>
+              <button id="voice-mic" class="secondary icon-button state-icon imp-voice-mic" type="button" aria-pressed="false" aria-label="开启麦克风" title="开启麦克风" disabled>
+                <svg class="imp-icon icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                <svg class="imp-icon icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+              </button>
+            </div>
+            <section id="map-navigation-panel" class="panel map-navigation-panel" aria-label="地图导航" hidden>
+              <div class="imp-map-nav-head">
+                <h2>地图</h2>
+                <p id="map-navigation-position" class="hint">当前位置：连接中…</p>
+              </div>
+              <div id="map-navigation-list" class="map-navigation-list"></div>
+              <p id="map-navigation-feedback" class="map-navigation-feedback" role="status" aria-live="polite"></p>
+            </section>
           </div>
 
           <button id="zen-exit" class="secondary zen-exit" type="button" aria-label="退出挂机视角">
@@ -381,30 +403,11 @@
             <span>退出挂机</span>
           </button>
 
-          <section id="map-navigation-panel" class="panel map-navigation-panel" aria-label="地图导航" hidden>
-            <div class="imp-map-nav-head">
-              <h2>地图</h2>
-              <p id="map-navigation-position" class="hint">当前位置：连接中…</p>
-            </div>
-            <div id="map-navigation-list" class="map-navigation-list"></div>
-            <p id="map-navigation-feedback" class="map-navigation-feedback" role="status" aria-live="polite"></p>
-          </section>
-
           <section id="emote-picker" class="panel emote-picker" aria-label="表情选择" hidden></section>
           <div id="emote-autocomplete" class="panel emote-autocomplete" role="listbox" aria-label="表情补全" hidden></div>
 
           <div id="interaction-window-host" class="interaction-window-host" hidden></div>
 
-          <div id="voice-dock" class="map-dock imp-voice-pill" role="toolbar" aria-label="语音">
-            <button id="sound-toggle" class="secondary icon-button state-icon imp-sound-toggle" type="button" aria-pressed="true" aria-label="关闭声音" title="关闭声音">
-              <svg class="imp-icon icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg>
-              <svg class="imp-icon icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>
-            </button>
-            <button id="voice-mic" class="secondary icon-button state-icon imp-voice-mic" type="button" aria-pressed="false" aria-label="开启麦克风" title="开启麦克风" disabled>
-              <svg class="imp-icon icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
-              <svg class="imp-icon icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
-            </button>
-          </div>
           <section id="voice-volume-popover" class="imp-voice-popover" aria-label="快捷音量调节" hidden></section>
           <section id="voice-mic-popover" class="imp-voice-popover" aria-label="快捷麦克风选择" hidden></section>
 
@@ -416,50 +419,72 @@
               <div id="world-overlay" class="world-overlay" aria-label="世界内提示"></div>
             </div>
 
-            <aside class="chat-card imp-chat-card" id="chat-card" data-mode="half" aria-label="聊天">
-              <span id="chat-resize" class="chat-resize" title="拖动调整大小" aria-hidden="true"></span>
-              <div class="chat-heading" id="chat-drag" title="拖动移动聊天框，双击复原">
-                <h2>聊天</h2>
-                <span id="chat-unread" class="chat-unread" hidden></span>
-                <button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="true" aria-controls="chat-body" aria-label="折叠聊天" title="折叠聊天">
-                  <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
-                </button>
+            <div class="map-bottom-hud">
+              <div id="touch-controls" class="touch-controls imp-dpad" aria-label="方向键：按住或滑动移动；拖动中间可移动，双击中间调整大小和布局">
+                <span class="touch-key touch-up" data-move="up" role="img" aria-label="向上">
+                  <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 15-6-6-6 6"/></svg>
+                </span>
+                <span class="touch-key touch-left" data-move="left" role="img" aria-label="向左">
+                  <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg>
+                </span>
+                <span id="touch-grip" class="touch-key touch-center" title="拖动移动 · 双击调整布局" aria-label="拖动移动方向键，双击调整大小和布局">
+                  <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/></svg>
+                </span>
+                <span class="touch-key touch-right" data-move="right" role="img" aria-label="向右">
+                  <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>
+                </span>
+                <span class="touch-key touch-down" data-move="down" role="img" aria-label="向下">
+                  <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+                </span>
               </div>
-              <div id="chat-body" class="chat-body">
-                <ol id="messages" class="chat-messages" role="log" aria-live="polite" aria-label="聊天消息"></ol>
-                <form id="chat-form">
-                  <label for="message">消息</label>
-                  <div class="compose">
-                    <input id="message" maxlength="500" autocomplete="off" placeholder="输入消息，:搜表情" required disabled />
-                    <button id="emote-toggle" class="secondary emote-compose-btn" type="button" aria-expanded="false" aria-controls="emote-picker" aria-label="选择表情" title="表情" disabled>
-                      <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>
-                    </button>
-                    <button id="send" type="submit" class="primary" aria-label="发送" disabled>
-                      <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>
-                      <span class="imp-send-label">发送</span>
+              <div class="map-hud-tools">
+                <aside class="chat-card imp-chat-card" id="chat-card" data-mode="half" aria-label="聊天">
+                  <span id="chat-resize" class="chat-resize" title="拖动调整大小" aria-hidden="true"></span>
+                  <div class="chat-heading" id="chat-drag" title="拖动移动聊天框，双击复原">
+                    <h2>聊天</h2>
+                    <span id="chat-unread" class="chat-unread" hidden></span>
+                    <button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="true" aria-controls="chat-body" aria-label="折叠聊天" title="折叠聊天">
+                      <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
                     </button>
                   </div>
-                  <p id="chat-feedback" class="chat-feedback" role="status" aria-live="polite" hidden></p>
-                </form>
-              </div>
-            </aside>
+                  <div id="chat-body" class="chat-body">
+                    <ol id="messages" class="chat-messages" role="log" aria-live="polite" aria-label="聊天消息"></ol>
+                    <form id="chat-form">
+                      <label for="message">消息</label>
+                      <div class="compose">
+                        <input id="message" maxlength="500" autocomplete="off" placeholder="输入消息，:搜表情" required disabled />
+                        <button id="emote-toggle" class="secondary emote-compose-btn" type="button" aria-expanded="false" aria-controls="emote-picker" aria-label="选择表情" title="表情" disabled>
+                          <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>
+                        </button>
+                        <button id="send" type="submit" class="primary" aria-label="发送" disabled>
+                          <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>
+                          <span class="imp-send-label">发送</span>
+                        </button>
+                      </div>
+                      <p id="chat-feedback" class="chat-feedback" role="status" aria-live="polite" hidden></p>
+                    </form>
+                  </div>
+                </aside>
 
-            <div id="touch-controls" class="touch-controls imp-dpad" aria-label="方向键：按住或滑动移动；拖动中间可移动，双击中间调整大小和布局">
-              <span class="touch-key touch-up" data-move="up" role="img" aria-label="向上">
-                <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 15-6-6-6 6"/></svg>
-              </span>
-              <span class="touch-key touch-left" data-move="left" role="img" aria-label="向左">
-                <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg>
-              </span>
-              <span id="touch-grip" class="touch-key touch-center" title="拖动移动 · 双击调整布局" aria-label="拖动移动方向键，双击调整大小和布局">
-                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/></svg>
-              </span>
-              <span class="touch-key touch-right" data-move="right" role="img" aria-label="向右">
-                <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>
-              </span>
-              <span class="touch-key touch-down" data-move="down" role="img" aria-label="向下">
-                <svg class="imp-icon imp-icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
-              </span>
+                <div id="positional-controls" class="positional-controls imp-action-bar">
+                  <div class="action-heading">
+                    <strong>动作</strong>
+                    <button id="action-panel-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="action-panel-body" aria-label="收起动作栏" title="收起动作栏">
+                      <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>
+                    </button>
+                  </div>
+                  <div id="action-panel-body" class="action-panel-body">
+                    <div id="action-list" class="action-list" role="group" aria-label="角色动作"></div>
+                    <div id="facing-controls" class="facing-controls" role="group" aria-label="转向">
+                      <button type="button" data-facing="up" aria-label="朝上" title="朝上"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 15-6-6-6 6"/></svg></button>
+                      <button type="button" data-facing="left" aria-label="朝左" title="朝左"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg></button>
+                      <button type="button" data-facing="down" aria-label="朝下" title="朝下"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button>
+                      <button type="button" data-facing="right" aria-label="朝右" title="朝右"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg></button>
+                    </div>
+                  </div>
+                  <p id="object-feedback" class="imp-object-feedback" role="status" aria-live="polite"></p>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -481,25 +506,6 @@
               </div>
             </div>
           </section>
-
-          <div id="positional-controls" class="positional-controls imp-action-bar">
-            <div class="action-heading">
-              <strong>动作</strong>
-              <button id="action-panel-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="action-panel-body" aria-label="收起动作栏" title="收起动作栏">
-                <svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>
-              </button>
-            </div>
-            <div id="action-panel-body" class="action-panel-body">
-              <div id="action-list" class="action-list" role="group" aria-label="角色动作"></div>
-              <div id="facing-controls" class="facing-controls" role="group" aria-label="转向">
-                <button type="button" data-facing="up" aria-label="朝上" title="朝上"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 15-6-6-6 6"/></svg></button>
-                <button type="button" data-facing="left" aria-label="朝左" title="朝左"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg></button>
-                <button type="button" data-facing="down" aria-label="朝下" title="朝下"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button>
-                <button type="button" data-facing="right" aria-label="朝右" title="朝右"><svg class="imp-icon imp-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg></button>
-              </div>
-            </div>
-            <p id="object-feedback" class="imp-object-feedback" role="status" aria-live="polite"></p>
-          </div>
 
           <div id="interaction-panels" class="interaction-panels">
             <p id="feature-status" class="imp-feature-status" role="status" aria-live="polite"></p>

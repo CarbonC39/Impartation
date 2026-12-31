@@ -477,20 +477,19 @@
       height: min(60vh, calc(100vh - 140px));
     }
 
-    body.tool-open .map-dock,
-    body.tool-open .imp-voice-pill {
-      left: auto;
-      right: 10px;
-      top: 104px;
-      transform: none;
-      flex-direction: row;
-    }
-
     .tool-stage,
     .imp-tool-stage {
       --stage-width: 200px;
       right: 12px;
       bottom: 12px;
+    }
+  }
+
+  @media (max-width: 700px), (pointer: coarse) {
+    body.tool-open .map-dock,
+    body.tool-open .imp-voice-pill {
+      transform: none;
+      flex-direction: row;
     }
   }
 }

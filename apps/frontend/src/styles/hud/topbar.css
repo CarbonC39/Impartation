@@ -10,6 +10,13 @@
   }
 
   .map-screen {
+    --hud-edge: var(--space-4);
+    --hud-gap: var(--space-2);
+    --hud-top: calc(var(--hud-edge) + env(safe-area-inset-top));
+    --hud-right: calc(var(--hud-edge) + env(safe-area-inset-right));
+    --hud-bottom: calc(var(--hud-edge) + env(safe-area-inset-bottom));
+    --hud-left: calc(var(--hud-edge) + env(safe-area-inset-left));
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     position: fixed;
     inset: 0;
     overflow: hidden;
@@ -46,6 +53,13 @@
   .game-host:has(canvas) .empty-room,
   .map-stage > div:first-child:has(canvas) .empty-room {
     display: none;
+  }
+
+  .map-header,
+  .imp-hud-status,
+  .map-bottom-hud,
+  .map-hud-tools {
+    display: contents;
   }
 
   /* =========================================================================
@@ -473,49 +487,73 @@
     display: none;
   }
 
-  @media (max-width: 700px) {
-    .map-topbar {
-      top: 10px;
-      left: 10px;
-      right: 10px;
-      gap: 0 6px;
+  @media (max-width: 700px), (pointer: coarse) {
+    .map-screen {
+      --hud-edge: 10px;
+      --compact-chat-width: clamp(
+        160px,
+        calc(100vw - var(--hud-left) - var(--hud-right) - var(--hud-gap) - var(--pad-base-width, 0px) - 1px),
+        268px
+      );
     }
 
-    .map-topbar::before {
-      content: '';
-      order: 2;
-      flex: 0 0 100%;
-      height: 0;
+    .map-header {
+      position: absolute;
+      inset: var(--hud-top) var(--hud-right) auto var(--hud-left);
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-areas: "title system system" "status status voice";
+      align-items: center;
+      gap: 6px;
       pointer-events: none;
     }
 
+    .map-topbar,
     .imp-hud-left {
       display: contents;
     }
 
-    .imp-hud-left > :not(.imp-hud-title) {
-      order: 3;
-      margin-top: 8px;
+    .map-header :is(.imp-hud-title, .imp-hud-right, .imp-hud-status) {
+      z-index: var(--z-hud);
     }
 
     .imp-hud-title {
-      order: 0;
+      grid-area: title;
+      justify-self: start;
+      max-width: 100%;
       font-size: 15px;
       min-height: 32px;
       padding: 3px 6px;
       gap: 5px;
-      max-width: calc(100% - 196px);
     }
 
-    .imp-hud-title strong {
+    .imp-hud-title strong,
+    .imp-hud-title .imp-hud-submap {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
+    .imp-hud-title > svg {
+      flex: none;
+    }
+
+    .imp-hud-status {
+      grid-area: status;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-2);
+      pointer-events: none;
+    }
+
+    .imp-hud-status > * {
+      pointer-events: auto;
+    }
+
     .map-topbar .hud-buttons,
     .imp-hud-right {
-      order: 1;
+      grid-area: system;
       margin-left: auto;
       flex-wrap: nowrap;
       gap: 4px;
@@ -548,28 +586,68 @@
       height: 18px;
     }
 
-    .map-info {
-      max-width: calc(100vw - 20px);
-    }
-
     .map-navigation-panel {
-      top: 50px;
-      left: 10px;
+      top: calc(100% + var(--hud-gap));
+      left: 0;
+      width: min(300px, 100%);
+      max-height: calc(100dvh - var(--hud-top) - var(--hud-bottom) - 96px);
+      pointer-events: auto;
     }
 
-    .map-screen:has(
-      .map-topbar .world-prompts button:not([hidden]),
-      .map-topbar .map-state-icon:not([hidden]),
-      .map-topbar .imp-pomodoro-cap:not([hidden]),
-      .map-topbar .imp-status-text:not(:empty),
-      .map-topbar .imp-voice-status:not([data-voice-state="off"])
-    ) .map-navigation-panel {
-      top: 92px;
+    .map-bottom-hud {
+      position: absolute;
+      inset: auto var(--hud-right) var(--hud-bottom) var(--hud-left);
+      display: flex;
+      align-items: flex-end;
+      gap: var(--hud-gap);
+      pointer-events: none;
+    }
+
+    .map-hud-tools {
+      display: grid;
+      justify-items: end;
+      gap: var(--hud-gap);
+      min-width: 0;
+      margin-left: auto;
+    }
+
+    .map-hud-tools > :is(.chat-card, .positional-controls) {
+      position: static;
+      pointer-events: auto;
+    }
+
+    .map-hud-tools > .positional-controls {
+      order: -1;
+    }
+
+    .map-hud-tools > .positional-controls:not([data-positioned]) {
+      position: relative;
+      right: auto;
+      bottom: var(--chat-action-lift, 0px);
+    }
+
+    .map-bottom-hud [data-positioned] {
+      position: fixed;
+    }
+
+    .map-bottom-hud:has(.chat-card[data-composing]) :is(.touch-controls, .positional-controls) {
+      visibility: hidden;
+    }
+
+    body.zen-mode .map-header {
+      display: contents;
     }
 
     body.zen-mode .zen-exit {
-      top: 10px;
-      right: 10px;
+      top: var(--hud-top);
+      right: var(--hud-right);
+    }
+  }
+
+  @media (orientation: landscape) and (max-height: 420px) and (max-width: 700px),
+         (orientation: landscape) and (max-height: 420px) and (pointer: coarse) {
+    .map-header {
+      grid-template-areas: "title voice system" "status status status";
     }
   }
 

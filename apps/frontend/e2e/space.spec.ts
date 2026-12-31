@@ -1606,6 +1606,7 @@ test.describe('touch device', () => {
     test.setTimeout(45000);
     await page.setViewportSize({ width: 390, height: 844 });
     await enter(page, 'E2ELayout');
+    await expect(page.locator('#map-loader')).toBeHidden();
     const pad = page.locator('#touch-controls');
     const grip = page.locator('#touch-grip');
     const bar = page.locator('#positional-controls');
@@ -1634,8 +1635,7 @@ test.describe('touch device', () => {
     // While editing, the action bar drags instead of acting, and the pad drags from any key.
     const sit = page.locator('#action-list [data-action="sit"][data-animated="false"]');
     const barBox = (await bar.boundingBox())!;
-    // The centered layout panel covers the left side of the bar at this viewport.
-    const gripOffset = barBox.width - 10;
+    const gripOffset = barBox.width / 2;
     await page.mouse.move(barBox.x + gripOffset, barBox.y + 10);
     await page.mouse.down();
     await page.mouse.move(110 + gripOffset, 250, { steps: 5 });
@@ -1658,6 +1658,153 @@ test.describe('touch device', () => {
     await joinSavedProfile(page);
     expect(Math.round((await pad.boundingBox())!.width)).toBe(Math.round(larger.width));
     expect(Math.round((await bar.boundingBox())!.x)).toBe(110);
+  });
+});
+
+async function expectMobileHudHits(page: Page, selectors: string[]) {
+  await expect.poll(() => page.evaluate(selectors => selectors.flatMap(selector => {
+    const control = document.querySelector(selector);
+    const rect = control?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return [`${selector} hidden`];
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return control?.contains(hit) ? [] : [`${selector} hit ${hit?.closest('[id]')?.id ?? 'outside the viewport'}`];
+  }), selectors)).toEqual([]);
+}
+
+async function dragTouch(page: Page, x: number, y: number, dx: number, dy: number) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] });
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await session.detach();
+  }
+}
+
+test.describe('compact touch HUD', () => {
+  test.use({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true });
+
+  test('main controls stay reachable on a small phone, landscape phones and a tablet', async ({ page }, testInfo) => {
+    test.setTimeout(30000);
+    await enter(page, 'E2ECompactHud');
+    await expect(page.locator('#map-loader')).toBeHidden();
+    const message = page.locator('#message');
+    for (const [width, height] of [[320, 568], [568, 320], [844, 390], [768, 1024]]) {
+      await page.setViewportSize({ width, height });
+      await expectMobileHudHits(page, [
+        '#map-navigation-toggle', '#settings-toggle', '#voice-mic', '#sound-toggle', '#message',
+        '#emote-toggle', '#send', '#chat-toggle', '#action-panel-toggle', '#touch-grip', '.touch-right',
+      ]);
+      const voice = (await page.locator('#voice-dock').boundingBox())!;
+      const title = (await page.locator('#map-navigation-toggle').boundingBox())!;
+      if (height < width) expect(voice.y).toBeLessThan(title.y + title.height);
+      else expect(voice.y).toBeGreaterThanOrEqual(title.y + title.height);
+      await page.screenshot({ path: testInfo.outputPath(`hud-${width}x${height}.png`) });
+    }
+    await page.setViewportSize({ width: 320, height: 568 });
+    await expect(page.locator('#action-panel-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await page.locator('#action-panel-toggle').tap();
+    await expect(page.locator('#action-panel-body')).toBeVisible();
+    await expectMobileHudHits(page, ['#action-list button[data-action="jump"]', '[data-facing="right"]']);
+    await page.locator('#action-panel-toggle').tap();
+    const idle = (await message.boundingBox())!;
+    await message.tap();
+    await expect(message).toBeFocused();
+    expect((await message.boundingBox())!.width).toBeGreaterThan(idle.width * 2);
+
+    // Emulate viewport occlusion from a keyboard that leaves the layout viewport unchanged.
+    const keyboardTop = 285;
+    await page.evaluate(height => {
+      const viewport = window.visualViewport!;
+      Object.defineProperty(viewport, 'height', { value: height });
+      viewport.dispatchEvent(new Event('resize'));
+    }, keyboardTop);
+    expect((await message.boundingBox())!.y + idle.height).toBeLessThan(keyboardTop);
+    await expectMobileHudHits(page, ['#message', '#emote-toggle', '#send']);
+    await page.screenshot({ path: testInfo.outputPath('hud-320x568-composing.png') });
+  });
+
+  test('chat keeps its expanded size when dragged collapsed, and stays in bounds after rotation and return', async ({ page }, testInfo) => {
+    await enter(page, 'E2ECompactChat');
+    await expect(page.locator('#map-loader')).toBeHidden();
+    const card = page.locator('#chat-card');
+    const bar = page.locator('#positional-controls');
+    const toggle = page.locator('#chat-toggle');
+    const open = (await card.boundingBox())!;
+    const openBar = (await bar.boundingBox())!;
+    await toggle.tap();
+    const closed = (await card.boundingBox())!;
+    const closedBar = (await bar.boundingBox())!;
+    expect(closed.y - (closedBar.y + closedBar.height)).toBeCloseTo(open.y - (openBar.y + openBar.height), 0);
+    expect(closedBar.y - openBar.y).toBeCloseTo(open.height - closed.height, 0);
+
+    const heading = (await page.locator('#chat-drag h2').boundingBox())!;
+    await dragTouch(page, heading.x + 5, heading.y + 5, -10, -17);
+    expect((await card.boundingBox())!.x).toBeCloseTo(closed.x - 10, 0);
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const expanded = (await card.boundingBox())!;
+    expect(expanded.width).toBeCloseTo(open.width, 0);
+    expect(expanded.height).toBeCloseTo(open.height, 0);
+    expect(expanded.x + expanded.width).toBeLessThanOrEqual(375);
+    await expectMobileHudHits(page, ['#message', '#chat-toggle', '#action-panel-toggle']);
+    await page.screenshot({ path: testInfo.outputPath('hud-375x667-chat-drag.png') });
+
+    await page.setViewportSize({ width: 667, height: 375 });
+    await expectMobileHudHits(page, ['#message', '#chat-toggle']);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.locator('#leave').tap();
+    await joinSavedProfile(page);
+    const restored = (await card.boundingBox())!;
+    expect(restored.x).toBeCloseTo(expanded.x, 0);
+    expect(restored.y).toBeCloseTo(expanded.y, 0);
+  });
+
+  test('a 160% pad leaves chat reachable and the layout editor leaves both drag targets exposed', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await enter(page, 'E2ECompactPad');
+    await expect(page.locator('#map-loader')).toBeHidden();
+    const grip = page.locator('#touch-grip');
+    const pad = page.locator('#touch-controls');
+    const tapGrip = async () => {
+      const box = (await grip.boundingBox())!;
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    await tapGrip();
+    const editor = page.locator('#layout-panel');
+    await expect(editor).toBeVisible();
+    const originalWidth = (await pad.boundingBox())!.width;
+    await page.locator('#pad-scale').fill('160');
+    await expect(page.locator('#pad-scale-value')).toHaveText('160%');
+    expect((await pad.boundingBox())!.width).toBeGreaterThan(originalWidth * 1.5);
+    await expectMobileHudHits(page, ['#touch-controls', '#positional-controls', '#layout-done']);
+    await page.screenshot({ path: testInfo.outputPath('hud-390x844-editor.png') });
+    await page.locator('#layout-done').tap();
+
+    for (const [width, height] of [[390, 844], [360, 740]]) {
+      await page.setViewportSize({ width, height });
+      await expectMobileHudHits(page, ['#message', '#emote-toggle', '#send', '#touch-grip', '.touch-right']);
+      await page.screenshot({ path: testInfo.outputPath(`hud-${width}x${height}-pad-160.png`) });
+    }
+
+    // Put the chat input inside an empty corner of the enlarged pad.
+    await tapGrip();
+    const box = (await pad.boundingBox())!;
+    const message = (await page.locator('#message').boundingBox())!;
+    const x = message.x + message.width / 2;
+    const y = message.y + message.height / 2;
+    const destLeft = x - box.width * 0.8;
+    const destTop = y - box.height * 0.87;
+    await dragTouch(page, box.x + box.width / 2, box.y + box.height / 2, destLeft - box.x, destTop - box.y);
+    await page.locator('#layout-done').tap();
+    const moved = (await pad.boundingBox())!;
+    expect(x).toBeGreaterThan(moved.x + moved.width * 0.7);
+    expect(x).toBeLessThan(moved.x + moved.width);
+    expect(y).toBeGreaterThan(moved.y + moved.height * 0.7);
+    expect(y).toBeLessThan(moved.y + moved.height);
+    await expectMobileHudHits(page, ['#message']);
   });
 });
 

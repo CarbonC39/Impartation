@@ -40,6 +40,11 @@
       -1px -1px 0 var(--hud-stroke);
   }
 
+  .chat-card[data-positioned] {
+    left: var(--chat-left);
+    bottom: var(--chat-bottom);
+  }
+
   .chat-card.collapsed,
   .imp-chat-card.collapsed {
     width: auto;
@@ -675,24 +680,46 @@
     }
   }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) {
     .chat-card,
     .imp-chat-card {
-      left: auto;
-      right: 10px;
-      bottom: 10px;
-      width: var(--chat-width, min(226px, calc(100vw - 164px)));
+      width: var(--chat-width, var(--compact-chat-width));
+      max-width: calc(100vw - var(--hud-left) - var(--hud-right));
       padding: 6px 8px;
+    }
+
+    .imp-chat-card[data-composing] {
+      position: fixed;
+      left: calc(var(--hud-edge) + max(env(safe-area-inset-left), var(--chat-viewport-left, 0px)));
+      right: calc(var(--hud-edge) + max(env(safe-area-inset-right), var(--chat-viewport-right, 0px)));
+      bottom: calc(var(--hud-edge) + max(env(safe-area-inset-bottom), var(--chat-viewport-bottom, 0px)));
+      width: auto;
+      max-width: 480px;
+      margin-inline: auto;
+    }
+
+    .imp-chat-card[data-composing] .chat-resize {
+      display: none;
+    }
+
+    .chat-heading {
+      padding-left: var(--chat-pad-inset, 0px);
     }
 
     .chat-toggle {
       min-height: 24px;
+      touch-action: manipulation;
     }
 
     .chat-messages,
     .chat-body > ol {
       margin: 3px 0;
-      height: var(--chat-height, min(12vh, 88px));
+      padding-left: calc(2px + var(--chat-pad-inset, 0px));
+      height: min(var(--chat-height, min(12dvh, 88px)), max(0px, calc(100dvh - 100px)));
+    }
+
+    .imp-chat-card[data-composing] .chat-messages {
+      max-height: max(0px, calc(var(--chat-viewport-height, 100dvh) - 112px));
     }
 
     .compose {
@@ -704,8 +731,8 @@
       min-width: 0;
       flex: 1;
       min-height: 34px;
-      padding: 4px 10px;
-      font-size: 13px;
+      padding: 4px 6px;
+      font-size: 16px;
     }
 
     .compose .emote-compose-btn {

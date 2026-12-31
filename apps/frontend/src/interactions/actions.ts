@@ -6,6 +6,13 @@ import { drawAppearancePreview } from '../appearancePreview';
 import { createIcon, type IconName } from '../ui/icons.js';
 import { element } from './panel';
 
+const compactActions = matchMedia([
+  '(max-width: 360px)',
+  '(orientation: landscape) and (max-height: 420px) and (max-width: 700px)',
+  '(orientation: landscape) and (max-height: 420px) and (pointer: coarse)',
+].join(', '));
+const expandedByLayout = new Map<boolean, boolean>();
+
 /** Character abilities from the shared catalog. The server resolves anchors and validates the request. */
 export class CharacterActions {
   private connected = true;
@@ -34,23 +41,26 @@ export class CharacterActions {
     const player = this.room.state?.players.get(this.room.sessionId);
     if (this.connected && player?.connected && this.room.connection.isOpen) this.room.send('face', facing);
   };
-  private syncToggle(expanded: boolean) {
+  private setExpanded(expanded: boolean) {
+    this.body.hidden = !expanded;
+    this.bar.classList.toggle('collapsed', !expanded);
     this.toggle.setAttribute('aria-expanded', String(expanded));
     const label = expanded ? '收起动作栏' : '展开动作栏';
     this.toggle.setAttribute('aria-label', label);
     this.toggle.title = label;
     this.toggle.replaceChildren(createIcon(expanded ? 'chevronRight' : 'chevronLeft', 'imp-icon-sm'));
+    if (expanded) this.startPreview(); else this.stopPreview();
   }
 
   private readonly toggleClick = () => {
     const expanded = this.body.hidden;
-    this.body.hidden = !expanded;
-    this.syncToggle(expanded);
-    this.list.closest('.positional-controls')?.classList.toggle('collapsed', !expanded);
-    if (expanded) this.startPreview(); else this.stopPreview();
+    expandedByLayout.set(compactActions.matches, expanded);
+    this.setExpanded(expanded);
     this.toggle.blur();
   };
 
+  private readonly syncLayout = () => this.setExpanded(expandedByLayout.get(compactActions.matches) ?? !compactActions.matches);
+  private readonly bar = element('positional-controls');
   private readonly body = element('action-panel-body');
   private readonly toggle = element<HTMLButtonElement>('action-panel-toggle');
   private readonly facing = element('facing-controls');
@@ -88,13 +98,14 @@ export class CharacterActions {
         button.replaceChildren(createIcon(iconName, 'imp-icon-sm'));
       }
     }
-    this.syncToggle(!this.body.hidden);
     this.list.replaceChildren(...this.buttons.values());
+    compactActions.addEventListener('change', this.syncLayout);
+    this.syncLayout();
     this.room.onStateChange(this.renderState);
     this.list.addEventListener('click', this.click);
     this.facing.addEventListener('click', this.faceClick);
     this.toggle.addEventListener('click', this.toggleClick);
-    this.refresh(); this.startPreview();
+    this.refresh();
   }
 
   private keyAction(): CharacterActionName {

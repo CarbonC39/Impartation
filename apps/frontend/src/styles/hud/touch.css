@@ -6,6 +6,7 @@
     position: fixed;
     z-index: var(--z-hud);
     display: none;
+    pointer-events: none;
     grid-template-columns: repeat(3, var(--key));
     grid-template-rows: repeat(3, var(--key));
     gap: 5px;
@@ -116,10 +117,9 @@
   .layout-panel {
     position: fixed;
     z-index: var(--z-modal);
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: min(340px, calc(100vw - 32px));
+    top: var(--hud-top);
+    left: var(--hud-left);
+    width: min(340px, calc(100vw - var(--hud-left) - var(--hud-right)));
     padding: var(--space-5);
     border-radius: var(--radius-tv);
     display: flex;
@@ -169,6 +169,7 @@
 
   body.layout-editing .touch-controls,
   body.layout-editing .positional-controls {
+    pointer-events: auto;
     outline: 2px dashed var(--line);
     outline-offset: 6px;
     cursor: move;
@@ -190,29 +191,31 @@
     pointer-events: none;
   }
 
-  /* Show D-pad strictly on coarse-pointer (touch) devices */
-  @media (pointer: coarse) and (max-width: 700px) {
+  @media (pointer: coarse) {
+    .map-screen {
+      --pad-base-key: clamp(37px, 12vw, 44px);
+      --pad-base-width: calc(3 * var(--pad-base-key) + 8px);
+      --pad-width: calc(3 * var(--pad-base-key) * var(--pad-scale, 1) + 8px);
+      --pad-overlap: calc(var(--pad-width) + var(--compact-chat-width) + var(--hud-left) + var(--hud-right) - 100vw);
+    }
+
     .touch-controls,
     .imp-dpad {
-      --key: calc(44px * var(--pad-scale, 1));
-      left: 10px;
-      bottom: 10px;
+      --key: calc(var(--pad-base-key) * var(--pad-scale, 1));
+      position: static;
       gap: 4px;
       display: grid;
+      flex: none;
     }
 
-    .touch-only {
-      display: block;
+    .touch-controls:not([data-positioned]) {
+      z-index: var(--z-hud-floating);
+      margin-right: min(0px, calc(-1 * (var(--pad-overlap) + var(--hud-gap))));
     }
-  }
 
-  @media (pointer: coarse) and (min-width: 701px) {
-    .touch-controls,
-    .imp-dpad {
-      --key: calc(52px * var(--pad-scale, 1));
-      left: 16px;
-      bottom: 16px;
-      display: grid;
+    /* At large scales the right key can reach over the left edge of the chat log. */
+    .map-bottom-hud:has(.touch-controls:not([data-positioned])) .chat-card:not(.collapsed, [data-positioned], [data-composing]) {
+      --chat-pad-inset: max(0px, calc(var(--pad-overlap) - 4px));
     }
 
     .touch-only {

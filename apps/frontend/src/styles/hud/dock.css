@@ -263,16 +263,16 @@
     }
   }
 
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) {
     .map-dock,
     .imp-voice-pill {
-      left: auto;
-      right: 10px;
-      bottom: auto;
-      top: 50px;
+      grid-area: voice;
+      justify-self: end;
+      position: static;
       transform: none;
       gap: 2px;
       padding: 3px;
+      pointer-events: auto;
     }
 
     .map-dock .icon-button,
@@ -288,12 +288,26 @@
       height: 18px;
     }
 
+    .world-prompts {
+      max-width: 100%;
+    }
+
+    .world-prompts button {
+      min-width: 0;
+    }
+
+    .world-prompts button span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     body.zen-mode .map-dock,
     body.zen-mode .imp-voice-pill {
+      position: fixed;
       left: 50%;
       right: auto;
       top: auto;
-      bottom: 14px;
+      bottom: var(--hud-bottom);
       transform: translateX(-50%);
     }
   }

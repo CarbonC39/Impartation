@@ -1,5 +1,6 @@
 import type { MovementInput } from '@impartation/shared';
 import { FloatingPosition } from './floatingPosition';
+import { hudBounds } from './hudViewport';
 import { readPreference, writePreference } from './preferences';
 
 const POSITION_KEY = 'virtual-workspace-touch-pad';
@@ -31,8 +32,8 @@ export class TouchPad {
   private hintTimer?: number;
   private editing = false;
 
-  constructor(private root: HTMLElement, private gripElement: HTMLElement, private hint: HTMLElement) {
-    this.position = new FloatingPosition(root, POSITION_KEY);
+  constructor(private root: HTMLElement, private gripElement: HTMLElement, private hint: HTMLElement, private screen: HTMLElement) {
+    this.position = new FloatingPosition(root, POSITION_KEY, screen);
     root.addEventListener('pointerdown', event => this.down(event));
     root.addEventListener('pointermove', event => this.move(event));
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
@@ -80,7 +81,7 @@ export class TouchPad {
   refresh() { this.applyScale(); }
 
   private applyScale() {
-    this.root.style.setProperty('--pad-scale', String(this.scale));
+    this.screen.style.setProperty('--pad-scale', String(this.scale));
     this.position.apply();
   }
 
@@ -143,9 +144,10 @@ export class TouchPad {
     this.hint.textContent = '拖动可移动方向键 · 双击调整大小和布局';
     this.hint.hidden = false;
     const hint = this.hint.getBoundingClientRect();
-    const roomRight = window.innerWidth - rect.right;
-    const left = roomRight >= hint.width + 16 ? rect.right + 8 : Math.max(8, rect.left - hint.width - 8);
-    const top = Math.min(Math.max(8, rect.top + rect.height / 2 - hint.height / 2), window.innerHeight - hint.height - 8);
+    const bounds = hudBounds(this.screen);
+    const roomRight = bounds.right - rect.right;
+    const left = roomRight >= hint.width + 8 ? rect.right + 8 : Math.max(bounds.left, rect.left - hint.width - 8);
+    const top = Math.min(Math.max(bounds.top, rect.top + rect.height / 2 - hint.height / 2), bounds.bottom - hint.height);
     Object.assign(this.hint.style, { left: `${left}px`, top: `${top}px` });
     window.clearTimeout(this.hintTimer);
     this.hintTimer = window.setTimeout(() => this.hideHint(), HINT_MS);

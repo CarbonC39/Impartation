@@ -283,6 +283,7 @@ function mergeAppearanceDraft(draft: JoinOptions['appearance'], previous: Profil
   return appearanceSchema.parse(merged);
 }
 
+const mapScreen = element('map-screen');
 const chatCard = element('chat-card');
 const chatAlerts = new ChatAlerts(element<HTMLButtonElement>('chat-sound-alert-switch'),
   element<HTMLButtonElement>('chat-notification-switch'), element('chat-alert-status'), audioMixer);
@@ -306,7 +307,8 @@ function setUnread(count: number) {
   chatUnread.textContent = count > 99 ? '99+' : String(count);
 }
 setChatCollapsed(readPreference('virtual-workspace-chat-collapsed') === 'true');
-const chatLayout = new ChatLayout(chatCard, element('chat-drag'), element('chat-resize'), element('messages'));
+const chatLayout = new ChatLayout(mapScreen, chatCard, element('chat-drag'), element('chat-resize'),
+  element('messages'), messageInput, element('positional-controls'));
 element<HTMLButtonElement>('chat-reset').addEventListener('click', event => {
   chatLayout.reset();
   (event.currentTarget as HTMLButtonElement).blur();
@@ -318,6 +320,7 @@ chatToggle.addEventListener('click', () => {
     emoteAutocomplete.close();
   }
   setChatCollapsed(nextCollapsed);
+  chatLayout.refresh();
   chatToggle.blur(); // Return keyboard movement to the map.
 });
 
@@ -779,7 +782,7 @@ saveAppearance.addEventListener('click', () => {
   labelSaveAppearance();
 });
 renderWelcome();
-const touchPad = new TouchPad(element('touch-controls'), element('touch-grip'), element('touch-hint'));
+const touchPad = new TouchPad(element('touch-controls'), element('touch-grip'), element('touch-hint'), mapScreen);
 window.addEventListener('blur', () => touchPad.clear());
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) touchPad.clear();
@@ -789,7 +792,7 @@ const layoutEditor = new LayoutEditor({
   panel: element('layout-panel'), scale: element<HTMLInputElement>('pad-scale'), scaleValue: element<HTMLOutputElement>('pad-scale-value'),
   reset: element<HTMLButtonElement>('layout-reset'), done: element<HTMLButtonElement>('layout-done'),
   actionBar: element('positional-controls'),
-}, touchPad);
+}, touchPad, mapScreen);
 touchPad.onEditRequest = () => layoutEditor.open();
 element<HTMLButtonElement>('layout-close').addEventListener('click', () => layoutEditor.close());
 element<HTMLButtonElement>('layout-edit').addEventListener('click', () => {
@@ -1099,7 +1102,10 @@ const toolWindow = new ToolWindow({
     syncWorldPromptVisibility();
   },
 });
-const surfaceHost = new SurfaceHost(element('interaction-window-host'), document.querySelector<HTMLElement>('.map-topbar')!, () => {
+const mapHeader = mapScreen.querySelector('.map-header')!;
+const mapTopbar = mapScreen.querySelector('.map-topbar')!;
+const hudBottom = () => Math.max(mapHeader.getBoundingClientRect().bottom, mapTopbar.getBoundingClientRect().bottom);
+const surfaceHost = new SurfaceHost(element('interaction-window-host'), hudBottom, () => {
   closeInteractionPanels();
   voiceQuickMenus.close();
   const player = room?.state?.players.get(room.sessionId);

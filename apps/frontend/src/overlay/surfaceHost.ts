@@ -30,7 +30,7 @@ export class SurfaceHost {
 
   constructor(
     private host: HTMLElement,
-    private topbar: HTMLElement,
+    private hudBottom: () => number,
     private beforeOpen: () => void,
   ) {}
 
@@ -118,7 +118,7 @@ export class SurfaceHost {
     const anchor = projectBox(record.options.worldAnchor);
     if (!anchor) return;
     const { clientWidth, clientHeight } = this.host.ownerDocument.documentElement;
-    const safeTop = this.topbar.getBoundingClientRect().bottom + 8;
+    const safeTop = this.hudBottom() + 8;
     const preferredSafeBottom = clientHeight - 84;
     const fallbackSafeBottom = clientHeight - 12;
     const safeLeft = 12;
