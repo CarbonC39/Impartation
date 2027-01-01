@@ -16,6 +16,7 @@ import { closedToolWindowHandle, type ToolWindow } from '../../overlay/toolWindo
 import { scopePluginAudio } from '../../plugins/audioScope';
 import type { ClientPlugin } from '../../plugins/loader';
 import { mountPluginStyle } from '../../plugins/styles';
+import { acquireRoomServerClock, type RoomServerClock } from '../../serverClock';
 import type { InteractionHandler } from '../dispatcher';
 
 export interface ExternalPluginInteractionOptions {
@@ -23,6 +24,7 @@ export interface ExternalPluginInteractionOptions {
   toolStage?: ToolStage;
   toolWindow?: ToolWindow;
   retryMapMount?: () => void;
+  serverNow?: () => number;
 }
 
 interface PluginSession {
@@ -39,6 +41,9 @@ export class ExternalPluginInteraction implements InteractionHandler {
   private readonly surfaceId: string;
   private readonly panelId: string;
   private readonly unsubscribeEvent?: () => void;
+  private readonly roomClock?: RoomServerClock;
+  private readonly releaseClock?: () => void;
+  private readonly serverNow: () => number;
   private current?: Zone;
   readonly closeOnExit = true;
   private connected = true;
@@ -54,6 +59,14 @@ export class ExternalPluginInteraction implements InteractionHandler {
   ) {
     this.surfaceId = `plugin:${plugin.descriptor.id}`;
     this.panelId = `plugin-panel-${plugin.descriptor.id}`;
+    if (options.serverNow) {
+      this.serverNow = options.serverNow;
+    } else {
+      const acquired = acquireRoomServerClock(room);
+      this.roomClock = acquired.clock;
+      this.releaseClock = acquired.release;
+      this.serverNow = () => acquired.clock.now();
+    }
     if (plugin.descriptor.server) {
       this.unsubscribeEvent = room.onMessage('plugin:event', event => this.handlePluginEvent(event));
     }
@@ -77,6 +90,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
 
   setConnected(value: boolean): void {
     this.connected = value;
+    this.roomClock?.setConnected(value);
     if (!value) {
       this.pendingClose = undefined;
       this.surfaceHost.close(this.surfaceId);
@@ -88,6 +102,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
     this.disposed = true;
     this.unsubscribeEvent?.();
     this.surfaceHost.close(this.surfaceId);
+    this.releaseClock?.();
   }
 
   private handlePluginEvent(event: PluginEventMessage): void {
@@ -225,6 +240,7 @@ export class ExternalPluginInteraction implements InteractionHandler {
             session.listeners.add(listener);
             return () => { session.listeners.delete(listener); };
           },
+          serverNow: this.serverNow,
           isConnected: session.isLive,
           audio: scopedAudio && {
             ...scopedAudio.controls,

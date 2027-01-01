@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import {
-  canReceive, currentZones, PLUGIN_MAX_EVENT_BYTES, PLUGIN_MAX_REQUEST_BYTES, pluginRequestSchema,
+  areaCovers, canReceive, currentZones, PLUGIN_MAX_EVENT_BYTES, PLUGIN_MAX_REQUEST_BYTES, pluginRequestSchema,
   type Player, type PluginEventMessage, type PluginRequest, type PluginRequestContext, type PluginResponse,
   type PluginStageParticipant, type PluginTimerHandle, type RegisteredMap, type ServerPluginInstance, type SpaceState,
 } from '@impartation/shared';
@@ -124,6 +124,7 @@ export class PluginRoomHost {
           spaceId, pluginId, kv, config: plugin.config, signal: controller.signal,
           setTimeout: (fn, ms) => this.addTimer(pluginId, 'setTimeout', fn, ms),
           setInterval: (fn, ms) => this.addTimer(pluginId, 'setInterval', fn, ms),
+          publishResource: (resourceId, event, payload) => this.publishResource(pluginId, resourceId, event, payload),
         }));
       }
     } catch (error) {
@@ -286,6 +287,54 @@ export class PluginRoomHost {
         this.options.getClient(sessionId)?.send('plugin:event', message);
       }
     }
+  }
+
+  private resourceTargets(pluginId: string, resourceId: string): Array<{ mapId: string; zoneId: string; privateAreaId: string }> {
+    const plugin = this.options.plugins.plugins.get(pluginId);
+    if (!plugin) return [];
+    const targetsByMap = new Map<string, { mapId: string; zoneId: string; privateAreaId: string }>();
+    let domain: { mapId: string; privateAreaId: string } | undefined;
+    for (const [mapId, map] of this.options.maps) {
+      for (const zone of map.world.zones) {
+        if (zone.resourceId !== resourceId || !plugin.manifest.zoneKinds.includes(zone.kind)) continue;
+        const area = pluginZonePrivateArea(map.world, zone);
+        if (area && !areaCovers(area, zone)) {
+          throw new PluginKvError('INVALID_KEY', '资源区域跨越了私密区边界');
+        }
+        const privateAreaId = area?.id ?? '';
+        if (domain && (domain.privateAreaId !== privateAreaId || (privateAreaId && domain.mapId !== mapId))) {
+          throw new PluginKvError('INVALID_KEY', '资源跨越了多个私密域');
+        }
+        domain ??= { mapId, privateAreaId };
+        if (!targetsByMap.has(mapId)) {
+          targetsByMap.set(mapId, { mapId, zoneId: zone.id, privateAreaId });
+        }
+      }
+    }
+    return [...targetsByMap.values()];
+  }
+
+  private publishResource(pluginId: string, resourceId: string, event: string, payload: unknown): number {
+    if (this.disposed || this.instanceControllers.get(pluginId)?.signal.aborted) return 0;
+    const id = typeof resourceId === 'string' ? resourceId.trim() : '';
+    if (!id || id.length > 128) throw new PluginKvError('INVALID_KEY', 'Resource ID must have 1 to 128 characters after trimming');
+    const eventName = typeof event === 'string' ? event.trim() : '';
+    if (!eventName) throw new PluginKvError('INVALID_KEY', 'Event name is required');
+    const targets = this.resourceTargets(pluginId, id);
+    if (targets.length === 0) throw wrongResource();
+    const revision = this.revision(pluginId, id, true);
+    for (const target of targets) {
+      this.broadcastMap(target.privateAreaId, {
+        pluginId,
+        mapId: target.mapId,
+        zoneId: target.zoneId,
+        resourceId: id,
+        revision,
+        event: eventName,
+        payload,
+      });
+    }
+    return revision;
   }
 
   async handleRequest(client: SpaceClient, raw: unknown): Promise<PluginResponse> {

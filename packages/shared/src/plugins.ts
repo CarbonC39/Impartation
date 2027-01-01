@@ -168,6 +168,7 @@ export interface ServerPluginInitContext {
   config: Readonly<Record<string, unknown>>;
   setTimeout(fn: () => void, ms: number): PluginTimerHandle;
   setInterval(fn: () => void, ms: number): PluginTimerHandle;
+  publishResource(resourceId: string, event: string, payload: unknown): number;
 }
 
 export interface ServerPluginZoneReference {
@@ -249,8 +250,13 @@ export type BuiltinSfxName =
   | 'presenceJoin'
   | 'presenceLeave';
 
+export type ClientPluginMusicStatus = 'playing' | 'blocked' | 'error' | 'idle';
+
 export interface ClientPluginMusicTrack {
   url: string;
+  playbackId?: string;
+  startedAt?: number;
+  durationMs?: number;
   loop?: boolean;
   weight: number;
 }
@@ -260,6 +266,8 @@ export interface ClientPluginAudioControls {
   isSfxAudible(): boolean;
   duckMusic(weight: number): () => void;
   setMusicTrack?(sourceId: string, track: ClientPluginMusicTrack | null): void;
+  onMusicStatus?(listener: (status: ClientPluginMusicStatus) => void): () => void;
+  retryPlayback?(): void;
 }
 
 export type ClientPluginPlayerState = { x: number; y: number; privateAreaId: string };
@@ -275,6 +283,7 @@ export interface ClientPluginMapContext {
   fetchMapState(): Promise<PluginResponse>;
   onEvent(listener: (event: PluginEventMessage) => void): () => void;
   onPlayerState(listener: (state: ClientPluginPlayerState) => void): () => void;
+  serverNow(): number;
   isConnected(): boolean;
   audio?: ClientPluginAudioControls;
 }
@@ -289,6 +298,7 @@ export interface ClientPluginContext {
   command(command: string, payload?: unknown, operationId?: string): Promise<PluginResponse>;
   closeSession(): Promise<void>;
   onEvent(listener: (event: PluginEventMessage) => void): () => void;
+  serverNow(): number;
   isConnected(): boolean;
   audio?: ClientPluginAudioControls;
   stage?: ClientPluginStageControls;

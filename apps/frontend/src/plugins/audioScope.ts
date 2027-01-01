@@ -1,4 +1,4 @@
-import type { ClientPluginAudioControls } from '@impartation/shared';
+import type { ClientPluginAudioControls, ClientPluginMusicStatus } from '@impartation/shared';
 
 export function scopePluginAudio(
   audio: ClientPluginAudioControls,
@@ -6,6 +6,7 @@ export function scopePluginAudio(
 ): { controls: ClientPluginAudioControls; release: () => void } {
   const musicSources = new Set<string>();
   const ducks = new Set<() => void>();
+  const statusUnsubs = new Set<() => void>();
   const controls: ClientPluginAudioControls = {
     playSfx: name => { if (isLive()) audio.playSfx(name); },
     isSfxAudible: () => isLive() && audio.isSfxAudible(),
@@ -22,11 +23,29 @@ export function scopePluginAudio(
       if (track) musicSources.add(sourceId);
       else musicSources.delete(sourceId);
     } : undefined,
+    onMusicStatus: audio.onMusicStatus ? listener => {
+      if (!isLive()) return () => {};
+      const wrapped = (status: ClientPluginMusicStatus) => {
+        if (isLive()) listener(status);
+      };
+      const unsubscribe = audio.onMusicStatus!(wrapped);
+      const release = () => {
+        if (statusUnsubs.delete(release)) unsubscribe();
+      };
+      statusUnsubs.add(release);
+      return release;
+    } : undefined,
+    retryPlayback: audio.retryPlayback ? () => {
+      if (isLive()) audio.retryPlayback?.();
+    } : undefined,
   };
   return {
     controls,
     release: () => {
-      for (const unduck of ducks) unduck();
+      for (const unsubscribe of [...statusUnsubs]) unsubscribe();
+      statusUnsubs.clear();
+      for (const unduck of [...ducks]) unduck();
+      ducks.clear();
       for (const source of musicSources) audio.setMusicTrack?.(source, null);
       musicSources.clear();
     },

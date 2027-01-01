@@ -11,9 +11,15 @@ import {
 import type { MusicController } from '../../audio/music.js';
 import { scopePluginAudio } from '../../plugins/audioScope.js';
 import type { ClientPlugin } from '../../plugins/loader.js';
+import { acquireRoomServerClock, type RoomServerClock } from '../../serverClock.js';
 
 export interface PluginMapHostRoom {
   readonly connection: { readonly isOpen: boolean };
+  readonly state?: { readonly serverTime?: number };
+  readonly onStateChange?: {
+    (callback: () => void): unknown;
+    remove?(callback: () => void): unknown;
+  };
   onMessage(type: 'plugin:event', callback: (event: PluginEventMessage) => void): () => void;
   request(type: 'plugin:request', payload: PluginRequest): Promise<PluginResponse>;
 }
@@ -22,6 +28,7 @@ export interface PluginMapHostOptions {
   room: PluginMapHostRoom;
   plugins: readonly ClientPlugin[];
   musicController: MusicController;
+  serverNow?: () => number;
 }
 
 interface MapPluginScope {
@@ -39,6 +46,10 @@ export class PluginMapHost {
   private readonly plugins: readonly ClientPlugin[];
   private readonly musicController: MusicController;
   private readonly unsubscribeEvent: () => void;
+  private readonly roomClock?: RoomServerClock;
+  private readonly releaseClock?: () => void;
+  private readonly detachMusicClock?: () => void;
+  private readonly serverNow: () => number;
   private readonly mounts = new Map<string, MapPluginScope>();
   private currentEntry?: RegisteredMap;
   private lastPlayerState?: ClientPluginPlayerState;
@@ -49,6 +60,15 @@ export class PluginMapHost {
     this.room = options.room;
     this.plugins = options.plugins.filter(plugin => plugin.descriptor.load === 'map');
     this.musicController = options.musicController;
+    if (options.serverNow) {
+      this.serverNow = options.serverNow;
+    } else {
+      const acquired = acquireRoomServerClock(options.room);
+      this.roomClock = acquired.clock;
+      this.releaseClock = acquired.release;
+      this.serverNow = () => acquired.clock.now();
+    }
+    this.detachMusicClock = this.musicController.attachServerClock(this.serverNow);
     this.unsubscribeEvent = this.room.onMessage('plugin:event', event => this.handlePluginEvent(event));
   }
 
@@ -88,6 +108,7 @@ export class PluginMapHost {
   setConnected(connected: boolean): void {
     if (this.disposed || this.connected === connected) return;
     this.connected = connected;
+    this.roomClock?.setConnected(connected);
     if (connected) this.mountCurrentEntry();
     else this.unmountAll();
   }
@@ -103,6 +124,8 @@ export class PluginMapHost {
     this.disposed = true;
     this.unsubscribeEvent();
     this.leaveMap();
+    this.detachMusicClock?.();
+    this.releaseClock?.();
   }
 
   private isConnected(): boolean {
@@ -182,6 +205,7 @@ export class PluginMapHost {
           if (player) this.runListener(pluginId, () => listener(player));
           return () => { scope.playerListeners.delete(listener); };
         },
+        serverNow: this.serverNow,
         isConnected: isLive,
         audio: audio.controls,
       };
