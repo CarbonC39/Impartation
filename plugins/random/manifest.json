@@ -1,0 +1,16 @@
+{
+  "id": "random",
+  "author": "Impartation contributors",
+  "repository": "https://github.com/CarbonC39/Impartation",
+  "name": "随机工具",
+  "version": "2.0.0",
+  "apiVersion": 2,
+  "zoneKinds": ["random"],
+  "server": true,
+  "client": {
+    "label": "掷骰子",
+    "load": "interaction",
+    "style": true
+  },
+  "description": "官方随机互动插件（支持骰子、硬币与整数区间）"
+}
