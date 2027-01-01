@@ -3,6 +3,8 @@ node_modules/
 build/
 dist/
 release/
+/plugins/web/client.js
+/plugins/web/server.js
 data/
 .env
 .env.*

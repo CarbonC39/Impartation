@@ -1,140 +1,26 @@
+import * as z from 'zod/mini';
 import type { ClientPluginModule, PluginEventMessage } from '@impartation/shared';
 
-interface PublicPollState {
-  question: string;
-  options: string[];
-  counts: number[];
-  totalVotes: number;
-  updatedBy: string;
-}
+const publicPollSchema = z.object({
+  question: z.string(),
+  options: z.array(z.string()),
+  counts: z.array(z.number()),
+  totalVotes: z.number(),
+  updatedBy: z.catch(z.string(), ''),
+}).check(z.refine(poll => poll.options.length === poll.counts.length));
 
+type PublicPollState = z.infer<typeof publicPollSchema>;
 interface PollViewState extends PublicPollState {
   myVote: number | null;
 }
-
-const POLL_STYLE_CSS = `
-.club-poll-root {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.club-poll-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.club-poll-question {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.4;
-  color: var(--ink);
-}
-.club-poll-meta {
-  margin: 0;
-  font-size: 12px;
-  color: var(--ink2);
-}
-.club-poll-options {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.club-poll-option {
-  width: 100%;
-  min-height: 48px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  text-align: left;
-  white-space: normal;
-  background: var(--field);
-  color: var(--ink);
-  box-shadow: var(--px-sm);
-}
-.club-poll-option[aria-pressed="true"] {
-  background: var(--sel);
-  color: var(--sel-ink);
-}
-.club-poll-option-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-.club-poll-option-label {
-  font-weight: 700;
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.club-poll-option-stat {
-  flex: none;
-  font-family: var(--pixel);
-  font-size: 12px;
-  color: var(--ink2);
-}
-.club-poll-option[aria-pressed="true"] .club-poll-option-stat {
-  color: var(--sel-ink);
-}
-.club-poll-bar {
-  display: block;
-  width: 100%;
-  height: 8px;
-  background: var(--soft);
-  box-shadow: var(--px-flat);
-  overflow: hidden;
-}
-.club-poll-bar-fill {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  transition: width 160ms ease;
-}
-.club-poll-option[aria-pressed="true"] .club-poll-bar-fill {
-  background: var(--line);
-}
-.club-poll-admin {
-  padding-top: 8px;
-  border-top: 2px dashed var(--soft);
-}
-.club-poll-admin summary {
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink2);
-  padding: 4px 0;
-}
-.club-poll-admin-form {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.club-poll-admin-form textarea {
-  min-height: 92px;
-  resize: vertical;
-}
-`;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function parsePublicPoll(raw: unknown): PublicPollState | undefined {
-  if (!isRecord(raw)) return undefined;
-  if (typeof raw.question !== 'string') return undefined;
-  if (!Array.isArray(raw.options) || !raw.options.every(item => typeof item === 'string')) return undefined;
-  if (!Array.isArray(raw.counts) || !raw.counts.every(item => typeof item === 'number' && Number.isFinite(item))) return undefined;
-  if (raw.options.length !== raw.counts.length) return undefined;
-  if (typeof raw.totalVotes !== 'number' || !Number.isFinite(raw.totalVotes)) return undefined;
-  return {
-    question: raw.question,
-    options: [...raw.options],
-    counts: [...raw.counts],
-    totalVotes: raw.totalVotes,
-    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : '',
-  };
+  const parsed = publicPollSchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
 }
 
 function parseClientPoll(raw: unknown): PollViewState | undefined {
@@ -168,10 +54,9 @@ function parseOptionLines(raw: string): string[] {
 }
 
 const plugin: ClientPluginModule = {
-  entry(zone) {
-    const customLabel = typeof zone.properties.label === 'string' ? zone.properties.label.trim() : '';
+  entry() {
     return {
-      label: customLabel || '活动投票',
+      label: '活动投票',
       icon: 'plugin',
       title: '活动室投票',
       size: 'md',
@@ -180,17 +65,13 @@ const plugin: ClientPluginModule = {
 
   mount(body, controls, ctx) {
     const doc = body.ownerDocument ?? document;
-    const controller = new AbortController();
-    const signal = controller.signal;
+    const { signal } = ctx;
 
     let disposed = false;
     let pending = false;
     let resyncInFlight = false;
     let lastRevision = -1;
     let state: PollViewState | undefined;
-
-    const styleEl = doc.createElement('style');
-    styleEl.textContent = POLL_STYLE_CSS;
 
     const root = doc.createElement('div');
     root.className = 'club-poll-root';
@@ -241,17 +122,17 @@ const plugin: ClientPluginModule = {
 
     const submitButton = doc.createElement('button');
     submitButton.type = 'submit';
-    submitButton.className = 'primary';
+    submitButton.className = 'club-poll-submit';
     submitButton.textContent = '发布新投票';
 
     adminForm.append(questionLabel, optionsLabel, submitButton);
     adminDetails.append(adminSummary, adminForm);
 
     root.append(header, optionsGroup, adminDetails);
-    body.replaceChildren(styleEl, root);
+    body.replaceChildren(root);
 
     const render = () => {
-      if (disposed) return;
+      if (disposed || signal.aborted) return;
       const disabled = pending || !ctx.isConnected();
       questionInput.disabled = disabled;
       optionsInput.disabled = disabled;
@@ -286,7 +167,7 @@ const plugin: ClientPluginModule = {
 
         const labelSpan = doc.createElement('span');
         labelSpan.className = 'club-poll-option-label';
-        labelSpan.textContent = chosen ? `✓ ${optionText}` : optionText;
+        labelSpan.textContent = optionText;
 
         const statSpan = doc.createElement('span');
         statSpan.className = 'club-poll-option-stat';
@@ -320,11 +201,11 @@ const plugin: ClientPluginModule = {
     };
 
     const triggerResync = async () => {
-      if (disposed || resyncInFlight || !ctx.isConnected()) return;
+      if (disposed || signal.aborted || resyncInFlight || !ctx.isConnected()) return;
       resyncInFlight = true;
       try {
         const res = await ctx.resync(lastRevision >= 0 ? lastRevision : undefined);
-        if (disposed) return;
+        if (disposed || signal.aborted) return;
         if (res.ok) {
           applyClientSnapshot(res.data, res.revision);
         }
@@ -334,7 +215,7 @@ const plugin: ClientPluginModule = {
     };
 
     const handleEvent = (event: PluginEventMessage) => {
-      if (disposed) return;
+      if (disposed || signal.aborted) return;
       if (event.revision < lastRevision) return;
 
       const previousRevision = lastRevision;
@@ -368,7 +249,7 @@ const plugin: ClientPluginModule = {
       const button = target instanceof Element
         ? target.closest<HTMLButtonElement>('button[data-option-index]')
         : null;
-      if (!button || pending || disposed || !ctx.isConnected()) return;
+      if (!button || pending || disposed || signal.aborted || !ctx.isConnected()) return;
       const optionIndex = Number(button.dataset.optionIndex);
       if (!Number.isInteger(optionIndex)) return;
 
@@ -377,7 +258,7 @@ const plugin: ClientPluginModule = {
       render();
 
       void ctx.command('vote', { optionIndex }, nextOperationId()).then(res => {
-        if (disposed) return;
+        if (disposed || signal.aborted) return;
         if (res.ok) {
           applyClientSnapshot(res.data, res.revision);
           controls.setStatus(res.message ?? '已记录你的投票');
@@ -392,7 +273,7 @@ const plugin: ClientPluginModule = {
 
     adminForm.addEventListener('submit', event => {
       event.preventDefault();
-      if (pending || disposed || !ctx.isConnected()) return;
+      if (pending || disposed || signal.aborted || !ctx.isConnected()) return;
 
       const question = questionInput.value.trim();
       const options = parseOptionLines(optionsInput.value);
@@ -414,7 +295,7 @@ const plugin: ClientPluginModule = {
       render();
 
       void ctx.command('configure', { question, options }, nextOperationId()).then(res => {
-        if (disposed) return;
+        if (disposed || signal.aborted) return;
         if (res.ok) {
           applyClientSnapshot(res.data, res.revision);
           questionInput.value = '';
@@ -433,7 +314,7 @@ const plugin: ClientPluginModule = {
     const unsubscribe = ctx.onEvent(handleEvent);
 
     void ctx.open().then(res => {
-      if (disposed) return;
+      if (disposed || signal.aborted) return;
       if (res.ok) {
         applyClientSnapshot(res.data, res.revision ?? 0);
         controls.setStatus('');
@@ -445,7 +326,6 @@ const plugin: ClientPluginModule = {
 
     return () => {
       disposed = true;
-      controller.abort();
       unsubscribe();
     };
   },

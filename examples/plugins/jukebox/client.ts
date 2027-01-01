@@ -28,100 +28,6 @@ interface JukeboxMapZoneSnapshot {
 const DEFAULT_RADIUS_TILES = 10;
 const EPSILON = 1e-8;
 
-const JUKEBOX_STYLE_CSS = `
-.jukebox-root {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  color: var(--ink);
-}
-.jukebox-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  background: var(--soft);
-  box-shadow: var(--px-flat);
-}
-.jukebox-status {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1.4;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.jukebox-meta {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--ink2);
-}
-.jukebox-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.jukebox-controls button {
-  flex: 1 1 0;
-  min-height: 38px;
-  padding: 6px 12px;
-  font-size: 13px;
-  font-weight: 700;
-  background: var(--field);
-  color: var(--ink);
-  box-shadow: var(--px-sm);
-}
-.jukebox-controls button[aria-pressed="true"] {
-  background: var(--sel);
-  color: var(--sel-ink);
-}
-.jukebox-tracks {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.jukebox-track {
-  width: 100%;
-  min-height: 40px;
-  padding: 8px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  text-align: left;
-  white-space: normal;
-  font-size: 14px;
-  font-weight: 700;
-  background: var(--field);
-  color: var(--ink);
-  box-shadow: var(--px-sm);
-  overflow-wrap: anywhere;
-}
-.jukebox-track[aria-pressed="true"] {
-  background: var(--sel);
-  color: var(--sel-ink);
-}
-.jukebox-empty {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 12px;
-  background: var(--soft);
-  box-shadow: var(--px-flat);
-}
-.jukebox-empty strong {
-  font-size: 15px;
-  color: var(--ink);
-}
-.jukebox-empty p {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--ink2);
-}
-`;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -246,10 +152,9 @@ function computeZoneWeight(
 }
 
 const plugin: ClientPluginModule = {
-  entry(zone) {
-    const customLabel = typeof zone.properties.label === 'string' ? zone.properties.label.trim() : '';
+  entry() {
     return {
-      label: customLabel || '点唱机',
+      label: '点唱机',
       icon: 'plugin',
       title: '活动室点唱机',
       size: 'sm',
@@ -257,6 +162,7 @@ const plugin: ClientPluginModule = {
   },
 
   mountMap(ctx) {
+    const { signal } = ctx;
     let disposed = false;
     let fetchSeq = 0;
     let mutationSeq = 0;
@@ -269,7 +175,7 @@ const plugin: ClientPluginModule = {
     const zoneMutationSeq = new Map<string, number>();
 
     const recomputeAudio = () => {
-      if (disposed || !ctx.audio?.setMusicTrack) return;
+      if (disposed || signal.aborted || !ctx.audio?.setMusicTrack) return;
       if (!latestPlayer) {
         if (lastActiveKey !== '') {
           lastActiveKey = '';
@@ -318,11 +224,11 @@ const plugin: ClientPluginModule = {
     };
 
     const loadMapState = () => {
-      if (disposed || !ctx.isConnected()) return;
+      if (disposed || signal.aborted || !ctx.isConnected()) return;
       const seq = ++fetchSeq;
       const startMutation = mutationSeq;
       void ctx.fetchMapState().then(res => {
-        if (disposed || seq !== fetchSeq || !res.ok || !isRecord(res.data)) return;
+        if (disposed || signal.aborted || seq !== fetchSeq || !res.ok || !isRecord(res.data)) return;
         const parsedTracks = parseTracks(res.data.tracks);
         tracksById.clear();
         for (const track of parsedTracks) {
@@ -339,7 +245,7 @@ const plugin: ClientPluginModule = {
 
     let initialFetchStarted = false;
     const unsubscribePlayer = ctx.onPlayerState(player => {
-      if (disposed) return;
+      if (disposed || signal.aborted) return;
       const prevAreaId = latestPlayer?.privateAreaId;
       latestPlayer = player;
       recomputeAudio();
@@ -350,7 +256,7 @@ const plugin: ClientPluginModule = {
     });
 
     const unsubscribeEvent = ctx.onEvent(event => {
-      if (disposed || event.event !== 'jukebox:state') return;
+      if (disposed || signal.aborted || event.event !== 'jukebox:state') return;
       const rawState = isRecord(event.payload) ? event.payload.state : undefined;
       const state = parseJukeboxState(rawState);
       if (!state) return;
@@ -391,8 +297,7 @@ const plugin: ClientPluginModule = {
 
   mount(body, controls, ctx) {
     const doc = body.ownerDocument ?? document;
-    const controller = new AbortController();
-    const signal = controller.signal;
+    const { signal } = ctx;
 
     let disposed = false;
     let pending = false;
@@ -402,9 +307,6 @@ const plugin: ClientPluginModule = {
     let tracks: JukeboxTrack[] = [];
     let state: JukeboxState | undefined;
 
-    const styleEl = doc.createElement('style');
-    styleEl.textContent = JUKEBOX_STYLE_CSS;
-
     const root = doc.createElement('div');
     root.className = 'jukebox-root';
 
@@ -413,10 +315,10 @@ const plugin: ClientPluginModule = {
     loadingNote.textContent = '正在加载点唱机…';
     root.append(loadingNote);
 
-    body.replaceChildren(styleEl, root);
+    body.replaceChildren(root);
 
     const render = () => {
-      if (disposed || !loaded) return;
+      if (disposed || signal.aborted || !loaded) return;
       const disabled = pending || !ctx.isConnected();
 
       if (tracks.length === 0) {
@@ -492,7 +394,7 @@ const plugin: ClientPluginModule = {
         button.dataset.trackId = track.id;
         button.setAttribute('aria-pressed', String(isCurrent));
         button.disabled = disabled;
-        button.textContent = isCurrent && isPlaying ? `▶ ${track.title}` : `♪ ${track.title}`;
+        button.textContent = track.title;
         trackList.append(button);
       }
 
@@ -517,11 +419,11 @@ const plugin: ClientPluginModule = {
     };
 
     const triggerResync = async () => {
-      if (disposed || resyncInFlight || !ctx.isConnected()) return;
+      if (disposed || signal.aborted || resyncInFlight || !ctx.isConnected()) return;
       resyncInFlight = true;
       try {
         const res = await ctx.resync(lastRevision >= 0 ? lastRevision : undefined);
-        if (disposed) return;
+        if (disposed || signal.aborted) return;
         if (res.ok) {
           applySnapshot(res.data, res.revision);
         }
@@ -531,14 +433,14 @@ const plugin: ClientPluginModule = {
     };
 
     const sendCommand = (command: string, payload?: unknown) => {
-      if (pending || disposed || !ctx.isConnected()) return;
+      if (pending || disposed || signal.aborted || !ctx.isConnected()) return;
       pending = true;
       controls.setStatus('');
       render();
       ctx.audio?.playSfx('uiClick');
 
       void ctx.command(command, payload, nextOperationId()).then(res => {
-        if (disposed) return;
+        if (disposed || signal.aborted) return;
         if (res.ok) {
           applySnapshot(res.data, res.revision);
           controls.setStatus('');
@@ -555,7 +457,7 @@ const plugin: ClientPluginModule = {
       const target = event.target;
       if (!(target instanceof Element)) return;
       const button = target.closest<HTMLButtonElement>('button');
-      if (!button || pending || disposed || !ctx.isConnected()) return;
+      if (!button || pending || disposed || signal.aborted || !ctx.isConnected()) return;
 
       const action = button.dataset.jukeboxAction;
       if (action === 'play' || action === 'pause' || action === 'toggleLoop') {
@@ -570,7 +472,7 @@ const plugin: ClientPluginModule = {
     }, { signal });
 
     const unsubscribe = ctx.onEvent((event: PluginEventMessage) => {
-      if (disposed || event.event !== 'jukebox:state') return;
+      if (disposed || signal.aborted || event.event !== 'jukebox:state') return;
       if (event.revision < lastRevision) return;
       const previousRevision = lastRevision;
       const rawState = isRecord(event.payload) ? event.payload.state : undefined;
@@ -589,7 +491,7 @@ const plugin: ClientPluginModule = {
     });
 
     void ctx.open().then(res => {
-      if (disposed) return;
+      if (disposed || signal.aborted) return;
       if (res.ok) {
         applySnapshot(res.data, res.revision ?? 0);
         controls.setStatus('');
@@ -606,7 +508,7 @@ const plugin: ClientPluginModule = {
         root.replaceChildren(notice);
       }
     }).catch(() => {
-      if (disposed) return;
+      if (disposed || signal.aborted) return;
       loaded = true;
       controls.setStatus('加载失败');
       const notice = doc.createElement('div');
@@ -621,7 +523,6 @@ const plugin: ClientPluginModule = {
 
     return () => {
       disposed = true;
-      controller.abort();
       unsubscribe();
     };
   },

@@ -1,10 +1,12 @@
 {
   "id": "club-poll",
+  "author": "Impartation contributors",
+  "repository": "https://github.com/CarbonC39/Impartation",
   "name": "活动室投票",
-  "version": "1.0.0",
-  "apiVersion": 1,
+  "version": "2.0.0",
+  "apiVersion": 2,
   "zoneKinds": ["clubPoll"],
   "server": true,
-  "client": true,
-  "description": "社团活动室快速投票与选题表决（外置 TS 插件示例）"
+  "client": { "label": "活动投票", "load": "interaction", "style": true },
+  "description": "社团活动室快速投票与选题表决（外置插件示例）"
 }

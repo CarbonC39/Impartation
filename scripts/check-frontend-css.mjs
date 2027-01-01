@@ -306,6 +306,15 @@ if (files.length === 0) {
   process.exit(1);
 }
 
+for (const root of ['plugins', 'examples/plugins']) {
+  const pluginRoot = path.join(repoRoot, root);
+  for (const entry of readdirSync(pluginRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === 'dist') continue;
+    const stylesheet = path.join(pluginRoot, entry.name, 'style.css');
+    if (existsSync(stylesheet)) files.push(stylesheet);
+  }
+}
+
 const allErrors = files.flatMap(lintFile);
 if (allErrors.length > 0) {
   for (const error of allErrors) console.error(error);

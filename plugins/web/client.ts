@@ -53,85 +53,6 @@ function parseHttpUrl(raw: string): URL | null {
   }
 }
 
-const STYLE_CSS = `
-.web-plugin-root {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  color: var(--ink);
-}
-.web-plugin-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.web-plugin-target {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  background: var(--cell, var(--soft));
-  box-shadow: var(--px-flat);
-}
-.web-plugin-host {
-  font-family: var(--pixel);
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink);
-}
-.web-plugin-url {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink2);
-  overflow-wrap: anywhere;
-}
-.web-plugin-note {
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--ink2);
-}
-.web-plugin-open-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: flex-start;
-  min-height: 40px;
-  padding: 8px 18px;
-  text-decoration: none;
-  font-weight: 700;
-  font-size: 14px;
-  background: var(--accent);
-  color: var(--accent-ink, var(--ink));
-  box-shadow: var(--px-sm);
-  transition: transform .08s ease;
-}
-.web-plugin-open-link:hover {
-  transform: translateY(-2px);
-}
-.web-plugin-open-link:active {
-  transform: translateY(2px);
-}
-.web-plugin-notice {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  background: var(--soft);
-  box-shadow: var(--px-flat);
-}
-.web-plugin-notice strong {
-  font-size: 14px;
-  color: var(--ink);
-}
-.web-plugin-notice code {
-  font-family: var(--pixel);
-  font-size: 12px;
-  padding: 1px 5px;
-  background: var(--field);
-  color: var(--ink);
-}
-`;
-
 export default {
   entry() {
     return {
@@ -144,9 +65,6 @@ export default {
 
   mount(body, controls, ctx) {
     const doc = body.ownerDocument ?? document;
-    const style = doc.createElement('style');
-    style.textContent = STYLE_CSS;
-
     const root = doc.createElement('div');
     root.className = 'web-plugin-root';
 
@@ -155,8 +73,9 @@ export default {
     loading.textContent = '加载中…';
     root.append(loading);
 
-    body.replaceChildren(style, root);
+    body.replaceChildren(root);
 
+    const { signal } = ctx;
     let disposed = false;
     let unsubscribeEvent: (() => void) | undefined;
     let toolWindowHandle: ClientPluginToolWindowHandle | undefined;
@@ -205,7 +124,7 @@ export default {
       note.textContent = '将在新标签页打开外部网站';
 
       const openLink = doc.createElement('a');
-      openLink.className = 'primary web-plugin-open-link';
+      openLink.className = 'web-plugin-open-link';
       openLink.href = parsedUrl.href;
       openLink.target = '_blank';
       openLink.rel = 'noopener noreferrer';
@@ -216,7 +135,7 @@ export default {
     };
 
     void ctx.open().then(response => {
-      if (disposed) return;
+      if (disposed || signal.aborted) return;
       if (!response.ok) {
         const message = response.message ?? '请稍后重试';
         renderNotice('暂时无法打开', message);
@@ -248,23 +167,25 @@ export default {
       if (mode === 'embed' && ctx.openToolWindow) {
         toolWindowHandle = ctx.openToolWindow({
           title: '网页工具',
+          input: 'tool',
           onClose: () => controls.close(),
         });
 
         const frame = doc.createElement('iframe');
+        frame.className = 'web-plugin-frame';
         frame.title = tool.resourceId;
-        frame.src = parsedUrl.href;
         frame.referrerPolicy = 'no-referrer';
         const isCrossOrigin = parsedUrl.origin !== window.location.origin;
         const sandbox = `allow-scripts allow-forms allow-popups${tool.allowSameOrigin && isCrossOrigin ? ' allow-same-origin' : ''}`;
         frame.setAttribute('sandbox', sandbox);
+        frame.src = parsedUrl.href;
         frameEl = frame;
         toolWindowHandle.screen.append(frame);
 
         const manualExternalOpen = tool.manualExternalOpen === true;
         if (manualExternalOpen) {
           const link = doc.createElement('a');
-          link.className = 'tv-link';
+          link.className = 'tv-link web-plugin-manual-link';
           link.href = parsedUrl.href;
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
@@ -275,7 +196,7 @@ export default {
 
         ctx.stage?.show(participants);
         unsubscribeEvent = ctx.onEvent((event: PluginEventMessage) => {
-          if (disposed || event.event !== 'participants') return;
+          if (disposed || signal.aborted || event.event !== 'participants') return;
           if (event.revision <= lastRevision) return;
           lastRevision = event.revision;
           const payload = isRecord(event.payload) ? event.payload : undefined;
@@ -286,7 +207,7 @@ export default {
 
       renderLinkCard(parsedUrl);
     }).catch(() => {
-      if (disposed) return;
+      if (disposed || signal.aborted) return;
       renderNotice('暂时无法打开', '连接似乎断开了，请稍后重试');
       controls.setStatus('加载失败');
     });

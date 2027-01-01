@@ -11,20 +11,23 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "npm run build -w @impartation/shared && concurrently -k -n shared,server,client \"npm run dev -w @impartation/shared\" \"npm run dev -w @impartation/backend\" \"npm run dev -w @impartation/frontend\"",
-    "build": "npm run build -w @impartation/shared && npm run build -w @impartation/backend && npm run build -w @impartation/frontend",
+    "dev": "npm run build -w @impartation/shared && npm run build:plugins && concurrently -k -n shared,server,client \"npm run dev -w @impartation/shared\" \"npm run dev -w @impartation/backend\" \"npm run dev -w @impartation/frontend\"",
+    "build": "npm run build -w @impartation/shared && npm run build:plugins && npm run build -w @impartation/backend && npm run build -w @impartation/frontend",
+    "build:plugins": "node scripts/build-plugins.mjs",
     "start": "npm start -w @impartation/backend",
-    "typecheck": "npm run build -w @impartation/shared && npm run typecheck --workspaces --if-present && tsc -p tsconfig.e2e.json",
+    "typecheck": "npm run build -w @impartation/shared && npm run typecheck --workspaces --if-present && tsc -p tsconfig.e2e.json && tsc -p examples/plugins/tsconfig.json",
     "check:css": "node scripts/check-frontend-css.mjs",
-    "test": "npm run build -w @impartation/shared && npm test -w @impartation/backend",
+    "test": "npm run build -w @impartation/shared && npm run build:plugins && node --test scripts/plugin-packages.test.mjs && npm test -w @impartation/backend",
     "check": "npm run typecheck && npm test && npm run build",
     "test:e2e": "npm run build && playwright test",
     "check:all": "npm run check && npm run test:e2e",
     "identity": "npm run identity -w @impartation/backend --",
-    "validate:world": "npm run validate:world -w @impartation/backend --"
+    "validate:world": "npm run build -w @impartation/shared && npm run build:plugins && npm run validate:world -w @impartation/backend --"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.0",
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "esbuild": "^0.28.2",
+    "zod": "^4.6.5"
   }
 }
