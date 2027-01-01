@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { readPluginConfig } from '../src/plugins/loader.js';
 import { parseWorldMap, type WorldMap } from '@impartation/shared';
-import { loadWebToolsConfig, validateWebTools } from '../src/interactions/web/config.js';
+import { normalizeWebToolsConfig, validateWebTools } from '../src/interactions/web/config.js';
 
 const world = parseWorldMap(JSON.parse(readFileSync(new URL('../../../assets/maps/lobby.tmj', import.meta.url), 'utf8')));
 const worldRoot = mkdtempSync(join(tmpdir(), 'impartation-web-tools-'));
@@ -14,7 +15,7 @@ after(() => rmSync(worldRoot, { recursive: true, force: true }));
 
 function loadWebTools(raw: string, world: WorldMap | WorldMap[]) {
   writeFileSync(join(webConfigDir, 'config.json'), raw);
-  const tools = loadWebToolsConfig(worldRoot);
+  const tools = normalizeWebToolsConfig(readPluginConfig(worldRoot, 'web') ?? {});
   validateWebTools(tools, Array.isArray(world) ? world : [world]);
   return tools;
 }

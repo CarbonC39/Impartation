@@ -14,27 +14,34 @@ import { Client, type Room } from '@colyseus/sdk';
 import '@colyseus/testing';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import {
-  pluginManifestResponseSchema, SPACE_REPLACED_CLOSE_CODE,
+  pluginManifestResponseSchema, pluginManifestSchema, SPACE_REPLACED_CLOSE_CODE,
   SpaceState,
   type PluginEventMessage, type PluginManifest, type PluginRequest, type PluginResponse, type PluginStageParticipant,
 } from '@impartation/shared';
 import { createTestMap, createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
 import { loadConfig } from '../src/config-schema.js';
 import { openDatabase } from '../src/database.js';
-import { loadWebToolsConfig } from '../src/interactions/web/config.js';
+import { normalizeWebToolsConfig } from '../src/interactions/web/config.js';
 import {
-  loadEnabledPlugins, scanPluginsStatic, MAX_PLUGIN_ASSETS_PER_PLUGIN, MAX_PLUGIN_SOURCE_BYTES,
-  type LoadedPlugin,
+  buildInteractionDefinitions, loadEnabledPlugins, scanPluginsStatic, DEFAULT_OFFICIAL_PLUGINS_DIR,
+  MAX_PLUGIN_ASSETS_PER_PLUGIN, MAX_PLUGIN_SCRIPT_BYTES, MAX_PLUGIN_STYLE_BYTES,
+  readPluginConfig, type LoadedPlugin,
 } from '../src/plugins/loader.js';
 import { PluginRoomHost } from '../src/plugins/room-host.js';
+import { preparePlugins } from '../src/plugins/world-validation.js';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
+import { loadWorldRegistry } from '../src/world-loader.js';
+import { runWorldCli } from '../src/world-cli.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const origin = 'http://localhost:5173';
 const pollRequest = { pluginId: 'poll', zoneId: 'poll-desk' };
 const webRequest = { pluginId: 'web', zoneId: 'web-desk' };
+const privatePollRequest = { ...pollRequest, zoneId: 'private-poll' };
+const privateWebRequest = { ...webRequest, zoneId: 'private-web' };
 const webTool = { resourceId: 'desk-browser', url: 'https://tools.example/embed', mode: 'embed' };
-const manifestBase = { name: 'Poll', apiVersion: 1, version: '1', zoneKinds: ['pollZone'] };
+const manifestBase = { name: 'Poll', author: 'Test Author', apiVersion: 2, version: '1', zoneKinds: ['pollZone'], server: true };
+const client = { label: 'Open poll', load: 'interaction', style: true } as const;
 
 function scratch(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'impartation-plugin-test-'));
@@ -53,6 +60,22 @@ test('enabled plugin configuration preserves order and validates IDs', () => {
   assert.deepEqual(loadConfig({}).config.enabledPlugins, []);
   assert.deepEqual(loadConfig({ ENABLED_PLUGINS: ' second, ,first, second ' }).config.enabledPlugins, ['second', 'first']);
   assert.throws(() => loadConfig({ ENABLED_PLUGINS: 'poll,../other' }), /Invalid plugin ID/);
+  assert.deepEqual(loadConfig({ ENABLED_PLUGINS: 'poll,io.example.poll' }).config.enabledPlugins, ['poll', 'io.example.poll']);
+});
+
+test('v2 manifests require attribution and validate optional public repository URLs', () => {
+  const manifest = { ...manifestBase, id: 'io.example.poll' };
+  assert.equal(pluginManifestSchema.parse({ ...manifest, author: '  Alice  ' }).author, 'Alice');
+  for (const author of [undefined, ' ', 'a'.repeat(81)]) {
+    assert.equal(pluginManifestSchema.safeParse({ ...manifest, author }).success, false);
+  }
+  for (const repository of ['x', 'http://example.com/poll', 'https://token@example.com/poll',
+    'https://example.com/poll?', 'https://example.com/poll#', `https://example.com/${'a'.repeat(2048)}`]) {
+    assert.equal(pluginManifestSchema.safeParse({ ...manifest, repository }).success, false);
+  }
+  assert.equal(pluginManifestSchema.parse({ ...manifest, repository: 'https://example.com/poll' }).repository, 'https://example.com/poll');
+  assert.equal(pluginManifestSchema.safeParse({ ...manifest, id: 'a'.repeat(129) }).success, false);
+  assert.equal(pluginManifestSchema.safeParse({ ...manifest, server: false }).success, false);
 });
 
 test('official web loads by default and can be explicitly disabled', async t => {
@@ -76,7 +99,7 @@ test('official web loads by default and can be explicitly disabled', async t => 
 
 test('web plugin reads its config file and enforces the host origin guard', t => {
   const world = scratch(t);
-  assert.deepEqual(loadWebToolsConfig(world), []);
+  assert.deepEqual(normalizeWebToolsConfig(readPluginConfig(world, 'web') ?? {}), []);
 
   const configDir = join(world, 'plugins', 'web');
   mkdirSync(configDir, { recursive: true });
@@ -85,11 +108,54 @@ test('web plugin reads its config file and enforces the host origin guard', t =>
   const entry = { mode: 'embed', url: 'https://tools.example/embed', allowSameOrigin: true };
   for (const config of [{ tools: { 'desk-browser': entry } }, { 'desk-browser': entry }]) {
     writeFileSync(file, JSON.stringify(config));
-    assert.deepEqual(loadWebToolsConfig(world, hostOrigin), [{ resourceId: 'desk-browser', ...entry }]);
+    assert.deepEqual(normalizeWebToolsConfig(readPluginConfig(world, 'web') ?? {}, hostOrigin), [{ resourceId: 'desk-browser', ...entry }]);
   }
   const sameOrigin = JSON.stringify({ 'desk-browser': { ...entry, url: 'https://workspace.example:443/tool' } });
   writeFileSync(file, sameOrigin);
-  assert.throws(() => loadWebToolsConfig(world, hostOrigin), /allowSameOrigin cannot be enabled.*Impartation host origin/);
+  assert.throws(() => normalizeWebToolsConfig(readPluginConfig(world, 'web') ?? {}, hostOrigin), /allowSameOrigin cannot be enabled.*Impartation host origin/);
+});
+
+test('the identical web package and its world configuration work from both plugin roots', async t => {
+  const world = scratch(t);
+  writeWorld(world);
+  const privateOverride = 'https://workspace.example/tool';
+  const webDirectory = join(world, 'plugins', 'web');
+  mkdirSync(webDirectory, { recursive: true });
+  const configFile = join(webDirectory, 'config.json');
+  const config = (url: string) => ({ tools: { [webTool.resourceId]: { mode: 'embed', url, allowSameOrigin: true } } });
+  const hostOrigin = 'https://workspace.example';
+  for (const source of ['official', 'world'] as const) {
+    if (source === 'world') {
+      for (const file of ['manifest.json', 'client.js', 'server.js', 'style.css']) {
+        copyFileSync(join(DEFAULT_OFFICIAL_PLUGINS_DIR, 'web', file), join(webDirectory, file));
+      }
+    }
+    const selected = source === 'world' ? ['web'] : [];
+    const options = { officialPluginIds: source === 'official' ? ['web'] : [] };
+    const env = { OFFICIAL_PLUGINS: options.officialPluginIds.join(','), IDENTITY_BASE_URL: hostOrigin };
+    writeFileSync(configFile, JSON.stringify(config(privateOverride)));
+    assert.match(runWorldCli([world, `--plugins=${selected.join(',')}`], env).stderr, /allowSameOrigin cannot be enabled/);
+    writeFileSync(configFile, JSON.stringify(config(webTool.url)));
+    const loaded = await loadEnabledPlugins(world, selected, options);
+    const { registry } = loadWorldRegistry(join(world, 'registry.json'), buildInteractionDefinitions(loaded.plugins.values()), { worldRoot: world });
+    preparePlugins(loaded, registry, hostOrigin);
+    const plugin = loaded.plugins.get('web');
+    assert.deepEqual(plugin?.config, { tools: [{ ...webTool, allowSameOrigin: true }] });
+    assert.match(plugin?.descriptor.styleUrl ?? '', /^\/api\/plugins\/web\/style\.css\?v=/);
+  }
+});
+
+test('static and startup validation reject resources shared across privacy domains', async t => {
+  const world = scratch(t);
+  writeWorld(world, 'counter');
+  const dir = writePlugin(world, 'poll');
+  writeFileSync(join(dir, 'server.js'), 'export default { create() { return {}; }, prepare() { throw new Error("should not be called"); } };');
+  const env = { OFFICIAL_PLUGINS: 'web', ENABLED_PLUGINS: 'poll' };
+  const diagnostic = /Plugin "poll" resource "counter" in Space "main" is shared across privacy domains.*lobby\/poll-desk.*lobby\/private-poll/;
+  assert.match(runWorldCli([world], env).stderr, diagnostic);
+  const loaded = await loadEnabledPlugins(world, ['poll'], { officialPluginIds: ['web'] });
+  const { registry } = loadWorldRegistry(join(world, 'registry.json'), buildInteractionDefinitions(loaded.plugins.values()), { worldRoot: world });
+  assert.throws(() => preparePlugins(loaded, registry, origin), diagnostic);
 });
 
 test('plugin scanning confines files, caps input, and ignores disabled plugins', async t => {
@@ -104,9 +170,9 @@ test('plugin scanning confines files, caps input, and ignores disabled plugins',
   writePlugin(world, 'poll', { zoneKinds: ['board'] });
   assert.throws(() => scanPluginsStatic(world), /reserved core zone kind/);
   plugin = writePlugin(world, 'poll', { server: true });
-  writeFileSync(join(plugin, 'server.ts'), 'export default { create() { return {}; } };');
+  writeFileSync(join(plugin, 'server.js'), 'export default { create() { return {}; } };');
   const disabled = writePlugin(world, 'duplicate', { server: true });
-  writeFileSync(join(disabled, 'server.ts'), 'throw new Error("Disabled plugin loaded"); export default {};');
+  writeFileSync(join(disabled, 'server.js'), 'throw new Error("Disabled plugin loaded"); export default {};');
   assert.throws(() => scanPluginsStatic(world), /Duplicate plugin zone kind/);
   const enabled = await loadEnabledPlugins(world, ['poll']);
   assert.deepEqual([...enabled.plugins.keys()], ['poll']);
@@ -117,19 +183,19 @@ test('plugin scanning confines files, caps input, and ignores disabled plugins',
   const outside = join(root, 'outside');
   mkdirSync(outside);
   symlinkSync(outside, join(world, 'plugins', 'escape'));
-  assert.throws(() => scanPluginsStatic(world, ['escape']), /resolves outside/);
+  assert.throws(() => scanPluginsStatic(world, ['escape']), /symbolic link/);
   const assets = join(plugin, 'assets');
   mkdirSync(assets);
   const outsideFile = join(root, 'outside.txt');
   writeFileSync(outsideFile, 'outside');
   const link = join(assets, 'entry.txt');
   symlinkSync(outsideFile, link);
-  assert.throws(() => scanPluginsStatic(world, ['poll']), /Plugin asset.*outside/);
+  assert.throws(() => scanPluginsStatic(world, ['poll']), /Plugin asset.*symbolic link/);
   rmSync(link);
   const privateFile = join(plugin, 'private.txt');
   writeFileSync(privateFile, 'outside the asset root');
   symlinkSync(privateFile, link);
-  assert.throws(() => scanPluginsStatic(world, ['poll']), /Plugin asset.*outside/);
+  assert.throws(() => scanPluginsStatic(world, ['poll']), /Plugin asset.*symbolic link/);
   rmSync(link);
   const disallowed = join(assets, 'index.html');
   writeFileSync(disallowed, '<html>');
@@ -143,13 +209,29 @@ test('plugin scanning confines files, caps input, and ignores disabled plugins',
   writeFileSync(join(assets, 'extra.txt'), '');
   assert.throws(() => scanPluginsStatic(world, ['poll']), /exceed limit/);
   rmSync(assets, { recursive: true });
-  writeFileSync(join(plugin, 'server.ts'), ' '.repeat(MAX_PLUGIN_SOURCE_BYTES + 1));
+  writeFileSync(join(plugin, 'server.js'), ' '.repeat(MAX_PLUGIN_SCRIPT_BYTES + 1));
   assert.throws(() => scanPluginsStatic(world, ['poll']), /exceeds maximum allowed size/);
 
-  writeFileSync(join(plugin, 'server.ts'), 'export default { create: true };');
-  await assert.rejects(loadEnabledPlugins(world, ['poll']), /requires create/);
-  writeFileSync(join(plugin, 'server.ts'), 'export default { create() { return {}; }, validateZone: true };');
+  writeFileSync(join(plugin, 'server.js'), 'export default { create: true };');
+  await assert.rejects(loadEnabledPlugins(world, ['poll']), /requires a default object export with create/);
+  writeFileSync(join(plugin, 'server.js'), 'export default { create() { return {}; }, validateZone: true };');
   await assert.rejects(loadEnabledPlugins(world, ['poll']), /validateZone/);
+});
+
+test('pure client plugins ignore local config and require only their declared artifacts', async t => {
+  const world = scratch(t);
+  const id = 'io.example.poll';
+  const path = writePlugin(world, id, { server: false, client });
+  writeFileSync(join(path, 'client.js'), 'export default { mount() {} };');
+  writeFileSync(join(path, 'config.json'), 'not JSON');
+  assert.throws(() => scanPluginsStatic(world, [id]), /stylesheet.*style\.css/);
+  writeFileSync(join(path, 'style.css'), ' '.repeat(MAX_PLUGIN_STYLE_BYTES + 1));
+  assert.throws(() => scanPluginsStatic(world, [id]), /stylesheet.*exceeds maximum/);
+  writeFileSync(join(path, 'style.css'), ':host {}');
+  const plugin = (await loadEnabledPlugins(world, [id])).plugins.get(id);
+  assert.deepEqual(plugin?.config, {});
+  assert.equal(plugin?.descriptor.server, false);
+  assert.equal(plugin?.descriptor.label, client.label);
 });
 
 test('room disposal clears tracked timers and continues after a plugin disposal failure', t => {
@@ -161,13 +243,15 @@ test('room disposal clears tracked timers and continues after a plugin disposal 
     return { clear() { scheduled.delete(fn); } };
   };
   const disposed: string[] = [];
+  const aborted: string[] = [];
   const plugins = new Map<string, LoadedPlugin>();
   for (const id of ['first', 'second']) {
-    const descriptor = { id, name: id, apiVersion: 1 as const, version: '1', zoneKinds: [id] };
+    const descriptor = { id, name: id, apiVersion: 2 as const, author: 'Tester', version: '1', zoneKinds: [id], server: true };
     plugins.set(id, {
-      descriptor, manifest: { ...descriptor, server: true, client: false }, assets: new Map(), config: {},
+      descriptor, manifest: { ...descriptor }, assets: new Map(), config: {},
       server: {
         create(ctx) {
+          ctx.signal.addEventListener('abort', () => aborted.push(id), { once: true });
           ctx.setTimeout(() => {}, 5000);
           ctx.setInterval(() => {}, 100);
           return { dispose() {
@@ -189,6 +273,7 @@ test('room disposal clears tracked timers and continues after a plugin disposal 
   host.dispose();
   host.dispose();
   assert.equal(scheduled.size, 0);
+  assert.deepEqual(aborted, ['first', 'second']);
   assert.deepEqual(disposed, ['first', 'second']);
 });
 
@@ -196,7 +281,7 @@ test('server boot evaluates enabled plugins and validates the world before openi
   const world = scratch(t);
   const path = writePlugin(world, 'poll', { server: true });
   const marker = 'Plugin zone rejected before database open';
-  writeFileSync(join(path, 'server.ts'), `export default {
+  writeFileSync(join(path, 'server.js'), `export default {
     create() { return {}; },
     validateZone() { throw new Error(${JSON.stringify(marker)}); }
   };`);
@@ -213,23 +298,51 @@ test('server boot evaluates enabled plugins and validates the world before openi
   assert.equal(existsSync(database), false);
 });
 
-function writeWorld(world: string) {
+test('prepare errors identify a field and suppress configuration values before opening the database', t => {
+  const world = scratch(t);
+  writeWorld(world);
+  const path = writePlugin(world, 'poll');
+  const value = 'private value to omit';
+  writeFileSync(join(path, 'config.json'), JSON.stringify({ service: { endpoint: value } }));
+  writeFileSync(join(path, 'server.js'), `export default {
+    create() { return {}; },
+    prepare({ config }) { throw Object.assign(new Error(config.service.endpoint), { field: 'service.endpoint' }); }
+  };`);
+  const database = join(world, 'db-must-not-exist', 'world.sqlite');
+  const result = spawnSync(process.execPath, [
+    '--import', 'tsx', '--input-type=module', '-e', "await import('./apps/backend/src/app.config.ts')",
+  ], {
+    cwd: repoRoot, encoding: 'utf8', timeout: 10_000,
+    env: { PATH: process.env.PATH, WORLD_DIR: world, DATABASE_PATH: database, ENABLED_PLUGINS: 'poll' },
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Plugin "poll" failed to prepare configuration field "service.endpoint"/);
+  assert.doesNotMatch(result.stderr, new RegExp(value));
+  assert.equal(existsSync(database), false);
+});
+
+function writeWorld(world: string, privateResource = 'private-counter') {
   copyFileSync(join(repoRoot, 'assets/maps/tiles.png'), join(world, 'tiles.png'));
   const source = createTestMap();
-  source.layers[3].objects.push({ id: 104, name: 'web-desk', class: 'web', x: 344, y: 360, width: 48, height: 60,
+  source.layers[3].objects.push({ id: 104, name: 'web-desk', class: 'web', x: 344, y: 360, width: 18, height: 60,
     properties: [{ name: 'resourceId', type: 'string', value: webTool.resourceId }, visualObjectProperty(204)] });
   source.layers[4].objects.push(createTestVisual(204, { x: 368, y: 390 }));
   writeFileSync(join(world, 'annex.tmj'), JSON.stringify(source));
   source.layers[3].objects.push(
     { id: 100, name: 'overlap-board', class: 'board', x: 310, y: 360, width: 100, height: 60,
       properties: [{ name: 'resourceId', type: 'string', value: 'overlap-board' }, visualObjectProperty(200)] },
-    { id: 101, name: 'poll-desk', class: 'pollZone', x: 344, y: 360, width: 48, height: 60,
+    { id: 101, name: 'poll-desk', class: 'pollZone', x: 344, y: 360, width: 18, height: 60,
       properties: [{ name: 'resourceId', type: 'string', value: 'counter' }, visualObjectProperty(201)] },
     { id: 102, name: 'quiet-area', class: 'privateArea', x: 362, y: 360, width: 30, height: 60 },
+    { id: 105, name: 'private-poll', class: 'pollZone', x: 362, y: 360, width: 30, height: 60,
+      properties: [{ name: 'resourceId', type: 'string', value: privateResource }, visualObjectProperty(205)] },
+    { id: 106, name: 'private-web', class: 'web', x: 362, y: 360, width: 30, height: 60,
+      properties: [{ name: 'resourceId', type: 'string', value: 'private-browser' }, visualObjectProperty(206)] },
     { id: 103, name: 'align-outside-poll', class: 'action', x: 352, y: 383, width: 0, height: 0, point: true,
       properties: [{ name: 'action', type: 'string', value: 'sit' }, { name: 'offsetX', type: 'float', value: -12 }] },
   );
-  source.layers[4].objects.push(createTestVisual(200, { x: 336, y: 390 }), createTestVisual(201, { x: 368, y: 374 }));
+  source.layers[4].objects.push(createTestVisual(200, { x: 336, y: 390 }), createTestVisual(201, { x: 368, y: 374 }),
+    createTestVisual(205, { x: 376, y: 374 }), createTestVisual(206, { x: 376, y: 390 }));
   writeFileSync(join(world, 'lobby.tmj'), JSON.stringify(source));
   writeFileSync(join(world, 'registry.json'), JSON.stringify({
     maps: [
@@ -244,18 +357,24 @@ function writeWorld(world: string) {
 }
 
 const serverSource = `
-import type { PluginRequestContext, ServerPluginInitContext, ServerPluginModule } from '@impartation/shared';
 export default {
   validateZone(zone) {
-    if (zone.resourceId !== 'counter') throw new Error('Expected counter resource');
+    if (!['counter', 'private-counter'].includes(zone.resourceId)) throw new Error('Expected counter resource');
   },
-  create(init: ServerPluginInitContext) {
-    if (init.config.secret !== 'server-only') throw new Error('Missing private plugin config');
-    const waiting = new Map<string, () => void>();
-    const count = (ctx: PluginRequestContext) => ctx.kv.get<number>(ctx.resourceId, 'count')?.value ?? 0;
+  prepare({ config, hostOrigin, references }) {
+    if (!Object.isFrozen(config) || !Object.isFrozen(references[0].zone.properties)) throw { field: 'config' };
+    if (config.secret !== 'server-only') throw { field: 'secret' };
+    if (hostOrigin !== 'http://localhost:5173') throw { field: 'hostOrigin' };
+    if (references.length !== 4 || !references.some(ref => ref.privateAreaId === '102')) throw { field: 'references' };
+    return { configured: true };
+  },
+  create(init) {
+    if (init.config.configured !== true) throw new Error('Missing private plugin config');
+    const waiting = new Map();
+    const count = (ctx) => ctx.kv.get(ctx.resourceId, 'count')?.value ?? 0;
     let revision = 0;
-    const snapshot = (ctx: PluginRequestContext) => ({
-      revision: ctx.kv.get<number>(ctx.resourceId, 'snapshot-revision')?.value ?? 0,
+    const snapshot = (ctx) => ({
+      revision: ctx.kv.get(ctx.resourceId, 'snapshot-revision')?.value ?? 0,
       data: count(ctx),
     });
     return {
@@ -269,7 +388,7 @@ export default {
           return { ok: true };
         }
         if (command === 'hold' || command === 'hold-without-assert') {
-          await new Promise<void>(resume => {
+          await new Promise(resume => {
             waiting.set(ctx.actor.sessionId, resume);
             init.kv.set('audit', 'waiting-' + ctx.actor.sessionId, true);
           });
@@ -283,6 +402,7 @@ export default {
           return { ok: true };
         }
         if (command === 'fail') throw new Error('Internal plugin failure');
+        if (command === 'other-resource') return { ok: true, data: ctx.kv.get('private-counter', 'count') };
         if (command === 'reserve-revision') return { ok: true, revision: ctx.nextRevision(ctx.resourceId) };
         const data = count(ctx) + 1;
         revision = ctx.nextRevision(ctx.resourceId);
@@ -292,13 +412,14 @@ export default {
         return { ok: true, revision, data };
       },
       onClose(ctx) {
+        if (!ctx.signal.aborted) throw new Error('Subscription signal must abort first');
         const key = 'closed-' + ctx.actor.sessionId;
-        init.kv.set('audit', key, (init.kv.get<number>('audit', key)?.value ?? 0) + 1);
+        init.kv.set('audit', key, (init.kv.get('audit', key)?.value ?? 0) + 1);
         ctx.kv.set(ctx.resourceId, 'stale-close-mutation', true);
       },
     };
   },
-} satisfies ServerPluginModule;
+};
 `;
 
 async function until(predicate: () => boolean, timeout = 5000) {
@@ -344,14 +465,14 @@ function request(room: TestRoom, op: PluginRequest['op'], options: Partial<Plugi
   return room.request('plugin:request', { ...pollRequest, op, ...options });
 }
 
-function requestWeb(room: TestRoom, op: PluginRequest['op']) {
-  return request(room, op, webRequest);
+function requestWeb(room: TestRoom, op: PluginRequest['op'], scope = webRequest) {
+  return request(room, op, scope);
 }
 
-function webParticipants(response: PluginResponse): PluginStageParticipant[] {
+function webParticipants(response: PluginResponse, resourceId = webTool.resourceId): PluginStageParticipant[] {
   assert.equal(response.ok, true);
   const { participants, tool } = response.data as { participants: PluginStageParticipant[]; tool: unknown };
-  assert.deepEqual(tool, webTool);
+  assert.deepEqual(tool, { ...webTool, resourceId });
   return participants;
 }
 
@@ -381,18 +502,18 @@ describe('plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 },
   before(async () => {
     world = mkdtempSync(join(tmpdir(), 'impartation-live-plugins-'));
     writeWorld(world);
-    const dir = writePlugin(world, 'poll', { server: true, client: true });
-    writeFileSync(join(dir, 'server.ts'), serverSource);
-    writeFileSync(join(dir, 'client.ts'), 'const title: string = "Poll"; export default { title };');
+    const dir = writePlugin(world, 'poll', { server: true, client });
+    writeFileSync(join(dir, 'server.js'), serverSource);
+    writeFileSync(join(dir, 'client.js'), 'export default { mount() {} };');
+    writeFileSync(join(dir, 'style.css'), ':host { display: block; }');
     mkdirSync(join(dir, 'assets', 'icons'), { recursive: true });
     writeFileSync(join(dir, 'assets', 'icons', 'poll.txt'), 'poll asset');
     writeFileSync(join(dir, 'assets', '.hidden.txt'), 'hidden');
-    writeFileSync(join(dir, 'assets', 'private.json'), JSON.stringify({ secret: 'server-only' }));
-    symlinkSync('assets/private.json', join(dir, 'config.json'));
-    writePlugin(world, 'disabled', { server: true, client: true });
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ secret: 'server-only' }));
+    writePlugin(world, 'disabled', { server: true, client });
     mkdirSync(join(world, 'plugins', 'web'));
     const { resourceId, ...tool } = webTool;
-    writeFileSync(join(world, 'plugins', 'web', 'config.json'), JSON.stringify({ tools: { [resourceId]: tool } }));
+    writeFileSync(join(world, 'plugins', 'web', 'config.json'), JSON.stringify({ tools: { [resourceId]: tool, 'private-browser': tool } }));
     process.env.WORLD_DIR = world;
     process.env.DATABASE_PATH = join(world, 'world.sqlite');
     process.env.ENABLED_PLUGINS = 'poll';
@@ -458,8 +579,7 @@ describe('plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 },
     assert.equal(client.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(client.headers.get('cache-control'), 'public, max-age=31536000, immutable');
     const code = await client.text();
-    assert.doesNotMatch(code, /:\s*string/);
-    assert.match(code, /export default/);
+    assert.equal(code, 'export default { mount() {} };');
     for (const suffix of ['', '?v=stale']) {
       const uncached = await fetch(endpoint + '/api/plugins/poll/client.js' + suffix);
       assert.equal(uncached.headers.get('cache-control'), 'no-store');
@@ -469,18 +589,26 @@ describe('plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 },
     assert.equal(asset.status, 200);
     assert.equal(asset.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(await asset.text(), 'poll asset');
+    assert.match(plugin.styleHash ?? '', /^[0-9a-f]{16}$/);
+    assert.equal(plugin.styleUrl, `/api/plugins/poll/style.css?v=${plugin.styleHash}`);
+    const style = await fetch(endpoint + plugin.styleUrl);
+    assert.equal(style.headers.get('content-type'), 'text/css; charset=utf-8');
+    assert.equal(style.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(style.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(await style.text(), ':host { display: block; }');
+    assert.equal((await fetch(endpoint + '/api/plugins/poll/style.css?v=stale')).headers.get('cache-control'), 'no-store');
     for (const path of [
-      '/api/plugins/poll/server.ts', '/api/plugins/poll/client.ts', '/api/plugins/poll/manifest.json',
+      '/api/plugins/poll/server.js', '/api/plugins/poll/client.ts', '/api/plugins/poll/client.js.map', '/api/plugins/poll/manifest.json',
       '/api/plugins/poll/config.json', '/api/plugins/web/config.json', '/api/plugins/poll/assets/private.json',
       '/api/plugins/disabled/client.js', '/api/plugins/disabled/assets/icons/poll.txt',
       '/api/plugins/poll/assets/missing.txt', '/api/plugins/poll/assets/.hidden.txt',
-      '/api/plugins/poll/assets/../server.ts', '/api/plugins/poll/assets/%2e%2e%2fserver.ts',
+      '/api/plugins/poll/assets/../server.js', '/api/plugins/poll/assets/%2e%2e%2fserver.js',
       '/api/plugins/poll/assets/icons/%2e%2e/icons/poll.txt',
-      '/api/plugins/poll/assets/%2e%2e%5cserver.ts',
+      '/api/plugins/poll/assets/%2e%2e%5cserver.js',
     ]) {
       assert.equal(await rawStatus(endpoint, path), 404, path);
     }
-    assert.deepEqual(await (await fetch(endpoint + '/api/tools')).json(), [webTool]);
+    assert.equal((await fetch(endpoint + '/api/tools')).status, 404);
   });
 
   test('malformed requests return errors and keep the socket connected', async () => {
@@ -624,12 +752,14 @@ describe('plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 },
     publicRoom.onMessage('plugin:event', event => publicEvents.push(event));
     privateRoom.onMessage('plugin:event', event => privateEvents.push(event));
     assert.equal((await request(publicRoom, 'open')).ok, true);
-    assert.equal((await request(privateRoom, 'open')).ok, true);
+    assert.equal((await request(publicRoom, 'open', privatePollRequest)).code, 'OUT_OF_ZONE');
+    assert.equal((await request(privateRoom, 'open', privatePollRequest)).ok, true);
     assert.equal((await request(publicRoom, 'command', { command: 'increment' })).revision, 1);
-    assert.equal((await request(privateRoom, 'command', { command: 'increment' })).revision, 2);
-    await Promise.all([request(publicRoom, 'resync'), request(privateRoom, 'resync')]);
+    assert.equal((await request(privateRoom, 'command', { ...privatePollRequest, command: 'increment' })).revision, 1);
+    assert.equal((await request(publicRoom, 'command', { command: 'other-resource' })).code, 'INVALID_KEY');
+    await Promise.all([request(publicRoom, 'resync'), request(privateRoom, 'resync', privatePollRequest)]);
     assert.deepEqual(publicEvents.map(event => event.revision), [1]);
-    assert.deepEqual(privateEvents.map(event => event.revision), [2]);
+    assert.deepEqual(privateEvents.map(event => [event.resourceId, event.revision]), [['private-counter', 1]]);
   });
 
   test('web participants retain their seat on reopen and resync and get a new seat after closing', async t => {
@@ -734,10 +864,10 @@ describe('plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 },
     const publicEvents = participantEvents(publicRoom);
     const privateEvents = participantEvents(privateRoom);
     const publicParticipants = webParticipants(await requestWeb(publicRoom, 'open'));
-    const privateParticipants = webParticipants(await requestWeb(privateRoom, 'open'));
+    const privateParticipants = webParticipants(await requestWeb(privateRoom, 'open', privateWebRequest), 'private-browser');
     assert.deepEqual(publicParticipants.map(p => p.sessionId), [publicRoom.sessionId]);
     assert.deepEqual(privateParticipants.map(p => p.sessionId), [privateRoom.sessionId]);
-    const beforeCrossing = webParticipants(await requestWeb(crossing, 'open'));
+    const beforeCrossing = webParticipants(await requestWeb(crossing, 'open', privateWebRequest), 'private-browser');
     assert.deepEqual(beforeCrossing.map(p => p.sessionId), [privateRoom.sessionId, crossing.sessionId]);
     await until(() => privateEvents.length === 2);
     assert.deepEqual(privateEvents[1].payload, { participants: beforeCrossing });
@@ -753,7 +883,7 @@ describe('plugins over HTTP and real SpaceRoom WebSockets', { timeout: 90_000 },
     assert.ok(afterCrossing[1].joinedAt > beforeCrossing[1].joinedAt);
     await until(() => publicEvents.length === 2);
     assert.deepEqual(publicEvents[1].payload, { participants: afterCrossing });
-    assert.deepEqual(webParticipants(await requestWeb(privateRoom, 'resync')), privateParticipants);
+    assert.deepEqual(webParticipants(await requestWeb(privateRoom, 'resync', privateWebRequest), 'private-browser'), privateParticipants);
     assert.equal(privateEvents.length, 3);
   });
 

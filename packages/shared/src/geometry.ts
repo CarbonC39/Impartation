@@ -105,3 +105,9 @@ export function areasOverlap(a: Area, b: Area): boolean {
   if (a.x >= b.x + b.width || b.x >= a.x + a.width || a.y >= b.y + b.height || b.y >= a.y + a.height) return false;
   return triangles(b.polygon).some(triangle => clippedArea(a.polygon!, triangle) > EPSILON);
 }
+
+export function areaCovers(outer: Area, inner: Area): boolean {
+  const outerPoints = vertices(outer);
+  return triangles(vertices(inner)).every(triangle =>
+    Math.abs(clippedArea(outerPoints, triangle) - Math.abs(signedArea(triangle))) <= EPSILON);
+}

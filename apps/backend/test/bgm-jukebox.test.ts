@@ -21,7 +21,7 @@ import { loadWorldRegistry } from '../src/world-loader.js';
 import { formatWorldCliUsage, runWorldCli } from '../src/world-cli.js';
 import jukebox from '../../../examples/plugins/jukebox/server.js';
 
-const example = fileURLToPath(new URL('../../../examples/plugins/jukebox/', import.meta.url));
+const example = fileURLToPath(new URL('../../../examples/plugins/dist/jukebox/', import.meta.url));
 const tiles = fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url));
 const origin = 'http://localhost:5173';
 const tracks = [
@@ -58,7 +58,7 @@ function writeMaps(world: string, withJukebox = false) {
     lobby.layers[3].objects.push(
       { id: 20, name: 'public-deck', class: 'jukebox', x: 80, y: 400, width: 32, height: 32,
         properties: [resource('public'), { name: 'radiusTiles', type: 'float', value: 12 }, visualObjectProperty(120)] },
-      { id: 21, name: 'private-deck', class: 'jukebox', x: 220, y: 400, width: 48, height: 32,
+      { id: 21, name: 'private-deck', class: 'jukebox', x: 240, y: 400, width: 28, height: 32,
         properties: [resource('private'), visualObjectProperty(121)] },
       { id: 22, name: 'private-a', class: 'privateArea', x: 240, y: 380, width: 96, height: 80 },
       { id: 23, name: 'private-b', class: 'privateArea', x: 400, y: 400, width: 64, height: 64 },
@@ -158,10 +158,11 @@ test('jukebox validates radius and normalizes empty or outdated selections', asy
   t.after(() => database.close());
   const scope = { spaceId: 'main', pluginId: 'jukebox' };
   const kv = createPluginKvStore(database, scope);
-  const init = { ...scope, kv, setTimeout: () => ({ clear() {} }), setInterval: () => ({ clear() {} }) };
+  const signal = new AbortController().signal;
+  const init = { ...scope, signal, kv, setTimeout: () => ({ clear() {} }), setInterval: () => ({ clear() {} }) };
   const instance = jukebox.create({ ...init, config: {} });
   const ctx = {
-    ...scope, kv, mapId: 'lobby', zone, resourceId: zone.resourceId,
+    ...scope, signal, kv, mapId: 'lobby', zone, resourceId: zone.resourceId,
     actor: { sessionId: 'session', userId: 'user', name: 'DJ', role: 'member' as const, mapId: 'lobby', privateAreaId: '' },
     participants: () => [], assertStillValid: async () => true, broadcast() {}, nextRevision: () => 0,
   };
@@ -198,9 +199,9 @@ describe('BGM and jukebox through the backend', { timeout: 30_000 }, () => {
     writeRegistry(world, '.audio/theme.wav', 0.4);
     const plugin = join(world, 'plugins', 'jukebox');
     mkdirSync(join(plugin, 'assets', 'tracks'), { recursive: true });
-    for (const file of ['manifest.json', 'server.ts']) copyFileSync(join(example, file), join(plugin, file));
-    // The production manifest requires a client entry. Wave 1 only exercises the server.
-    writeFileSync(join(plugin, 'client.ts'), 'export default {};');
+    for (const file of ['manifest.json', 'server.js', 'client.js', 'style.css']) {
+      copyFileSync(join(example, file), join(plugin, file));
+    }
     for (const track of tracks) writeFileSync(join(plugin, 'assets', track.file), Buffer.from(track.id));
     writeFileSync(join(plugin, 'config.json'), JSON.stringify({ tracks: [
       ...tracks,
@@ -288,7 +289,7 @@ describe('BGM and jukebox through the backend', { timeout: 30_000 }, () => {
       assert.equal(asset.status, 200);
       assert.equal(await asset.text(), track.id);
     }
-    assert.deepEqual(await (await fetch(`${endpoint}/api/tools`)).json(), []);
+    assert.equal((await fetch(`${endpoint}/api/tools`)).status, 404);
   });
 
   test('plays, pauses and loops tracks, delivers events beyond the zone, and restores state after room recreation', async () => {
@@ -348,7 +349,7 @@ describe('BGM and jukebox through the backend', { timeout: 30_000 }, () => {
     await localRoom(restarted).disconnect();
   });
 
-  test('map state and map broadcasts isolate a zone overlapping a private area', async () => {
+  test('map state and map broadcasts isolate a zone inside a private area', async () => {
     const actor = await joinRoom('Private DJ');
     const sameArea = await joinRoom('Private listener');
     const outside = await joinRoom('Public listener');

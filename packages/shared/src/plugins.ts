@@ -1,38 +1,60 @@
 import { z } from 'zod';
 import type { Zone } from './world.js';
 
-export const PLUGIN_API_VERSION = 1 as const;
+export const PLUGIN_API_VERSION = 2 as const;
 export const PLUGIN_MAX_REQUEST_BYTES = 2048;
 export const PLUGIN_MAX_EVENT_BYTES = 16_384;
 export const CORE_RESERVED_ZONE_KINDS = [
   'board', 'pomodoro', 'Portal', 'wardrobe', 'privateArea', 'privateAreaControl', 'attachment', 'action', 'variantSelector',
 ] as const;
 
-export const pluginIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+export const pluginIdSchema = z.string().max(128).regex(/^[a-z][a-z0-9-]*(?:[.][a-z0-9-]+)*$/);
 export const pluginZoneKindSchema = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
+const pluginRepositorySchema = z.url({ protocol: /^https$/ }).max(2048).refine(value => {
+  const url = URL.parse(value);
+  return url !== null && !url.username && !url.password && !url.href.includes('?') && !url.href.includes('#');
+}, 'Repository must use HTTPS without credentials, a query, or a fragment');
 const pluginIdentityFields = {
   id: pluginIdSchema,
+  author: z.string().trim().min(1).max(80),
+  repository: pluginRepositorySchema.optional(),
   name: z.string().trim().min(1).max(64),
   version: z.string().trim().min(1).max(32),
   apiVersion: z.literal(PLUGIN_API_VERSION),
   zoneKinds: z.array(pluginZoneKindSchema).min(1).max(16)
     .refine(kinds => new Set(kinds).size === kinds.length, 'Zone kinds must be unique'),
 };
+const clientPluginLoadSchema = z.enum(['interaction', 'map']);
+const clientPluginLabelSchema = z.string().trim().min(1).max(64);
 
 export const pluginManifestSchema = z.object({
   ...pluginIdentityFields,
   server: z.boolean().default(false),
-  client: z.boolean().default(false),
+  client: z.strictObject({
+    label: clientPluginLabelSchema,
+    load: clientPluginLoadSchema,
+    style: z.boolean().default(false),
+  }).optional(),
   description: z.string().trim().max(240).optional(),
-}).strict();
+}).strict().refine(manifest => manifest.server || manifest.client !== undefined, 'A plugin requires a client or server entry');
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 
 export const clientPluginDescriptorSchema = z.object({
   ...pluginIdentityFields,
+  server: z.boolean(),
+  label: clientPluginLabelSchema.optional(),
+  load: clientPluginLoadSchema.optional(),
   clientUrl: z.string().min(1).optional(),
   clientHash: z.string().min(1).optional(),
+  styleUrl: z.string().min(1).optional(),
+  styleHash: z.string().min(1).optional(),
   assetsBaseUrl: z.string().min(1).optional(),
-}).strict();
+}).strict().refine(descriptor => {
+  const { server, clientUrl, clientHash, label, load, styleUrl, styleHash } = descriptor;
+  if (clientUrl === undefined) return server && [clientHash, label, load, styleUrl, styleHash].every(value => value === undefined);
+  return clientHash !== undefined && label !== undefined && load !== undefined &&
+    (styleUrl === undefined) === (styleHash === undefined);
+}, 'Invalid client entry description');
 export type ClientPluginDescriptor = z.infer<typeof clientPluginDescriptorSchema>;
 
 export const pluginManifestResponseSchema = z.object({
@@ -116,6 +138,7 @@ export interface PluginStageParticipant {
 export interface PluginRequestContext {
   spaceId: string;
   pluginId: string;
+  signal: AbortSignal;
   actor: PluginActor;
   zone: Zone;
   mapId: string;
@@ -140,10 +163,24 @@ export interface PluginMapStateContext {
 export interface ServerPluginInitContext {
   spaceId: string;
   pluginId: string;
+  signal: AbortSignal;
   kv: PluginKvStore;
   config: Readonly<Record<string, unknown>>;
   setTimeout(fn: () => void, ms: number): PluginTimerHandle;
   setInterval(fn: () => void, ms: number): PluginTimerHandle;
+}
+
+export interface ServerPluginZoneReference {
+  spaceId: string;
+  mapId: string;
+  privateAreaId: string;
+  zone: Readonly<Zone>;
+}
+
+export interface ServerPluginPrepareInput {
+  config: Readonly<Record<string, unknown>>;
+  hostOrigin: string;
+  references: readonly Readonly<ServerPluginZoneReference>[];
 }
 
 type PluginSnapshot = { revision: number; data: unknown };
@@ -161,6 +198,7 @@ export interface ServerPluginInstance {
 
 export interface ServerPluginModule {
   validateZone?(zone: Zone): void;
+  prepare?(input: ServerPluginPrepareInput): Readonly<Record<string, unknown>>;
   create(ctx: ServerPluginInitContext): ServerPluginInstance;
 }
 
@@ -187,10 +225,20 @@ export interface ClientPluginStageControls {
 }
 
 export interface ClientPluginToolWindowHandle {
+  readonly root: ShadowRoot;
+  readonly signal: AbortSignal;
   readonly screen: HTMLElement;
   readonly links: HTMLElement;
   setTitle(title: string): void;
+  setMaximized(value: boolean): void;
   close(): void;
+}
+
+export interface ClientPluginToolWindowOptions {
+  title: string;
+  onClose?: () => void;
+  layout?: 'normal' | 'maximized';
+  input?: 'game' | 'tool';
 }
 
 export type BuiltinSfxName =
@@ -210,6 +258,7 @@ export interface ClientPluginMusicTrack {
 export interface ClientPluginAudioControls {
   playSfx(name: BuiltinSfxName): void;
   isSfxAudible(): boolean;
+  duckMusic(weight: number): () => void;
   setMusicTrack?(sourceId: string, track: ClientPluginMusicTrack | null): void;
 }
 
@@ -218,6 +267,7 @@ export type ClientPluginPlayerState = { x: number; y: number; privateAreaId: str
 export interface ClientPluginMapContext {
   pluginId: string;
   mapId: string;
+  signal: AbortSignal;
   tileSize: number;
   zones: readonly Zone[];
   zonePrivateAreaId(zoneId: string): string;
@@ -231,6 +281,7 @@ export interface ClientPluginMapContext {
 
 export interface ClientPluginContext {
   pluginId: string;
+  signal: AbortSignal;
   zone: Zone;
   assetUrl(relativePath: string): string;
   open(): Promise<PluginResponse>;
@@ -241,11 +292,11 @@ export interface ClientPluginContext {
   isConnected(): boolean;
   audio?: ClientPluginAudioControls;
   stage?: ClientPluginStageControls;
-  openToolWindow?(options: { title: string; onClose?: () => void }): ClientPluginToolWindowHandle;
+  openToolWindow?(options: ClientPluginToolWindowOptions): ClientPluginToolWindowHandle;
 }
 
 export interface ClientPluginModule {
   mountMap?(ctx: ClientPluginMapContext): (() => void) | void;
-  entry(zone: Zone): ClientPluginEntryDescriptor;
+  entry?(zone: Zone): ClientPluginEntryDescriptor;
   mount(body: HTMLElement, controls: ClientPluginModalControls, ctx: ClientPluginContext): (() => void) | void;
 }

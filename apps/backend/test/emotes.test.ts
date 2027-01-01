@@ -347,7 +347,7 @@ describe('emotes over HTTP and Colyseus WebSocket', { timeout: 30_000 }, () => {
     const lobbyPath = join(hiddenWorld, 'lobby.tmj');
     const lobby: ReturnType<typeof createTestMap> = JSON.parse(readFileSync(lobbyPath, 'utf8'));
     lobby.layers[3].objects.push(
-      { id: 31, name: 'near room', class: 'privateArea', x: 144, y: 128, width: 96, height: 96 },
+      { id: 31, name: 'near room', class: 'privateArea', x: 256, y: 128, width: 96, height: 96 },
       { id: 32, name: 'far room', class: 'privateArea', x: 480, y: 448, width: 96, height: 32 },
     );
     writeFileSync(lobbyPath, JSON.stringify(lobby));
@@ -429,8 +429,8 @@ describe('emotes over HTTP and Colyseus WebSocket', { timeout: 30_000 }, () => {
       player.y = y;
       return player;
     };
-    const a = place(sender.room, 168, 160);
-    const b = place(peer.room, 200, 180);
+    const a = place(sender.room, 280, 160);
+    const b = place(peer.room, 312, 180);
     const c = place(otherArea.room, 500, 460);
     const d = place(publicPeer.room, 500, 350);
     room['interactions'].access.tick();

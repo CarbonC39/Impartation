@@ -1,16 +1,20 @@
 import { z } from 'zod';
 import { webToolsConfigSchema, type WebTool, type WorldMap } from '@impartation/shared';
-import { readPluginConfig } from '../../plugins/loader.js';
 
 const webPluginConfigSchema = z.union([
   webToolsConfigSchema,
   z.object({ tools: webToolsConfigSchema }).strict().transform(config => config.tools),
 ]);
-export function loadWebToolsConfig(worldRoot: string, hostOrigin?: string): WebTool[] {
-  const config = readPluginConfig(worldRoot, 'web')?.data;
-  if (config === undefined) return [];
-
-  return Object.entries(webPluginConfigSchema.parse(config)).map(([resourceId, entry]) => {
+export function normalizeWebToolsConfig(config: Readonly<Record<string, unknown>>, hostOrigin?: string): WebTool[] {
+  const parsed = webPluginConfigSchema.safeParse(config);
+  if (!parsed.success) {
+    const wrapped = Object.hasOwn(config, 'tools');
+    const entries = wrapped ? config.tools : config;
+    const problems = webToolsConfigSchema.safeParse(entries);
+    const field = problems.success ? [] : problems.error.issues[0].path;
+    throw new Error(`Invalid web plugin config field "${[...(wrapped ? ['tools'] : []), ...field].join('.') || 'config'}"`);
+  }
+  return Object.entries(parsed.data).map(([resourceId, entry]) => {
     if (entry.allowSameOrigin && new URL(entry.url).origin === hostOrigin) {
       throw new Error(`Web tool ${resourceId}: allowSameOrigin cannot be enabled for URLs sharing the Impartation host origin`);
     }

@@ -1,25 +1,31 @@
 import { defineServer, defineRoom } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
-import express from 'express';
+import express, { type Response } from 'express';
 import { toNodeHandler } from 'better-auth/node';
 import { config, clientConfig, voiceConfig } from './config.js';
 import { issueVoiceCredentials } from './voice-credentials.js';
 import { worldRegistry, renderMaps, worldAssets, worldCovers, worldBgms } from './world.js';
-import { loadWebToolsConfig, validateWebTools } from './interactions/web/config.js';
 import { loadedPlugins } from './plugins/index.js';
+import { resolvePluginAsset } from './plugins/loader.js';
+import type { PluginArtifact } from './plugin-runtime.js';
 import { loadedEmotes } from './emotes/index.js';
 import { EMPTY_CUSTOM_CSS, resolveCustomCssPath } from './custom-css.js';
 
 // Wait for plugin and world validation before evaluating modules that open the database.
-const webTools = loadWebToolsConfig(config.WORLD_ROOT, new URL(config.IDENTITY_BASE_URL).origin);
-validateWebTools(webTools, worldRegistry.maps.map(map => map.world));
 for (const warning of loadedEmotes.warnings) console.warn(warning);
-if (config.officialPlugins.includes('web')) loadedPlugins.plugins.get('web')!.config = { tools: webTools };
 const { db } = await import('./db.js');
 const { SpaceRoom } = await import('./rooms/SpaceRoom.js');
 const { auth, activeProfile, identityFromHeaders } = await import('./identity.js');
 const { accountRoutes } = await import('./account-routes.js');
 const { spaceQueueRoutes } = await import('./space-queue-routes.js');
+
+function sendPluginArtifact(res: Response, artifact: PluginArtifact | undefined, contentType: string, version: unknown) {
+  if (!artifact) { res.sendStatus(404); return; }
+  res.setHeader('Content-Type', `${contentType}; charset=utf-8`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', version === artifact.hash ? 'public, max-age=31536000, immutable' : 'no-store');
+  res.send(artifact.code);
+}
 
 export const server = defineServer({
   transport: new WebSocketTransport(),
@@ -52,20 +58,18 @@ export const server = defineServer({
     app.use('/api/emotes', (_req, res) => { res.sendStatus(404); });
     app.get('/api/plugins/manifest', (_req, res) => { res.json(loadedPlugins.manifestResponse); });
     app.get('/api/plugins/:id/client.js', (req, res) => {
-      const client = loadedPlugins.plugins.get(req.params.id)?.client;
-      if (!client) { res.sendStatus(404); return; }
-      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', req.query.v === client.hash ? 'public, max-age=31536000, immutable' : 'no-store');
-      res.send(client.code);
+      sendPluginArtifact(res, loadedPlugins.plugins.get(req.params.id)?.client, 'text/javascript', req.query.v);
+    });
+    app.get('/api/plugins/:id/style.css', (req, res) => {
+      sendPluginArtifact(res, loadedPlugins.plugins.get(req.params.id)?.style, 'text/css', req.query.v);
     });
     app.get('/api/plugins/:id/assets/*assetPath', (req, res) => {
       const { id, assetPath } = req.params;
       const key = Array.isArray(assetPath) ? assetPath.join('/') : String(assetPath ?? '');
-      const file = loadedPlugins.plugins.get(id)?.assets.get(key);
+      const file = resolvePluginAsset(loadedPlugins.plugins.get(id), key);
       if (!file) { res.sendStatus(404); return; }
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.sendFile(file);
+      res.sendFile(file, { dotfiles: 'allow' });
     });
     app.use('/api/plugins', (_req, res) => { res.sendStatus(404); });
     app.use('/api', spaceQueueRoutes);
@@ -114,7 +118,6 @@ export const server = defineServer({
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.sendFile(file);
     });
-    app.get('/api/tools', (_req, res) => { res.json(webTools); });
     app.use('/api', accountRoutes);
     app.get('/health', (_req, res) => {
       db.prepare('SELECT 1').get();

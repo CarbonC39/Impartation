@@ -333,7 +333,7 @@ test('world-cli subprocess fails with exit code 1 on invalid worlds and invalid 
   }
 });
 
-test('world CLI discovers plugin zones and checks source without executing it', t => {
+test('world CLI discovers plugin zones and checks artifacts without executing them', t => {
   const scratch = mkdtempSync(join(tmpdir(), 'world-cli-plugins-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
   const pluginZone: TiledObject = {
@@ -344,10 +344,12 @@ test('world CLI discovers plugin zones and checks source without executing it', 
   const { worldDir } = createTempWorld(scratch, { extraInteractionObjects: [pluginZone], extraVisuals });
   const pluginDir = join(worldDir, 'plugins', 'poll');
   mkdirSync(pluginDir, { recursive: true });
-  const manifest = { id: 'poll', name: 'Poll', apiVersion: 1, version: '1', zoneKinds: ['poll'], server: true, client: true };
+  const manifest = { id: 'poll', name: 'Poll', author: 'Tester', apiVersion: 2, version: '1', zoneKinds: ['poll'], server: true, client: { label: 'Poll', load: 'interaction', style: true } };
   const manifestPath = join(pluginDir, 'manifest.json');
-  const serverPath = join(pluginDir, 'server.ts');
-  const clientPath = join(pluginDir, 'client.ts');
+  const serverPath = join(pluginDir, 'server.js');
+  const clientPath = join(pluginDir, 'client.js');
+  const stylePath = join(pluginDir, 'style.css');
+  writeFileSync(stylePath, ':host {}');
   writeFileSync(manifestPath, JSON.stringify(manifest));
   const unevaluatedSource = "throw new Error('CLI executed plugin code');\nexport default {};";
   writeFileSync(serverPath, unevaluatedSource);
@@ -371,26 +373,25 @@ test('world CLI discovers plugin zones and checks source without executing it', 
   assert.match(runWorldCli([worldDir, '--plugins='], { ...env, OFFICIAL_PLUGINS: '' }).stdout, /Plugins \(0\)/);
   assert.match(runWorldCli([worldDir, '--plugins=../poll'], env).stderr, /Invalid plugin ID/);
 
-  writeFileSync(manifestPath, JSON.stringify({ ...manifest, apiVersion: 2 }));
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, apiVersion: 1 }));
   assert.match(runWorldCli([worldDir], env).stderr, /Invalid plugin manifest.*apiVersion/s);
   writeFileSync(manifestPath, JSON.stringify(manifest));
 
   writeFileSync(serverPath, "import './dependency.js';\nexport default {};");
-  assert.match(runWorldCli([worldDir], env).stderr, /Forbidden runtime import.*server\.ts/);
-  writeFileSync(serverPath, unevaluatedSource);
   writeFileSync(clientPath, 'export default { broken: ( };');
-  assert.match(runWorldCli([worldDir], env).stderr, /Failed to strip TypeScript syntax.*client\.ts/);
-  writeFileSync(clientPath, 'enum NotErasable { One }');
-  assert.match(runWorldCli([worldDir], env).stderr, /Unsupported non-erasable TypeScript syntax.*client\.ts/);
+  assert.equal(runWorldCli([worldDir], env).exitCode, 0);
+  rmSync(stylePath);
+  assert.match(runWorldCli([worldDir], env).stderr, /stylesheet.*style.css/);
+  writeFileSync(stylePath, ':host {}');
 
-  writeFileSync(clientPath, unevaluatedSource);
   const invalidWorld = createTempWorld(join(scratch, 'bad-resource'), {
     extraInteractionObjects: [{ ...pluginZone,
       properties: [{ name: 'resourceId', type: 'string', value: '   ' }, visualObjectProperty(199)] }],
     extraVisuals,
   });
   mkdirSync(join(invalidWorld.worldDir, 'plugins', 'poll'), { recursive: true });
-  writeFileSync(join(invalidWorld.worldDir, 'plugins', 'poll', 'manifest.json'), JSON.stringify({ ...manifest, client: false, server: false }));
+  writeFileSync(join(invalidWorld.worldDir, 'plugins', 'poll', 'manifest.json'), JSON.stringify({ ...manifest, client: undefined }));
+  writeFileSync(join(invalidWorld.worldDir, 'plugins', 'poll', 'server.js'), unevaluatedSource);
   const invalidResource = runWorldCli([invalidWorld.worldDir], env);
   assert.equal(invalidResource.exitCode, 1);
   assert.match(invalidResource.stderr, /Too small/);
@@ -425,7 +426,7 @@ test('world CLI validates official web zones and config in a config-only directo
   writeFileSync(outside, '{}');
   rmSync(file);
   symlinkSync(outside, file);
-  assert.match(runWorldCli([worldDir], env).stderr, /web plugin config.*outside world root/);
+  assert.match(runWorldCli([worldDir], env).stderr, /web plugin config.*symbolic link/);
   rmSync(file);
   const invalidZone = createTempWorld(join(scratch, 'invalid-zone'), { extraInteractionObjects: [
     { id: 99, name: 'unconfigured', class: 'web', x: 320, y: 360, width: 32, height: 32, properties: [visualObjectProperty(199)] },

@@ -111,14 +111,11 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     await room.waitForInitialState();
     return room;
   }
-  test('tool directory publishes only web resource configuration, without creating or granting an identity', async () => {
+  test('web tool destinations require an authorized plugin request', async () => {
     const response = await fetch(endpoint + '/api/tools');
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 404);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(response.headers.getSetCookie(), []);
-    assert.deepEqual(await response.json(), [
-      { resourceId: 'shared-canvas', url: 'https://board.example/boards/workspace', mode: 'embed' },
-    ]);
   });
   test('voice config is public and includes bounded proximity and ICE settings', async () => {
     const response = await fetch(endpoint + '/api/voice-config');

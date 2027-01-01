@@ -1,14 +1,14 @@
 import type Database from 'better-sqlite3';
 import {
-  areasOverlap, canReceive, currentZones, PLUGIN_MAX_EVENT_BYTES, PLUGIN_MAX_REQUEST_BYTES, pluginRequestSchema,
+  canReceive, currentZones, PLUGIN_MAX_EVENT_BYTES, PLUGIN_MAX_REQUEST_BYTES, pluginRequestSchema,
   type Player, type PluginEventMessage, type PluginRequest, type PluginRequestContext, type PluginResponse,
   type PluginStageParticipant, type PluginTimerHandle, type RegisteredMap, type ServerPluginInstance, type SpaceState,
-  type WorldMap, type Zone,
 } from '@impartation/shared';
 import type { activeProfile } from '../identity.js';
 import type { SpaceClient } from '../interactions/context.js';
 import { createPluginKvStore, PluginKvError } from './kv.js';
 import type { LoadedPluginRegistry } from './loader.js';
+import { pluginZonePrivateArea } from './world-validation.js';
 
 type RoomHostOptions = {
   spaceId: string;
@@ -32,8 +32,10 @@ type Subscription = {
   zoneId: string;
   resourceId: string;
   privateAreaId: string;
+  role: Player['role'];
   connectionGen: number;
   subscribedAt: number;
+  controller: AbortController;
   closeContext?: CloseContext;
 };
 type AudienceScope = Pick<Subscription, 'pluginId' | 'mapId' | 'resourceId' | 'privateAreaId'>;
@@ -47,10 +49,7 @@ const fail = (code: string, message: string): PluginResponse => ({ ok: false, co
 const staleContext = () => fail('STALE_CONTEXT', '状态已变更，请重试');
 const rateLimited = () => fail('RATE_LIMITED', '操作过快，请稍后重试');
 const staleWrite = () => new PluginKvError('STALE_WRITE', '操作已过期：角色已离开区域或连接状态已变化');
-
-function zonePrivateAreaId(world: WorldMap, zone: Zone): string {
-  return world.zones.find(area => area.kind === 'privateArea' && areasOverlap(area, zone))?.id ?? '';
-}
+const wrongResource = () => new PluginKvError('INVALID_KEY', '资源不在当前操作范围内');
 
 function jsonWithinLimit(value: unknown, maxBytes: number): boolean {
   try {
@@ -71,6 +70,7 @@ function safelyRun(callback: () => void | Promise<void>) {
 
 export class PluginRoomHost {
   private readonly instances = new Map<string, ServerPluginInstance>();
+  private readonly instanceControllers = new Map<string, AbortController>();
   private readonly timers = new Set<PluginTimerHandle>();
   private readonly subscriptions = new Map<string, Map<string, Subscription>>();
   private readonly revisions = new Map<string, number>();
@@ -103,11 +103,13 @@ export class PluginRoomHost {
     try {
       for (const [pluginId, plugin] of plugins.plugins) {
         if (!plugin.server) continue;
+        const controller = new AbortController();
+        this.instanceControllers.set(pluginId, controller);
         const kv = createPluginKvStore(database, { spaceId, pluginId, beforeWrite: () => {
-          if (this.disposed) throw staleWrite();
+          if (controller.signal.aborted || this.disposed) throw staleWrite();
         } });
         this.instances.set(pluginId, plugin.server.create({
-          spaceId, pluginId, kv, config: plugin.config,
+          spaceId, pluginId, kv, config: plugin.config, signal: controller.signal,
           setTimeout: (fn, ms) => this.addTimer('setTimeout', fn, ms),
           setInterval: (fn, ms) => this.addTimer('setInterval', fn, ms),
         }));
@@ -144,7 +146,8 @@ export class PluginRoomHost {
 
   private isSubscriptionActive(sessionId: string, sub: Subscription, player: Player | undefined): player is Player {
     const { getConnectionGeneration, maps, plugins } = this.options;
-    if (!player?.connected || getConnectionGeneration(sessionId) !== sub.connectionGen ||
+    if (!player?.connected || sub.controller.signal.aborted || getConnectionGeneration(sessionId) !== sub.connectionGen ||
+        player.role !== sub.role || this.readRole.get(player.userId)?.role !== sub.role ||
         player.mapId !== sub.mapId || player.privateAreaId !== sub.privateAreaId) return false;
     const map = maps.get(sub.mapId);
     return map !== undefined && currentZones(map.world, player).some(zone =>
@@ -167,6 +170,7 @@ export class PluginRoomHost {
     if (!sub || !subscriptions) return;
     subscriptions.delete(key);
     if (!subscriptions.size) this.subscriptions.delete(sessionId);
+    sub.controller.abort();
     const context = sub.closeContext;
     if (context) safelyRun(() => this.instances.get(sub.pluginId)?.onClose?.(context));
   }
@@ -181,9 +185,11 @@ export class PluginRoomHost {
     if (this.disposed) return;
     this.disposed = true;
     for (const sessionId of this.subscriptions.keys()) this.releasePlayer(sessionId);
+    for (const controller of this.instanceControllers.values()) controller.abort();
     for (const timer of this.timers) safelyRun(() => timer.clear());
     for (const instance of this.instances.values()) safelyRun(() => instance.dispose?.());
     this.instances.clear();
+    this.instanceControllers.clear();
     this.commands.clear();
     this.commandTimes.clear();
     this.revisions.clear();
@@ -260,10 +266,17 @@ export class PluginRoomHost {
       const { id: mapId, world } = map;
       const { privateAreaId } = player;
       const { role } = profile;
+      const isStillValid = () => isOriginalConnection() && player.connected && player.mapId === mapId &&
+        player.privateAreaId === privateAreaId && player.role === role && this.readRole.get(player.userId)?.role === role;
       const zones = world.zones.filter(zone => plugin.manifest.zoneKinds.includes(zone.kind) &&
-        canReceive({ mapId, privateAreaId: zonePrivateAreaId(world, zone) }, player));
+        canReceive({ mapId, privateAreaId: pluginZonePrivateArea(world, zone)?.id ?? '' }, player));
+      const allowedResources = new Set(zones.map(zone => zone.resourceId));
       const kv = createPluginKvStore(this.options.database, {
         spaceId: this.options.spaceId, pluginId: req.pluginId,
+        beforeRead(resourceId) {
+          if (!isStillValid()) throw staleWrite();
+          if (!allowedResources.has(resourceId)) throw wrongResource();
+        },
         beforeWrite: () => { throw new PluginKvError('READ_ONLY', '地图状态请求只能读取数据'); },
       });
       try {
@@ -271,9 +284,7 @@ export class PluginRoomHost {
           spaceId: this.options.spaceId, pluginId: req.pluginId, mapId, zones, kv,
           actor: { sessionId, userId: profile.id, name: profile.name, role, mapId, privateAreaId },
         });
-        if (!isOriginalConnection() || !player.connected || player.mapId !== mapId ||
-            player.privateAreaId !== privateAreaId || player.role !== role ||
-            this.readRole.get(player.userId)?.role !== role) return staleContext();
+        if (!isStillValid()) return staleContext();
         return { ok: true, mapId, data };
       } catch (error) {
         return error instanceof PluginKvError
@@ -303,14 +314,16 @@ export class PluginRoomHost {
     }
     const key = subKey(map.id);
     const scope = { pluginId: req.pluginId, mapId: map.id, resourceId: zone.resourceId };
-    const zoneAreaId = zonePrivateAreaId(map.world, zone);
+    const zoneAreaId = pluginZonePrivateArea(map.world, zone)?.id ?? '';
     const initialPrivateAreaId = player.privateAreaId;
+    if (zoneAreaId !== initialPrivateAreaId) return fail('OUT_OF_ZONE', '请先走进对应功能区');
     const audience = { ...scope, privateAreaId: initialPrivateAreaId };
     const dispatch = async (): Promise<PluginResponse> => {
       if (!isOriginalConnection()) return staleContext();
       const subscriptions = this.subscriptions.get(sessionId) ?? new Map<string, Subscription>();
       const sub = subscriptions.get(key) ?? {
-        ...audience, zoneId: zone.id, connectionGen: expectedGen, subscribedAt: Date.now(),
+        ...audience, zoneId: zone.id, role: profile.role, controller: new AbortController(),
+        connectionGen: expectedGen, subscribedAt: Date.now(),
       };
       subscriptions.set(key, sub);
       this.subscriptions.set(sessionId, subscriptions);
@@ -319,17 +332,21 @@ export class PluginRoomHost {
       let authorizationInvalidated = false;
       const isStillValidSync = () => isOriginalConnection() && !authorizationInvalidated &&
         this.subscriptions.get(sessionId)?.get(key) === sub &&
-        player.privateAreaId === initialPrivateAreaId && player.role === initialRole &&
-        this.isSubscriptionActive(sessionId, sub, player) &&
-        this.readRole.get(player.userId)?.role === initialRole;
-      const beforeWrite = () => { if (!isStillValidSync()) throw staleWrite(); };
-      const kv = createPluginKvStore(this.options.database, { spaceId: this.options.spaceId, pluginId: req.pluginId, beforeWrite });
+        sub.role === initialRole && this.isSubscriptionActive(sessionId, sub, player);
+      const validateAccess = (resourceId: string) => {
+        if (!isStillValidSync()) throw staleWrite();
+        if (resourceId.trim() !== zone.resourceId) throw wrongResource();
+      };
+      const kv = createPluginKvStore(this.options.database, {
+        spaceId: this.options.spaceId, pluginId: req.pluginId,
+        beforeRead: validateAccess, beforeWrite: validateAccess,
+      });
       const closeContext: CloseContext = {
-        ...scope, spaceId: this.options.spaceId, zone, kv,
+        ...scope, spaceId: this.options.spaceId, signal: sub.controller.signal, zone, kv,
         actor: { sessionId, userId: profile.id, name: profile.name, role: initialRole, mapId: map.id, privateAreaId: sub.privateAreaId },
         participants: () => this.participants(audience),
         broadcast: (event, payload, revision) => this.broadcast(audience, event, payload, revision),
-        nextRevision: resourceId => { beforeWrite(); return this.revision(req.pluginId, resourceId, true); },
+        nextRevision: resourceId => { validateAccess(resourceId); return this.revision(req.pluginId, resourceId, true); },
       };
       sub.closeContext = closeContext;
       const closeCurrentSubscription = () => {
@@ -348,11 +365,15 @@ export class PluginRoomHost {
         assertStillValid: async () => {
           if (!isStillValidSync()) {
             authorizationInvalidated = true;
+            if (this.subscriptions.get(sessionId)?.get(key) === sub) this.closeSubscription(sessionId, key);
             return false;
           }
           const latest = await authorize(client).catch(() => undefined);
           const valid = latest?.role === initialRole && isStillValidSync();
-          if (!valid) authorizationInvalidated = true;
+          if (!valid) {
+            authorizationInvalidated = true;
+            if (this.subscriptions.get(sessionId)?.get(key) === sub) this.closeSubscription(sessionId, key);
+          }
           return valid;
         },
       };
@@ -364,6 +385,7 @@ export class PluginRoomHost {
         }
         if (req.op === 'command') {
           const result = await instance.onCommand?.(context, req.command!, req.payload, req.operationId);
+          if (!isStillValidSync()) return staleContext();
           return { ...(result ?? fail('UNSUPPORTED_COMMAND', '插件不支持此操作')), ...metadata };
         }
         const snapshot = req.op === 'resync'
@@ -383,12 +405,17 @@ export class PluginRoomHost {
       }
     };
 
-    return req.op === 'command' ? this.runCommand(sessionId, req, map.id, zone.resourceId, dispatch) : dispatch();
+    if (req.op !== 'command') return dispatch();
+    const result = await this.runCommand(sessionId, req, audience, profile.role, dispatch);
+    if (result.ok && (!isOriginalConnection() || !player.connected || player.mapId !== map.id ||
+        player.privateAreaId !== initialPrivateAreaId || player.role !== profile.role ||
+        this.readRole.get(player.userId)?.role !== profile.role || !currentZones(map.world, player).includes(zone))) return staleContext();
+    return result;
   }
 
-  private runCommand(sessionId: string, req: PluginRequest, mapId: string, resourceId: string, dispatch: () => Promise<PluginResponse>) {
+  private runCommand(sessionId: string, req: PluginRequest, scope: AudienceScope, role: Player['role'], dispatch: () => Promise<PluginResponse>) {
     const now = performance.now();
-    const key = req.operationId && JSON.stringify([req.pluginId, mapId, resourceId, req.operationId]);
+    const key = req.operationId && JSON.stringify([scope.pluginId, scope.mapId, scope.resourceId, scope.privateAreaId, role, req.operationId]);
     const cache = this.commands.get(sessionId) ?? new Map<string, CachedCommand>();
     if (key) {
       for (const [id, entry] of cache) if (entry.expiresAt <= now) cache.delete(id);

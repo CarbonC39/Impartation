@@ -2,8 +2,8 @@ import { realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configSchema, DEFAULT_OFFICIAL_PLUGINS, parseEnabledPlugins } from './config-schema.js';
-import { loadWebToolsConfig, validateWebTools } from './interactions/web/config.js';
 import { buildInteractionDefinitions, scanPluginsStatic } from './plugins/loader.js';
+import { validatePluginWorld } from './plugins/world-validation.js';
 import { loadWorldRegistry } from './world-loader.js';
 import { loadEmoteCatalog } from './emotes/loader.js';
 
@@ -229,8 +229,7 @@ export function runWorldCli(
       worldRoot: parsed.worldRoot,
     });
     const hostOrigin = new URL(configSchema.shape.IDENTITY_BASE_URL.parse(env.IDENTITY_BASE_URL)).origin;
-    const tools = loadWebToolsConfig(loaded.worldRoot, hostOrigin);
-    validateWebTools(tools, loaded.registry.maps.map(map => map.world));
+    validatePluginWorld(plugins, loaded.registry, hostOrigin);
     const emotes = loadEmoteCatalog({ worldRoot: loaded.worldRoot, includeDefault: loaded.includeDefaultEmotes });
     const { warnings } = emotes;
     const spaceIds = loaded.registry.spaces.map(space => space.id);

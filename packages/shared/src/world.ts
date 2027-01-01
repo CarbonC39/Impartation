@@ -4,7 +4,7 @@ import type { MovementInput } from './index.js';
 import { actionNameSchema, characterActionSchema, facingSchema, isCharacterAction, type Facing } from './character.js';
 import { attachmentSourcePropertiesSchema } from './attachments.js';
 import { contains, polygonArea, overlapArea, areasOverlap, type Point, type Rect, type Area } from './geometry.js';
-export { contains, polygonArea, overlapArea, areasOverlap } from './geometry.js';
+export { contains, polygonArea, overlapArea, areasOverlap, areaCovers } from './geometry.js';
 export type { Point, Rect, Area } from './geometry.js';
 
 export const TILE_SIZE = 16;

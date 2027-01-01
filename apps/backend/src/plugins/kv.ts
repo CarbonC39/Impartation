@@ -69,7 +69,11 @@ function readEntry<T>(row: StoredEntry): PluginKvEntry<T> {
 
 export function createPluginKvStore(
   database: Database.Database,
-  options: PluginScope & { beforeWrite?: () => void; quotas?: Partial<PluginKvQuotas> },
+  options: PluginScope & {
+    beforeRead?: (resourceId: string) => void;
+    beforeWrite?: (resourceId: string) => void;
+    quotas?: Partial<PluginKvQuotas>;
+  },
 ): PluginKvStore {
   const { spaceId, pluginId } = options;
   const {
@@ -113,7 +117,7 @@ export function createPluginKvStore(
     RETURNING revision, updated_at AS updatedAt
   `);
   const write = database.transaction((scope: EntryScope, valueJson: string, valueBytes: number) => {
-    options.beforeWrite?.();
+    options.beforeWrite?.(scope.resourceId);
     const entry = upsert.get({
       ...scope, valueJson, valueBytes, updatedAt: Date.now(),
       maxKeysPerResource, maxBytesPerResource, maxBytesPerPluginSpace,
@@ -122,7 +126,7 @@ export function createPluginKvStore(
     return entry;
   });
   const remove = database.transaction((scope: EntryScope) => {
-    options.beforeWrite?.();
+    options.beforeWrite?.(scope.resourceId);
     return deleteEntry.run(scope).changes > 0;
   });
 
@@ -135,7 +139,9 @@ export function createPluginKvStore(
 
   return {
     get<T = unknown>(resourceId: string, key: string) {
-      const row = selectEntry.get(entryScope(resourceId, key));
+      const scope = entryScope(resourceId, key);
+      options.beforeRead?.(scope.resourceId);
+      const row = selectEntry.get(scope);
       return row && readEntry<T>(row);
     },
     set(resourceId, key, value) {
@@ -151,7 +157,9 @@ export function createPluginKvStore(
       return remove.immediate(entryScope(resourceId, key));
     },
     list(resourceId) {
-      return selectResource.all(resourceScope(resourceId)).map(row => readEntry(row));
+      const scope = resourceScope(resourceId);
+      options.beforeRead?.(scope.resourceId);
+      return selectResource.all(scope).map(row => readEntry(row));
     },
   };
 }
