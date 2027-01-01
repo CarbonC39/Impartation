@@ -1,11 +1,16 @@
 import type { Point, Rect, Zone } from '@impartation/shared';
 import { createIcon } from '../ui/icons.js';
-import type { ModalControls, ModalOpenOptions } from './modalHost';
+import type { ModalControls, ModalOpenOptions, ModalSize } from './modalHost';
 
-export type SurfaceOpenOptions = ModalOpenOptions & {
+interface SurfaceControls extends ModalControls {
+  setSize(size: ModalSize): void;
+}
+
+export type SurfaceOpenOptions = Omit<ModalOpenOptions, 'mount'> & {
   variant: 'window' | 'compact';
   worldAnchor: Rect;
   zone?: Zone;
+  mount: (body: HTMLElement, controls: SurfaceControls) => (() => void) | void;
 };
 
 type ProjectBox = (anchor: Rect) => {
@@ -84,10 +89,11 @@ export class SurfaceHost {
       record.detached = previous.detached;
       if (record.detached) element.dataset.detached = 'true';
     }
-    const controls: ModalControls = {
+    const controls: SurfaceControls = {
       setTitle: text => { title.textContent = text; element.setAttribute('aria-label', text); },
       setSubtitle: text => { subtitle.textContent = text ?? ''; subtitle.hidden = !text; },
       setStatus: text => { status.textContent = text; status.hidden = !text; },
+      setSize: size => { element.dataset.size = size; },
       close: () => { if (this.active === record) this.close(); },
     };
     controls.setTitle(options.title);
@@ -206,11 +212,11 @@ export class SurfaceHost {
     if (!record || (expectedId !== undefined && record.options.id !== expectedId)) return false;
     this.active = undefined;
     record.drag.abort();
-    record.element.remove();
-    this.host.hidden = true;
     try {
       record.cleanup?.();
     } finally {
+      record.element.remove();
+      if (!this.active) this.host.hidden = true;
       record.options.onClose?.();
     }
     return true;

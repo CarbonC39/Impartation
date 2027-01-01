@@ -1,0 +1,9 @@
+{
+  "apiVersion": 2,
+  "id": "fixture.map",
+  "author": "Browser tests",
+  "name": "地图片段夹具",
+  "version": "1",
+  "zoneKinds": ["fixtureMap"],
+  "client": { "label": "地图片段夹具", "load": "map" }
+}

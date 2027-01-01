@@ -43,7 +43,7 @@ import { SurfaceHost } from './overlay/surfaceHost';
 import { InputRouter } from './overlay/inputRouter';
 import { ToolStage } from './overlay/toolStage';
 import { ToolWindow } from './overlay/toolWindow';
-import { loadClientPlugins, type LoadedClientPlugin } from './plugins/loader';
+import { loadClientPlugins, type ClientPlugin } from './plugins/loader';
 import { EmoteCatalog, fetchEmoteCatalog, insertIntoChatInput } from './emotes/catalog';
 import { EmoteBubbleManager } from './emotes/bubbles';
 import { EmotePickerController } from './emotes/picker';
@@ -74,7 +74,7 @@ const worldPrompts = new WorldPrompts(
   zone => interactions?.label(zone), activateTarget, cycleTarget,
 );
 let primaryTarget: TargetCandidate | undefined;
-let surfaceAudience: { mapId: string; areaId: string } | undefined;
+let surfaceAudience: { mapId: string; areaId: string; role: Player['role'] } | undefined;
 const client = new Client(import.meta.env.VITE_SERVER_URL || window.location.origin);
 let room: Room<SpaceProtocol> | undefined;
 let connected = false;
@@ -231,11 +231,11 @@ let pageLeaving = false;
 let selectedWorld = '阳光大厅';
 let leavingIntentionally = false;
 let currentProfile: Profile | undefined;
-let clientPluginsPromise: Promise<LoadedClientPlugin[]> | undefined;
+let clientPluginsPromise: Promise<ClientPlugin[]> | undefined;
 let emoteCatalogPromise: Promise<EmoteCatalog> | undefined;
 let emoteCatalog = new EmoteCatalog({ packs: [] });
 
-function getClientPlugins(): Promise<LoadedClientPlugin[]> {
+function getClientPlugins(): Promise<ClientPlugin[]> {
   if (!clientPluginsPromise) {
     const pending = loadClientPlugins(import.meta.env.VITE_SERVER_URL || '').catch(error => {
       console.warn('[plugins] Unexpected error loading client plugins:', error);
@@ -1015,6 +1015,11 @@ function closeInteractionSurfaces(): void {
   surfaceHost.close();
 }
 
+function isSurfaceAudienceCurrent(player: Player | undefined): boolean {
+  return connected && Boolean(player?.connected && surfaceAudience?.mapId === player.mapId &&
+    surfaceAudience.areaId === player.privateAreaId && surfaceAudience.role === player.role);
+}
+
 function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined): void {
   const scene = sceneHost.activeScene;
   if (!scene || !player || player.mapId !== entry.id || sceneHost.currentMapId !== entry.id || !isMapOpen()) {
@@ -1030,10 +1035,8 @@ function syncInteractionTargets(entry: RegisteredMap, player: Player | undefined
   let surfaceZones = zones;
   if (surfaceHost.isOpen()) {
     const activeZone = surfaceHost.activeZone();
-    const sameAudience = connected && player.connected && surfaceAudience?.mapId === player.mapId &&
-      surfaceAudience.areaId === player.privateAreaId;
     const outsideZone = activeZone && !zones.includes(activeZone);
-    if (!sameAudience || (outsideZone && (interactions?.closeOnExit(activeZone) || toolWindow.isOpen() ||
+    if (!isSurfaceAudienceCurrent(player) || (outsideZone && (interactions?.closeOnExit(activeZone) || toolWindow.isOpen() ||
         distanceToArea(activeZone, player) > LEAVE_PADDING_TILES * entry.world.tileSize))) {
       closeInteractionSurfaces();
     } else if (outsideZone) {
@@ -1091,6 +1094,11 @@ function activateTarget(target: TargetCandidate, whisperIfDistant = true): boole
 }
 const toolStage = new ToolStage();
 const toolWindow = new ToolWindow({
+  onInputFocus: () => {
+    sceneHost.stopInput();
+    touchPad.clear();
+    if (room?.connection.isOpen) room.send('input', { x: 0, y: 0 });
+  },
   onOpen: () => {
     emotePicker.close();
     emoteAutocomplete.close();
@@ -1109,7 +1117,7 @@ const surfaceHost = new SurfaceHost(element('interaction-window-host'), hudBotto
   closeInteractionPanels();
   voiceQuickMenus.close();
   const player = room?.state?.players.get(room.sessionId);
-  surfaceAudience = player && { mapId: player.mapId, areaId: player.privateAreaId };
+  surfaceAudience = player && { mapId: player.mapId, areaId: player.privateAreaId, role: player.role };
 });
 const emoteBubbles = new EmoteBubbleManager({
   overlayHost: worldOverlayHost,
@@ -1185,6 +1193,7 @@ const inputRouter = new InputRouter({
   isMapOpen,
   isModalOpen: () => surfaceHost.isBlockingMapInput() || settingsModal.isOpen(),
   isMapInteractionBlocked: () => toolWindow.isOpen(),
+  isToolInputActive: () => toolWindow.hasToolInputFocus(),
   closeToolWindow: () => toolWindow.close(),
   closeModal: () => {
     if (!settingsModal.isOpen()) return false;
@@ -1520,7 +1529,8 @@ async function enterWorld(plan: VoicePlan, retry = false) {
           if (target && !toolWindow.isOpen()) worldPrompts.showWhisper(target, message, 1600);
         },
       },
-      pluginAudio: pluginId => musicController.pluginControls(pluginId),
+      pluginAudio: pluginId => musicController.pluginControls(pluginId, 'interaction'),
+      retryPluginMapMount: pluginId => pluginMapHost?.retryPlugin(pluginId),
       toolStage,
       toolWindow,
       world: () => {
@@ -1547,7 +1557,6 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       room,
       plugins: clientPlugins,
       musicController,
-      audioMixer,
     });
     voice = new ProximityVoice(room, voiceMic, voiceDisconnect, element('voice-status'),
       mapId => worldRegistry?.maps.find(map => map.id === mapId)?.world.tileSize ?? TILE_SIZE);
@@ -1637,6 +1646,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
       renderMapNavigation();
       const own = activeRoom.state.players.get(activeRoom.sessionId);
       const mapId = own?.mapId;
+      if (surfaceHost.isOpen() && !isSurfaceAudienceCurrent(own)) closeInteractionSurfaces();
       if (own && own.connected && mapId && sceneHost.currentMapId === mapId && pluginMapHost?.currentMapId === mapId) {
         pluginMapHost.syncPlayerState(own.x, own.y, own.privateAreaId);
       }
@@ -1711,7 +1721,7 @@ async function renderWorld(mapId: string, activeRoom: Room<SpaceProtocol>) {
       isCurrentRoom: () => room === activeRoom,
       hooks: {
         canReceiveKeyboardInput: () => inputRouter.canReceiveMapInput(),
-        virtualInput: () => touchPad.read(),
+        virtualInput: () => toolWindow.hasToolInputFocus() ? { x: 0, y: 0 } : touchPad.read(),
         activate: () => inputRouter.handlePrimaryInteract(),
         canInteract: () => !zenMode && inputRouter.canInteractWithMap(),
         canTarget: target => target.kind === 'seat' || Boolean(interactions?.supportsZone(target.zone)),

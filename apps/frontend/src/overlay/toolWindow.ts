@@ -1,6 +1,7 @@
-import type { ClientPluginToolWindowHandle } from '@impartation/shared';
+import type { ClientPluginToolWindowHandle, ClientPluginToolWindowOptions } from '@impartation/shared';
+import contentCss from '../styles/hud/tool-content.css?raw';
 import { createIcon } from '../ui/icons.js';
-import { releaseToolFocus } from './toolStage.js';
+import { deepActiveElement } from './inputRouter.js';
 
 const MIN_TV_WIDTH = 360;
 const MIN_TV_HEIGHT = 200;
@@ -8,11 +9,15 @@ const MIN_TV_HEIGHT = 200;
 export interface ToolWindowHooks {
   onOpen?: () => void;
   onClose?: () => void;
+  onInputFocus?: () => void;
 }
 
-export interface ToolWindowOpenOptions {
-  title: string;
-  onClose?: () => void;
+interface ToolWindowSession {
+  readonly controller: AbortController;
+  readonly host: HTMLElement;
+  readonly root: ShadowRoot;
+  readonly screen: HTMLElement;
+  readonly options: ClientPluginToolWindowOptions;
 }
 
 export interface ToolWindowOptions extends ToolWindowHooks {
@@ -22,14 +27,25 @@ export interface ToolWindowOptions extends ToolWindowHooks {
   grip?: HTMLElement;
   bar?: HTMLElement;
   closeButton?: HTMLButtonElement;
-  screen?: HTMLElement;
-  links?: HTMLElement;
+  content?: HTMLElement;
 }
 
 function requireElement<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error(`Missing element: ${id}`);
   return node as T;
+}
+
+export function closedToolWindowHandle(doc: Document): ClientPluginToolWindowHandle {
+  return {
+    root: doc.createElement('div').attachShadow({ mode: 'open' }),
+    signal: AbortSignal.abort(),
+    screen: doc.createElement('div'),
+    links: doc.createElement('div'),
+    setTitle() {},
+    setMaximized() {},
+    close() {},
+  };
 }
 
 /**
@@ -43,28 +59,24 @@ export class ToolWindow {
   private readonly grip: HTMLElement;
   private readonly bar: HTMLElement;
   private readonly closeButton: HTMLButtonElement;
-  private readonly screen: HTMLElement;
-  private readonly links: HTMLElement;
+  private readonly content: HTMLElement;
   private readonly controller = new AbortController();
   private readonly hooks: ToolWindowHooks;
   private offset = { x: 0, y: 0 };
   private drag?: { pointerId: number; x: number; y: number; originX: number; originY: number };
   private resizing?: { pointerId: number; x: number; y: number; width: number; height: number; originX: number; originY: number };
-  private opened = false;
-  private sessionOnClose?: () => void;
-  private generation = 0;
+  private session?: ToolWindowSession;
   private disposed = false;
 
   constructor(options: ToolWindowOptions = {}) {
-    this.hooks = { onOpen: options.onOpen, onClose: options.onClose };
+    this.hooks = options;
     this.root = options.root ?? requireElement('tool-window');
     this.heading = options.heading ?? requireElement('tool-heading');
     this.backdrop = options.backdrop ?? requireElement('tool-backdrop');
     this.grip = options.grip ?? requireElement('tool-resize');
     this.bar = options.bar ?? requireElement('tool-drag');
     this.closeButton = options.closeButton ?? requireElement<HTMLButtonElement>('tool-close');
-    this.screen = options.screen ?? requireElement('tool-screen');
-    this.links = options.links ?? requireElement('tool-links');
+    this.content = options.content ?? requireElement('tool-content');
     this.root.classList.add('imp-tool-tv');
     if (!this.closeButton.querySelector('svg')) {
       this.closeButton.replaceChildren(createIcon('x', 'imp-icon-sm'));
@@ -77,13 +89,14 @@ export class ToolWindow {
     }, listenerOptions);
 
     this.heading.addEventListener('click', () => {
-      releaseToolFocus(this.root.ownerDocument ?? document);
+      this.blurToolFocus();
     }, listenerOptions);
 
     this.bar.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || (event.target as HTMLElement).closest('button, a')) return;
+      if (event.button !== 0 || this.isMaximized() ||
+          (event.target instanceof Element && event.target.closest('button, a'))) return;
       event.preventDefault();
-      releaseToolFocus(this.root.ownerDocument ?? document);
+      this.blurToolFocus();
       this.drag = {
         pointerId: event.pointerId,
         x: event.clientX,
@@ -110,10 +123,10 @@ export class ToolWindow {
     this.bar.addEventListener('lostpointercapture', endDrag, listenerOptions);
 
     this.grip.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || !this.session || this.isMaximized()) return;
       event.preventDefault();
-      releaseToolFocus(this.root.ownerDocument ?? document);
-      const screenRect = this.screen.getBoundingClientRect();
+      this.blurToolFocus();
+      const screenRect = this.session.screen.getBoundingClientRect();
       this.resizing = {
         pointerId: event.pointerId,
         x: event.clientX,
@@ -148,47 +161,73 @@ export class ToolWindow {
     this.grip.addEventListener('lostpointercapture', endResize, listenerOptions);
 
     window.addEventListener('resize', () => {
-      if (!this.root.hidden) this.move(this.offset.x, this.offset.y);
+      if (this.session && !this.isMaximized()) this.move(this.offset.x, this.offset.y);
     }, listenerOptions);
   }
 
   isOpen(): boolean {
-    return this.opened;
+    return Boolean(this.session);
   }
 
-  open(options: ToolWindowOpenOptions): ClientPluginToolWindowHandle {
-    if (this.disposed) {
-      const doc = this.root.ownerDocument ?? document;
-      return {
-        screen: doc.createElement('div'),
-        links: doc.createElement('div'),
-        setTitle() {},
-        close() {},
-      };
+  hasToolInputFocus(): boolean {
+    return this.session?.options.input === 'tool' && Boolean(this.session.root.activeElement);
+  }
+
+  open(options: ClientPluginToolWindowOptions): ClientPluginToolWindowHandle {
+    const doc = this.root.ownerDocument;
+    if (this.disposed) return closedToolWindowHandle(doc);
+    this.close();
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    const host = doc.createElement('div');
+    const root = host.attachShadow({ mode: 'open' });
+    const screen = doc.createElement('div');
+    screen.className = 'tv-screen';
+    screen.id = 'tool-screen';
+    const links = doc.createElement('div');
+    links.className = 'tv-links';
+    links.id = 'tool-links';
+    const style = doc.createElement('style');
+    style.textContent = contentCss;
+    root.append(style, links, screen);
+    const session: ToolWindowSession = { host, root, screen, controller, options };
+    this.session = session;
+    const isCurrent = () => this.session === session && !signal.aborted;
+
+    if (options.input === 'tool') {
+      const listenerOptions = { signal };
+      host.addEventListener('focusin', () => this.hooks.onInputFocus?.(), listenerOptions);
+      for (const keyType of ['keydown', 'keyup'] as const) {
+        host.addEventListener(keyType, event => {
+          if (!event.composedPath().includes(root) && !root.activeElement) return;
+          // Escape reaches the host only after the tool has handled it.
+          if (keyType !== 'keydown' || event.key !== 'Escape' || event.defaultPrevented) {
+            event.stopPropagation();
+          }
+        }, listenerOptions);
+      }
     }
 
-    if (this.opened) {
-      this.close();
-    }
-
-    const token = ++this.generation;
-    this.opened = true;
+    this.content.replaceChildren(host);
     this.heading.textContent = options.title;
-    this.sessionOnClose = options.onClose;
-    this.screen.replaceChildren();
-    this.links.replaceChildren();
     this.root.hidden = false;
     this.backdrop.hidden = false;
-    (this.root.ownerDocument ?? document).body?.classList.add('tool-open');
+    doc.body?.classList.add('tool-open');
+    this.setMaximized(session, options.layout === 'maximized');
     this.move(0, 0);
     this.hooks.onOpen?.();
 
-    const isCurrent = () => !this.disposed && this.opened && this.generation === token;
     return {
-      screen: this.screen,
-      links: this.links,
+      root,
+      signal,
+      screen,
+      links,
       setTitle: title => {
         if (isCurrent()) this.heading.textContent = title;
+      },
+      setMaximized: value => {
+        if (isCurrent()) this.setMaximized(session, value);
       },
       close: () => {
         if (isCurrent()) this.close();
@@ -197,27 +236,51 @@ export class ToolWindow {
   }
 
   close(): boolean {
-    if (!this.opened) return false;
-    this.opened = false;
-    const onClose = this.sessionOnClose;
-    this.sessionOnClose = undefined;
-    this.drag = undefined;
-    this.resizing = undefined;
-    this.root.classList.remove('dragging');
-    const doc = this.root.ownerDocument ?? document;
-    releaseToolFocus(doc);
-    doc.body?.classList.remove('tool-open', 'tool-adjusting');
+    const session = this.session;
+    if (!session) return false;
+    this.blurToolFocus();
+    this.session = undefined;
+    session.controller.abort();
+    this.stopAdjusting();
+    this.root.removeAttribute('data-maximized');
+    const doc = this.root.ownerDocument;
+    doc.body?.classList.remove('tool-open');
     this.root.hidden = true;
     this.backdrop.hidden = true;
-    this.screen.replaceChildren();
-    this.links.replaceChildren();
+    session.root.replaceChildren();
+    session.host.remove();
 
     try {
-      onClose?.();
+      session.options.onClose?.();
     } finally {
       this.hooks.onClose?.();
     }
     return true;
+  }
+
+  private blurToolFocus(): void {
+    const session = this.session;
+    if (!session?.root.activeElement) return;
+    const active = deepActiveElement(this.root.ownerDocument);
+    if (active instanceof HTMLElement) active.blur();
+  }
+
+  private stopAdjusting(): void {
+    this.drag = undefined;
+    this.resizing = undefined;
+    this.root.classList.remove('dragging');
+    this.root.ownerDocument.body?.classList.remove('tool-adjusting');
+  }
+
+  private isMaximized(): boolean {
+    return this.root.hasAttribute('data-maximized');
+  }
+
+  private setMaximized(session: ToolWindowSession, value: boolean): void {
+    this.stopAdjusting();
+    this.root.toggleAttribute('data-maximized', value);
+    session.host.toggleAttribute('data-maximized', value);
+    if (!value) this.move(this.offset.x, this.offset.y);
   }
 
   dispose(): void {

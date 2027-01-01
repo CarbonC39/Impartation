@@ -1,0 +1,9 @@
+{
+  "apiVersion": 2,
+  "id": "fixture.editor",
+  "author": "Browser tests",
+  "name": "编辑器夹具",
+  "version": "1",
+  "zoneKinds": ["fixtureEditor"],
+  "client": { "label": "编辑器夹具", "load": "interaction", "style": true }
+}

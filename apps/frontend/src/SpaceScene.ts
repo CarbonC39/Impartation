@@ -8,7 +8,7 @@ import { cameraZoom } from './cameraZoom';
 import { tiledLayerLayout } from './tiledLayerLayout';
 import { YSortedTiles } from './ySortedTiles';
 import { claimedSelector, createTargets, isZoneVisualAvailable, pointerCandidate, variantVisualKey, zoneVisualKey, type TargetCandidate } from './interactions/targeting';
-import { isEditableTarget } from './overlay/inputRouter';
+import { deepActiveElement, isEditableTarget } from './overlay/inputRouter';
 import { getThemeColors, onThemeChange } from './theme';
 
 type PlayerVisual = { sprite: Phaser.GameObjects.Sprite; cameraAnchor: Phaser.GameObjects.Zone; layers: Phaser.GameObjects.Sprite[]; attachment: Phaser.GameObjects.Sprite; status: CharacterStatus;
@@ -217,7 +217,7 @@ export class SpaceScene extends Phaser.Scene {
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,E', false) as Record<string, Phaser.Input.Keyboard.Key>;
     const onActivateKeyDown = (_key: Phaser.Input.Keyboard.Key, event: KeyboardEvent) => {
       if (this.tornDown || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
-          isEditableTarget(event.target)) return;
+          isEditableTarget(event.composedPath()[0] ?? event.target)) return;
       if (this.canInteract()) this.pendingActivate = true;
     };
     this.keys.E!.on(Phaser.Input.Keyboard.Events.DOWN, onActivateKeyDown);
@@ -637,10 +637,7 @@ export class SpaceScene extends Phaser.Scene {
       : this.defaultCanReceiveKeyboardInput();
   }
   private defaultCanReceiveKeyboardInput(): boolean {
-    const focused = document.activeElement;
-    const typing = focused instanceof HTMLElement &&
-      (['INPUT', 'TEXTAREA', 'SELECT'].includes(focused.tagName) || focused.isContentEditable) &&
-      !(focused instanceof HTMLInputElement && focused.type === 'checkbox');
+    const typing = isEditableTarget(deepActiveElement(document));
     return document.body.classList.contains('map-open') && !document.hidden && document.hasFocus() && !typing;
   }
   private zoneVisualFrame(tileset: Phaser.Tilemaps.Tileset, gid: number) {

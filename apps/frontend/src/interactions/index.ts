@@ -3,7 +3,7 @@ import { InteractionRegistry, type ClientPluginAudioControls, type SpaceProtocol
 import type { SurfaceHost } from '../overlay/surfaceHost';
 import type { ToolStage } from '../overlay/toolStage';
 import type { ToolWindow } from '../overlay/toolWindow';
-import type { LoadedClientPlugin } from '../plugins/loader';
+import type { ClientPlugin } from '../plugins/loader';
 import { InteractionDispatcher, type InteractionHandler } from './dispatcher';
 import { BoardInteraction } from './board/handler';
 import { PomodoroInteraction } from './pomodoro/handler';
@@ -27,7 +27,8 @@ export interface InteractionHostDeps {
   world(): WorldMap | undefined;
   pomodoroDurations?: ReturnType<typeof pomodoroDurationsByResource>;
   openWardrobe(): void;
-  plugins?: readonly LoadedClientPlugin[];
+  plugins?: readonly ClientPlugin[];
+  retryPluginMapMount?: (pluginId: string) => void;
 }
 
 /** Composition root: register concrete interactions with the generic dispatcher. */
@@ -50,6 +51,7 @@ export function createInteractions(
         audio: deps.pluginAudio?.(plugin.descriptor.id) ?? deps.audio,
         toolStage: deps.toolStage,
         toolWindow: deps.toolWindow,
+        retryMapMount: () => deps.retryPluginMapMount?.(plugin.descriptor.id),
       });
       let registered = false;
       for (const kind of plugin.descriptor.zoneKinds) {

@@ -1,16 +1,16 @@
 import {
   areasOverlap,
-  type ClientPluginDescriptor,
   type ClientPluginMapContext,
   type ClientPluginPlayerState,
   type PluginEventMessage,
   type PluginRequest,
   type PluginResponse,
   type RegisteredMap,
+  type Zone,
 } from '@impartation/shared';
-import type { AudioMixer } from '../../audio/mixer.js';
 import type { MusicController } from '../../audio/music.js';
-import type { LoadedClientPlugin } from '../../plugins/loader.js';
+import { scopePluginAudio } from '../../plugins/audioScope.js';
+import type { ClientPlugin } from '../../plugins/loader.js';
 
 export interface PluginMapHostRoom {
   readonly connection: { readonly isOpen: boolean };
@@ -20,45 +20,26 @@ export interface PluginMapHostRoom {
 
 export interface PluginMapHostOptions {
   room: PluginMapHostRoom;
-  plugins: readonly LoadedClientPlugin[];
+  plugins: readonly ClientPlugin[];
   musicController: MusicController;
-  audioMixer: AudioMixer;
 }
 
-interface MountedMapPlugin {
-  readonly pluginId: string;
+interface MapPluginScope {
+  readonly controller: AbortController;
   readonly eventListeners: Set<(event: PluginEventMessage) => void>;
   readonly playerListeners: Set<(state: ClientPluginPlayerState) => void>;
-  active: boolean;
+  releaseAudio?: () => void;
   cleanup?: () => void;
 }
 
-function resolvePluginAssetUrl(descriptor: ClientPluginDescriptor, relativePath: string): string {
-  const rawBase = descriptor.assetsBaseUrl
-    ?? `/api/plugins/${encodeURIComponent(descriptor.id)}/assets/`;
-  const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
-  const origin = typeof window !== 'undefined' && window.location?.origin
-    ? window.location.origin
-    : 'http://localhost';
-  const baseUrl = new URL(normalizedBase, origin);
-  const cleanedPath = relativePath.replace(/^\/+/, '');
-  const resolved = new URL(cleanedPath, baseUrl);
-  if (resolved.origin !== baseUrl.origin || !resolved.pathname.startsWith(baseUrl.pathname)) {
-    throw new Error(`Invalid plugin asset path: ${relativePath}`);
-  }
-  return rawBase.startsWith('http://') || rawBase.startsWith('https://')
-    ? resolved.href
-    : `${resolved.pathname}${resolved.search}${resolved.hash}`;
-}
+const DISCONNECTED: PluginResponse = { ok: false, code: 'DISCONNECTED', message: '当前连接已断开' };
 
 export class PluginMapHost {
   private readonly room: PluginMapHostRoom;
-  private readonly plugins: readonly LoadedClientPlugin[];
+  private readonly plugins: readonly ClientPlugin[];
   private readonly musicController: MusicController;
-  private readonly audioMixer: AudioMixer;
   private readonly unsubscribeEvent: () => void;
-
-  private mounts: MountedMapPlugin[] = [];
+  private readonly mounts = new Map<string, MapPluginScope>();
   private currentEntry?: RegisteredMap;
   private lastPlayerState?: ClientPluginPlayerState;
   private connected = true;
@@ -66,12 +47,9 @@ export class PluginMapHost {
 
   constructor(options: PluginMapHostOptions) {
     this.room = options.room;
-    this.plugins = options.plugins;
+    this.plugins = options.plugins.filter(plugin => plugin.descriptor.load === 'map');
     this.musicController = options.musicController;
-    this.audioMixer = options.audioMixer;
-    this.unsubscribeEvent = this.room.onMessage('plugin:event', event => {
-      this.handlePluginEvent(event);
-    });
+    this.unsubscribeEvent = this.room.onMessage('plugin:event', event => this.handlePluginEvent(event));
   }
 
   get currentMapId(): string | undefined {
@@ -82,53 +60,42 @@ export class PluginMapHost {
     if (this.disposed) return;
     this.leaveMap();
     this.currentEntry = entry;
-    this.lastPlayerState = undefined;
     this.mountCurrentEntry();
   }
 
+  retryPlugin(pluginId: string): void {
+    const entry = this.currentEntry;
+    if (!entry || !this.isConnected()) return;
+    const plugin = this.plugins.find(candidate => candidate.descriptor.id === pluginId);
+    if (plugin) this.startMount(plugin, entry);
+  }
+
   syncPlayerState(x: number, y: number, privateAreaId: string): void {
-    if (this.disposed || !this.currentEntry) return;
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (!this.currentEntry || !Number.isFinite(x) || !Number.isFinite(y)) return;
     const prev = this.lastPlayerState;
-    if (prev && prev.privateAreaId === privateAreaId && Math.hypot(x - prev.x, y - prev.y) < 1) {
-      return;
-    }
+    if (prev && prev.privateAreaId === privateAreaId && Math.hypot(x - prev.x, y - prev.y) < 1) return;
     const next: ClientPluginPlayerState = { x, y, privateAreaId };
     this.lastPlayerState = next;
-    for (const mount of [...this.mounts]) {
-      if (!mount.active) continue;
+    if (!this.isConnected()) return;
+    for (const [pluginId, mount] of this.mounts) {
       for (const listener of [...mount.playerListeners]) {
-        try {
-          listener(next);
-        } catch (error) {
-          console.warn(`[plugins] Plugin "${mount.pluginId}" player state listener failed:`, error);
-        }
+        if (mount.controller.signal.aborted) break;
+        this.runListener(pluginId, () => listener(next));
       }
     }
   }
 
   setConnected(connected: boolean): void {
-    if (this.disposed) return;
-    const previous = this.connected;
+    if (this.disposed || this.connected === connected) return;
     this.connected = connected;
-    if (!connected) {
-      for (const mount of this.mounts) {
-        this.musicController.clearPluginTracks(mount.pluginId);
-      }
-      return;
-    }
-    if (!previous && this.currentEntry) {
-      const savedPlayerState = this.lastPlayerState;
-      this.unmountAll();
-      this.lastPlayerState = savedPlayerState;
-      this.mountCurrentEntry();
-    }
+    if (connected) this.mountCurrentEntry();
+    else this.unmountAll();
   }
 
   leaveMap(): void {
-    this.unmountAll();
     this.currentEntry = undefined;
     this.lastPlayerState = undefined;
+    this.unmountAll();
   }
 
   dispose(): void {
@@ -138,52 +105,64 @@ export class PluginMapHost {
     this.leaveMap();
   }
 
+  private isConnected(): boolean {
+    return !this.disposed && this.connected && this.room.connection.isOpen;
+  }
+
   private mountCurrentEntry(): void {
     const entry = this.currentEntry;
-    if (!entry || this.disposed) return;
-    const privateAreas = entry.world.zones.filter(zone => zone.kind === 'privateArea');
+    if (!entry || !this.isConnected()) return;
+    for (const plugin of this.plugins) this.startMount(plugin, entry);
+  }
 
-    for (const plugin of this.plugins) {
-      const mountMap = plugin.module.mountMap;
-      if (typeof mountMap !== 'function') continue;
+  private startMount(plugin: ClientPlugin, entry: RegisteredMap): void {
+    const { id, zoneKinds } = plugin.descriptor;
+    if (this.mounts.has(id)) return;
+    const zones = entry.world.zones.filter(zone => zoneKinds.includes(zone.kind));
+    if (zones.length === 0) return;
+    const scope: MapPluginScope = {
+      controller: new AbortController(),
+      eventListeners: new Set(),
+      playerListeners: new Set(),
+    };
+    this.mounts.set(id, scope);
+    void this.mountPlugin(plugin, entry, zones, scope);
+  }
 
-      const zones = entry.world.zones.filter(zone => plugin.descriptor.zoneKinds.includes(zone.kind));
-      if (zones.length === 0) continue;
-
-      const zoneAreaMap = new Map<string, string>();
-      for (const zone of zones) {
-        const area = privateAreas.find(candidate => areasOverlap(candidate, zone));
-        zoneAreaMap.set(zone.id, area?.id ?? '');
-      }
-
-      const pluginId = plugin.descriptor.id;
-      const mount: MountedMapPlugin = {
-        pluginId,
-        eventListeners: new Set(),
-        playerListeners: new Set(),
-        active: true,
-      };
-      this.mounts.push(mount);
-
-      const isLive = () => !this.disposed && mount.active && this.connected && this.room.connection.isOpen;
-      const baseAudio = this.audioMixer.pluginControls();
+  private async mountPlugin(
+    plugin: ClientPlugin,
+    entry: RegisteredMap,
+    zones: readonly Zone[],
+    scope: MapPluginScope,
+  ): Promise<void> {
+    const pluginId = plugin.descriptor.id;
+    const { signal } = scope.controller;
+    const isLive = () => !signal.aborted && this.currentEntry === entry && this.isConnected();
+    try {
+      const module = await plugin.loadModule();
+      if (!module.mountMap || !isLive()) return;
+      const privateAreas = entry.world.zones.filter(zone => zone.kind === 'privateArea');
+      const zoneAreaMap = new Map(zones.map(zone => [
+        zone.id, privateAreas.find(area => areasOverlap(area, zone))?.id ?? '',
+      ]));
+      const audio = scopePluginAudio(this.musicController.pluginControls(pluginId, 'map'), isLive);
+      scope.releaseAudio = audio.release;
       const ctx: ClientPluginMapContext = {
         pluginId,
         mapId: entry.id,
+        signal,
         tileSize: entry.world.tileSize,
         zones,
         zonePrivateAreaId: zoneId => zoneAreaMap.get(zoneId) ?? '',
-        assetUrl: relativePath => resolvePluginAssetUrl(plugin.descriptor, relativePath),
+        assetUrl: plugin.assetUrl,
         fetchMapState: async () => {
-          if (!isLive()) {
-            return { ok: false, code: 'DISCONNECTED', message: '当前连接已断开' };
-          }
+          if (!isLive()) return DISCONNECTED;
+          if (!plugin.descriptor.server) return { ok: false, code: 'NO_SERVER', message: '此插件没有服务端入口' };
           try {
-            return await this.room.request('plugin:request', {
-              pluginId,
-              op: 'mapState',
-            });
+            const response = await this.room.request('plugin:request', { pluginId, op: 'mapState' });
+            return isLive() ? response : DISCONNECTED;
           } catch (error) {
+            if (!isLive()) return DISCONNECTED;
             return {
               ok: false,
               code: 'REQUEST_FAILED',
@@ -192,82 +171,63 @@ export class PluginMapHost {
           }
         },
         onEvent: listener => {
-          if (!mount.active || this.disposed) return () => {};
-          mount.eventListeners.add(listener);
-          return () => {
-            mount.eventListeners.delete(listener);
-          };
+          if (!isLive()) return () => {};
+          scope.eventListeners.add(listener);
+          return () => { scope.eventListeners.delete(listener); };
         },
         onPlayerState: listener => {
-          if (!mount.active || this.disposed) return () => {};
-          mount.playerListeners.add(listener);
-          if (this.lastPlayerState) {
-            try {
-              listener(this.lastPlayerState);
-            } catch (error) {
-              console.warn(`[plugins] Plugin "${pluginId}" player state listener failed:`, error);
-            }
-          }
-          return () => {
-            mount.playerListeners.delete(listener);
-          };
+          if (!isLive()) return () => {};
+          scope.playerListeners.add(listener);
+          const player = this.lastPlayerState;
+          if (player) this.runListener(pluginId, () => listener(player));
+          return () => { scope.playerListeners.delete(listener); };
         },
-        isConnected: () => isLive(),
-        audio: {
-          playSfx: baseAudio.playSfx,
-          isSfxAudible: baseAudio.isSfxAudible,
-          setMusicTrack: (sourceId, track) => {
-            if (!mount.active || this.disposed) return;
-            this.musicController.setPluginTrack(pluginId, sourceId, track);
-          },
-        },
+        isConnected: isLive,
+        audio: audio.controls,
       };
-
-      try {
-        const cleanup = mountMap(ctx);
-        if (typeof cleanup === 'function') {
-          mount.cleanup = cleanup;
-        }
-      } catch (error) {
-        console.warn(`[plugins] Plugin "${pluginId}" threw in mountMap():`, error);
-        mount.active = false;
-        mount.eventListeners.clear();
-        mount.playerListeners.clear();
-        this.musicController.clearPluginTracks(pluginId);
+      const cleanup = module.mountMap(ctx);
+      if (typeof cleanup === 'function') {
+        if (signal.aborted) this.runListener(pluginId, cleanup);
+        else scope.cleanup = cleanup;
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        console.warn(`[plugins] Plugin "${pluginId}" map load failed:`, error);
+        this.mounts.delete(pluginId);
+        this.unmount(pluginId, scope);
       }
     }
   }
 
   private unmountAll(): void {
-    const activeMounts = this.mounts;
-    this.mounts = [];
-    for (const mount of activeMounts) {
-      mount.active = false;
-      mount.eventListeners.clear();
-      mount.playerListeners.clear();
-      try {
-        mount.cleanup?.();
-      } catch (error) {
-        console.warn(`[plugins] Plugin "${mount.pluginId}" threw in mountMap cleanup:`, error);
-      } finally {
-        mount.cleanup = undefined;
-        this.musicController.clearPluginTracks(mount.pluginId);
-      }
-    }
+    const mounts = [...this.mounts];
+    this.mounts.clear();
+    for (const [pluginId, scope] of mounts) this.unmount(pluginId, scope);
+  }
+
+  private unmount(pluginId: string, scope: MapPluginScope): void {
+    scope.controller.abort();
+    if (scope.cleanup) this.runListener(pluginId, scope.cleanup);
+    scope.eventListeners.clear();
+    scope.playerListeners.clear();
+    scope.releaseAudio?.();
   }
 
   private handlePluginEvent(event: PluginEventMessage): void {
-    if (this.disposed || !this.currentEntry) return;
-    if (event.mapId !== this.currentEntry.id) return;
-    for (const mount of [...this.mounts]) {
-      if (!mount.active || mount.pluginId !== event.pluginId) continue;
-      for (const listener of [...mount.eventListeners]) {
-        try {
-          listener(event);
-        } catch (error) {
-          console.warn(`[plugins] Plugin "${mount.pluginId}" map event listener failed:`, error);
-        }
-      }
+    if (!this.isConnected() || event.mapId !== this.currentEntry?.id) return;
+    const scope = this.mounts.get(event.pluginId);
+    if (!scope) return;
+    for (const listener of [...scope.eventListeners]) {
+      if (scope.controller.signal.aborted) break;
+      this.runListener(event.pluginId, () => listener(event));
+    }
+  }
+
+  private runListener(pluginId: string, listener: () => void): void {
+    try {
+      listener();
+    } catch (error) {
+      console.warn(`[plugins] Plugin "${pluginId}" map callback failed:`, error);
     }
   }
 }

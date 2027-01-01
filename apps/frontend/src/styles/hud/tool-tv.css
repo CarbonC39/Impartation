@@ -48,6 +48,7 @@
   /* Slim pastel TV bezel top bar with secondary channel dot + glowing tertiary power LED */
   .tv-bar {
     width: 100%;
+    flex: none;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -102,34 +103,6 @@
     color: var(--ink);
   }
 
-  .tv-links {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .tv-links a,
-  .tv-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 10px;
-    border-radius: var(--radius-pill);
-    border: var(--border-control) solid var(--line-soft);
-    background: var(--surface);
-    color: var(--ink);
-    font-size: 12px;
-    font-weight: 700;
-    text-decoration: none;
-  }
-
-  .tv-links a:hover,
-  .tv-link:hover {
-    border-color: var(--line);
-    background: var(--secondary-soft);
-    color: var(--sel-ink);
-  }
-
   .tv-toggle {
     min-height: 30px;
     padding: 0 12px;
@@ -176,24 +149,27 @@
     box-shadow: var(--shadow-window);
   }
 
-  .tv-screen {
-    flex: none;
-    width: 100%;
-    min-width: 0;
-    height: var(--tv-screen-height, min(560px, calc(100vh - 160px)));
-    display: flex;
-    border: var(--border-control) solid var(--line);
-    border-radius: var(--radius-md);
-    background: var(--field);
-    overflow: hidden;
+  .imp-tool-tv[data-maximized] {
+    width: calc(100vw - 32px);
+    height: calc(100dvh - 32px);
+    transform: translate(-50%, -50%);
   }
 
-  .tv-screen iframe {
+  .imp-tool-tv[data-maximized] .tv-bar {
+    cursor: default;
+  }
+
+  .imp-tool-tv[data-maximized] .tv-bezel,
+  .imp-tool-tv[data-maximized] .tv-content,
+  .imp-tool-tv[data-maximized] .tv-content > div {
+    min-height: 0;
     flex: 1;
-    width: 100%;
-    height: 100%;
-    border: 0;
-    background: var(--field);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .imp-tool-tv[data-maximized] .tv-resize {
+    display: none;
   }
 
   /* Slim bottom tabletop TV chin accent with tertiary LED & secondary highlight */
@@ -227,6 +203,7 @@
 
   /* Subtle cute tabletop TV feet matching Settings TV */
   .tv-stand {
+    flex: none;
     width: calc(100% - 88px);
     height: 8px;
     border-left: 28px solid var(--line);
@@ -400,8 +377,8 @@
     }
   }
 
-  body.tool-adjusting .tv-screen iframe {
-    pointer-events: none;
+  body.tool-adjusting .imp-tool-tv {
+    --tv-iframe-pointer-events: none;
   }
 
   body.tool-open .chat-card,
@@ -471,10 +448,6 @@
 
     .tv-bezel {
       padding: 8px;
-    }
-
-    .tv-screen {
-      height: min(60vh, calc(100vh - 140px));
     }
 
     .tool-stage,

@@ -135,6 +135,7 @@ export class MusicController {
   private readonly abortController = new AbortController();
   private readonly unsubscribeMixer: () => void;
   private readonly pluginTracks = new Map<string, Map<string, NormalizedMusicTrack>>();
+  private readonly musicDucks = new Map<symbol, number>();
 
   private bgmEl?: MusicAudioElementLike;
   private fgEl?: MusicAudioElementLike;
@@ -275,14 +276,25 @@ export class MusicController {
     };
   }
 
-  pluginControls(pluginId: string): ClientPluginAudioControls {
+  pluginControls(pluginId: string, scope: 'map' | 'interaction'): ClientPluginAudioControls {
     const base = this.audioMixer.pluginControls();
     return {
       playSfx: base.playSfx,
       isSfxAudible: base.isSfxAudible,
+      duckMusic: weight => this.duckMusic(weight),
       setMusicTrack: (sourceId, track) => {
-        this.setPluginTrack(pluginId, sourceId, track);
+        this.setPluginTrack(pluginId, `${scope}:${sourceId}`, track);
       },
+    };
+  }
+
+  duckMusic(weight: number): () => void {
+    if (this.disposed) return () => {};
+    const token = Symbol();
+    this.musicDucks.set(token, clampUnit(weight, 1));
+    this.applyMix(false);
+    return () => {
+      if (this.musicDucks.delete(token)) this.applyMix(false);
     };
   }
 
@@ -293,6 +305,7 @@ export class MusicController {
     this.abortController.abort();
     this.unsubscribeMixer();
     this.pluginTracks.clear();
+    this.musicDucks.clear();
     this.bgmPendingRetry = false;
     this.fgPendingRetry = false;
     stopAudioElement(this.bgmEl);
@@ -365,7 +378,8 @@ export class MusicController {
     const fgWeight = this.foregroundUrl ? this.foregroundWeight : 0;
     const { bgmGain, foregroundGain } = computeMusicMix(effectiveMusic, bgmScale, fgWeight);
 
-    this.bgmTargetGain = this.bgmUrl ? bgmGain : 0;
+    const duckWeight = Math.min(1, ...this.musicDucks.values());
+    this.bgmTargetGain = this.bgmUrl ? bgmGain * duckWeight : 0;
     this.fgTargetGain = this.foregroundUrl ? foregroundGain : 0;
 
     if (immediate || this.rampMs <= 0 || !this.raf) {

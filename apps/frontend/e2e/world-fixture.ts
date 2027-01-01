@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +26,7 @@ export function createWorldFixture(): string {
     { id: 20, name: 'sofa-selector', class: 'variantSelector', point: true, x: 360, y: 456,
       properties: properties({ action: 'sit', facing: 'down', targetObjectId: 90, variants: 'computer,book,drawing-board,empty' }) },
     { id: 32, name: 'selector-web', class: 'web', x: 352, y: 448, width: 32, height: 32,
-      properties: [...properties({ resourceId: 'shared-canvas' }), visualObjectProperty(35)] },
+      properties: [...properties({ resourceId: 'selector-canvas' }), visualObjectProperty(35)] },
     { id: 30, name: 'quiet-room', class: 'privateArea', x: 256, y: 432, width: 128, height: 64 },
     { id: 33, name: 'quiet-room-control', class: 'privateAreaControl', x: 320, y: 464, width: 64, height: 32,
       properties: [{ name: 'areaObjectId', type: 'object', value: 30 }, { name: 'visualObjectId', type: 'object', value: 34 }] },
@@ -53,6 +53,11 @@ export function createWorldFixture(): string {
     orientation: 'orthogonal', infinite: false, width: 24, height: 16, tilewidth: 16, tileheight: 16,
     tilesets: [{ firstgid: 1, source: 'atlas.tsj' }, { ...map.tilesets[0], firstgid: 289, name: 'details' }],
     layers: [
+      { name: 'plugin-visuals', type: 'objectgroup', objects: [
+        createTestVisual(201, { x: 96, y: 144 }),
+        createTestVisual(202, { x: 152, y: 96 }),
+        createTestVisual(203, { x: 232, y: 96 }),
+      ] },
       { name: 'floor', type: 'tilelayer', width: 24, height: 16, data: Array.from({ length: 384 }, () => 1) },
       { name: 'artwork', type: 'group', layers: [
         { name: 'decorations', type: 'tilelayer', width: 24, height: 16, data: Array.from({ length: 384 }, () => 291), opacity: 0.5 },
@@ -60,7 +65,11 @@ export function createWorldFixture(): string {
       { name: 'spawns', type: 'objectgroup', objects: [{ name: 'arrival', point: true, x: 96, y: 96 }] },
       { name: 'collisions', type: 'objectgroup', objects: [] },
       { name: 'interactions', type: 'objectgroup', objects: [{ name: 'return', class: 'Portal', x: 16, y: 64, width: 32, height: 64,
-        properties: [{ name: 'targetMap', value: 'workspace' }, { name: 'targetSpawn', value: 'entry' }] }] },
+        properties: [{ name: 'targetMap', value: 'workspace' }, { name: 'targetSpawn', value: 'entry' }] },
+        { name: 'test-poll', class: 'clubPoll', x: 80, y: 130, width: 32, height: 32, properties: [...properties({ resourceId: 'test-poll' }), visualObjectProperty(201)] },
+        { name: 'test-editor', class: 'fixtureEditor', x: 128, y: 80, width: 48, height: 32, properties: [...properties({ resourceId: 'test-editor' }), visualObjectProperty(202)] },
+        { name: 'test-map-plugin', class: 'fixtureMap', x: 216, y: 80, width: 32, height: 32, properties: [...properties({ resourceId: 'test-map-plugin' }), visualObjectProperty(203)] },
+      ] },
     ],
   };
   writeFileSync(join(directory, 'studio.tmj'), JSON.stringify(studio));
@@ -72,7 +81,20 @@ export function createWorldFixture(): string {
   writeFileSync(join(directory, 'plugins', 'web', 'config.json'), JSON.stringify({
     'shared-document': { url: 'https://tools.example/resources/shared-document' },
     'shared-canvas': { url: 'https://tools.example/resources/shared-canvas', mode: 'embed' },
+    'selector-canvas': { url: 'https://tools.example/resources/shared-canvas', mode: 'embed' },
     'shared-drawing': { url: 'https://tools.example/resources/shared-drawing', mode: 'embed', manualExternalOpen: true },
   }));
+  const plugins = join(directory, 'plugins');
+  cpSync(fileURLToPath(new URL('../../../examples/plugins/dist/club-poll', import.meta.url)), join(plugins, 'club-poll'), { recursive: true });
+  for (const id of ['fixture.editor', 'fixture.map']) {
+    cpSync(fileURLToPath(new URL(`./fixtures/${id}`, import.meta.url)), join(plugins, id), { recursive: true });
+  }
+  const editorAssets = join(plugins, 'fixture.editor', 'assets', 'nested');
+  mkdirSync(editorAssets, { recursive: true });
+  copyFileSync(join(directory, 'tiles.png'), join(editorAssets, 'tiles.png'));
+  copyFileSync(
+    fileURLToPath(new URL('../../../node_modules/@fontsource/pixelify-sans/files/pixelify-sans-latin-400-normal.woff2', import.meta.url)),
+    join(editorAssets, 'ui.woff2'),
+  );
   return registryPath;
 }

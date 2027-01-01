@@ -17,6 +17,7 @@ import {
   type MusicAudioElementLike,
   type MusicControllerDocument,
 } from '../../frontend/src/audio/music.js';
+import { scopePluginAudio } from '../../frontend/src/plugins/audioScope.js';
 import { PluginMapHost, type PluginMapHostRoom } from '../../frontend/src/interactions/plugin/mapHost.js';
 import jukeboxClient from '../../../examples/plugins/jukebox/client.js';
 
@@ -259,6 +260,35 @@ describe('MusicController', () => {
     mixer.dispose();
   });
 
+  test('combines music duck requests and releases them with each scope', () => {
+    const mixer = new AudioMixer({ storage: null, createAudioContext: () => undefined });
+    mixer.setMasterVolume(1);
+    mixer.setMusicVolume(0.8);
+    const music = new MusicController(mixer, { targetDocument: null, rampMs: 0 });
+    music.setMapBgm('/map.mp3');
+    const interaction = scopePluginAudio(music.pluginControls('jukebox', 'interaction'), () => true);
+    const map = scopePluginAudio(music.pluginControls('jukebox', 'map'), () => true);
+    map.controls.setMusicTrack?.('main', { url: '/foreground.mp3', weight: 0.25 });
+    interaction.controls.setMusicTrack?.('main', { url: '/tool.mp3', weight: 0.1 });
+
+    const unduck = map.controls.duckMusic(0.5);
+    interaction.controls.duckMusic(0.2);
+    approxEqual(music.getSnapshot().bgmGain, 0.12);
+    approxEqual(music.getSnapshot().foregroundGain, 0.2);
+
+    interaction.release();
+    approxEqual(music.getSnapshot().bgmGain, 0.3);
+    assert.equal(music.getSnapshot().foregroundUrl, '/foreground.mp3');
+    unduck();
+    unduck();
+    approxEqual(music.getSnapshot().bgmGain, 0.6);
+    map.release();
+    approxEqual(music.getSnapshot().bgmGain, 0.8);
+
+    music.dispose();
+    mixer.dispose();
+  });
+
   test('retries autoplay-blocked playback on next user gesture and cleans up on dispose', async () => {
     const doc = new FakeDocument();
     const elements: FakeAudioElement[] = [];
@@ -288,7 +318,7 @@ describe('MusicController', () => {
     assert.equal(bgmEl.paused, false);
 
     // Foreground autoplay block also retries on keydown gesture.
-    controller.pluginControls('jukebox').setMusicTrack?.('jukebox', {
+    controller.pluginControls('jukebox', 'map').setMusicTrack?.('jukebox', {
       url: '/api/plugins/jukebox/assets/tracks/a.mp3',
       loop: true,
       weight: 0.9,
@@ -347,6 +377,7 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
     const ctx: ClientPluginMapContext = {
       pluginId: 'jukebox',
       mapId: 'lobby',
+      signal: new AbortController().signal,
       tileSize,
       zones: options.zones,
       zonePrivateAreaId: zoneId => zoneAreas[zoneId] ?? '',
@@ -367,6 +398,7 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       audio: {
         playSfx() {},
         isSfxAudible: () => true,
+        duckMusic: () => () => {},
         setMusicTrack(_sourceId, track) {
           trackCalls.push(track);
         },
@@ -678,13 +710,17 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
           id: 'jukebox',
           name: '点唱机',
           version: '1.0.0',
-          apiVersion: 1,
+          apiVersion: 2,
+          author: 'Test',
+          label: '点唱机',
+          load: 'map',
+          server: true,
           zoneKinds: ['jukebox'],
         },
-        module: jukeboxClient,
+        assetUrl: relativePath => `/api/plugins/jukebox/assets/${relativePath}`,
+        loadModule: async () => jukeboxClient,
       }],
       musicController,
-      audioMixer: mixer,
     });
 
     const entry: RegisteredMap = {
@@ -708,9 +744,7 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       },
     };
 
-    const flushMicrotasks = async () => {
-      for (let i = 0; i < 4; i++) await Promise.resolve();
-    };
+    const flushMicrotasks = () => new Promise<void>(resolve => setImmediate(resolve));
 
     musicController.setMapBgm(entry.bgmUrl ?? null, entry.bgmVolume ?? 1);
     host.enterMap(entry);

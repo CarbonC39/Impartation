@@ -1968,7 +1968,7 @@ test('embed presentation uses a sandboxed container and clears it when leaving',
     await expect(frame).toBeVisible();
     // Typing goes to the embedded page until the tool frame itself is clicked again.
     await page.frameLocator('#tool-window iframe').getByText('Embedded tool fixture').click();
-    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME');
+    await expect.poll(() => frame.evaluate(node => (node.getRootNode() as ShadowRoot).activeElement === node)).toBe(true);
     await page.locator('#tool-heading').click();
     await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('BODY');
     const sessionId = await sessionOf(page);
@@ -2613,4 +2613,171 @@ test('a stalled reconnect handshake reaches a final failure instead of waiting i
   await page.clock.fastForward(33_000);
   await expect(page.locator('#connection-message')).toContainText('自动重连失败');
   await expect(page.locator('#reconnect')).toBeEnabled();
+});
+
+async function travelForPluginTest(page: Page, mapId: 'studio' | 'workspace') {
+  await page.locator('#map-navigation-toggle').click();
+  await page.locator(`#map-navigation-list [data-quick-travel="${mapId}"]`).click();
+  await expect(page.locator('#game canvas')).toHaveAttribute('data-map-id', mapId);
+}
+
+async function moveForPluginTest(page: Page, room: Room<SpaceProtocol>, key: string, zoneId: string) {
+  const sessionId = await sessionOf(page);
+  await page.locator('#game canvas').focus();
+  await page.keyboard.down(key);
+  try {
+    await expect.poll(() => room.state.players.get(sessionId)?.zoneId, { intervals: [25] }).toBe(zoneId);
+  } finally { await page.keyboard.up(key); }
+}
+
+test('plugin v2 defers the bundled poll and reuses hashed assets across openings', async ({ page, request }) => {
+  const requests: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/plugins/club-poll/')) requests.push(path);
+  });
+  await enter(page, 'LazyBundledPoll');
+  const observer = await observe();
+  try {
+    await travelForPluginTest(page, 'studio');
+    await moveForPluginTest(page, observer, 's', 'test-poll');
+    const prompt = caption(page, '活动投票');
+    await expect(prompt).toBeVisible();
+    expect(requests).toEqual([]);
+    const panel = page.locator('#plugin-panel-club-poll');
+    for (let round = 0; round < 2; round++) {
+      await prompt.click();
+      await expect(panel).toBeVisible();
+      await expect(panel.locator('.club-poll-root')).toBeVisible();
+      await expect(panel.locator('.interaction-surface-status')).toBeHidden();
+      await panel.getByRole('button', { name: '关闭', exact: true }).click();
+      await expect(panel).toHaveCount(0);
+    }
+    const pluginResources = await page.evaluate(() =>
+      performance.getEntriesByType('resource').filter((entry): entry is PerformanceResourceTiming =>
+        entry instanceof PerformanceResourceTiming && entry.name.includes('/api/plugins/club-poll/') && entry.transferSize > 0
+      ).map(entry => new URL(entry.name).pathname));
+    expect(pluginResources.sort()).toEqual(['/api/plugins/club-poll/client.js', '/api/plugins/club-poll/style.css']);
+    expect((await request.get('/api/plugins/club-poll/server.js')).status()).toBe(404);
+    expect((await request.get('/api/plugins/club-poll/config.json')).status()).toBe(404);
+  } finally { if (observer.connection.isOpen) await observer.leave(); }
+});
+
+test('plugin v2 drops a late map import and aborts mounted map scopes on travel', async ({ page }) => {
+  let releaseImport!: () => void;
+  const allowImport = new Promise<void>(resolve => { releaseImport = resolve; });
+  const mapImport = /\/api\/plugins\/fixture\.map\/client\.js/;
+  await page.route(mapImport, async route => {
+    await allowImport;
+    await route.continue();
+  });
+  try {
+    await enter(page, 'LazyMapPlugin');
+    expect(await page.locator('body').getAttribute('data-fixture-map-imported')).toBeNull();
+    const loading = page.waitForRequest(mapImport);
+    await travelForPluginTest(page, 'studio');
+    await loading;
+    // Wait out the server's 500 ms travel cooldown.
+    await page.waitForTimeout(550);
+    await travelForPluginTest(page, 'workspace');
+    releaseImport();
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-map-imported', 'true');
+    expect(await page.locator('body').getAttribute('data-fixture-map-mounts')).toBeNull();
+
+    await page.waitForTimeout(550);
+    await travelForPluginTest(page, 'studio');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-map-mounts', '1');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-map-position', '96');
+    // Wait out the server's 500 ms travel cooldown.
+    await page.waitForTimeout(550);
+    await travelForPluginTest(page, 'workspace');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-map-aborted', 'true');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-map-cleanup', 'true');
+  } finally {
+    releaseImport();
+  }
+});
+
+test('plugin v2 retries failed styles and isolates tool focus, assets and cleanup', async ({ page }) => {
+  test.setTimeout(30_000);
+  const assetPath = '/api/plugins/fixture.editor/assets/nested/';
+  await page.route(/\/api\/plugins\/fixture\.editor\/style\.css/, route => route.fulfill({
+    status: 404,
+    headers: { 'Cache-Control': 'no-store' },
+  }), { times: 1 });
+  await enter(page, 'ShadowToolPlugin');
+  const observer = await observe();
+  try {
+    await travelForPluginTest(page, 'studio');
+    await moveForPluginTest(page, observer, 'd', 'test-editor');
+    const prompt = caption(page, '编辑器夹具');
+    await prompt.click();
+    const panel = page.locator('[id="plugin-panel-fixture.editor"]');
+    await expect(panel.getByRole('status')).toHaveText('插件加载失败');
+    await panel.getByRole('button', { name: '重试', exact: true }).click();
+    const open = panel.getByRole('button', { name: '打开测试编辑器' });
+    await expect(open).toHaveCSS('letter-spacing', '4px');
+    await expect(page.locator('#settings-toggle')).not.toHaveCSS('letter-spacing', '4px');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-editor-server-code', 'NO_SERVER');
+
+    const image = page.waitForResponse(response => response.url().endsWith(`${assetPath}tiles.png`));
+    await open.click();
+    expect((await image).ok()).toBe(true);
+    const window = page.locator('#tool-window');
+    await expect(window).toBeVisible();
+    await expect(window).toHaveAttribute('data-maximized', '');
+    const editor = window.getByRole('textbox', { name: '测试文本' });
+    const shortcuts = window.getByRole('button', { name: '工具内快捷键' });
+    const popup = window.getByRole('menu');
+    const viewport = page.viewportSize()!;
+    expect((await window.boundingBox())!.width).toBe(viewport.width - 32);
+    await expect(window.locator('.fixture-ui')).toHaveCSS('font-family', /fixture\.editor-UI/);
+    await expect.poll(() => page.evaluate(() => document.fonts.load('16px "fixture.editor-UI"').then(faces => faces.length > 0))).toBe(true);
+    await expect(window.locator('.fixture-ui')).toHaveCSS('background-image', new RegExp(`${assetPath}tiles[.]png`));
+
+    await shortcuts.click();
+    await expect(popup).toBeVisible();
+    const sessionId = await sessionOf(page);
+    const x = observer.state.players.get(sessionId)!.x;
+    await page.keyboard.down('d');
+    await page.waitForTimeout(250);
+    await page.keyboard.up('d');
+    expect(observer.state.players.get(sessionId)!.x).toBe(x);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#message')).not.toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(popup).toBeHidden();
+    await expect(window).toBeVisible();
+
+    await editor.focus();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: 'zhong', selectionStart: 5, selectionEnd: 5 });
+    await editor.dispatchEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, composed: true });
+    await expect(window).toBeVisible();
+    await cdp.send('Input.insertText', { text: '中文' });
+    await cdp.detach();
+    await expect(editor).toHaveValue('中文');
+    await window.getByRole('button', { name: '还原尺寸' }).click();
+    await expect(window).not.toHaveAttribute('data-maximized', '');
+    await editor.press('Escape');
+    await expect(window).toBeHidden();
+    await expect(panel).toHaveCount(0);
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-window-aborted', 'true');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-editor-cleanup', 'true');
+    expect(await page.evaluate(() => document.fonts.load('16px "fixture.editor-UI"').then(faces => faces.length > 0))).toBe(false);
+
+    await prompt.click();
+    await open.click();
+    await expect(window).toBeVisible();
+    await page.context().setOffline(true);
+    await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'reconnecting');
+    await expect(window).toBeHidden();
+    await expect(panel).toHaveCount(0);
+    await page.context().setOffline(false);
+    await expect(page.locator('body')).toHaveAttribute('data-connection-state', 'connected');
+    await expect(prompt).toBeVisible();
+  } finally {
+    await page.context().setOffline(false);
+    if (observer.connection.isOpen) await observer.leave();
+  }
 });

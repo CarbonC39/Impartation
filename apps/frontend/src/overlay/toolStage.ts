@@ -1,6 +1,7 @@
 import { appearanceSchema, type JoinOptions, type PluginStageParticipant } from '@impartation/shared';
 import { avatarDefinition } from '../characters.js';
 import { readJsonPreference, readPreference, writePreference } from '../preferences.js';
+import { deepActiveElement } from './inputRouter.js';
 
 const LAYOUT_KEY = 'virtual-workspace-tool-desk';
 const VISIBLE_KEY = 'virtual-workspace-tool-desk-visible';
@@ -91,7 +92,7 @@ function requireElement<T extends HTMLElement>(doc: ToolStageDocumentLike, id: s
  * hands the keyboard back to the map; the pointerdown handlers cancel the browser's own focus change.
  */
 export function releaseToolFocus(doc: Pick<ToolStageDocumentLike, 'activeElement'> | undefined = typeof document !== 'undefined' ? document : undefined): void {
-  const active = doc?.activeElement;
+  const active = doc && deepActiveElement(doc);
   if (!active || typeof active !== 'object') return;
   if (typeof HTMLIFrameElement !== 'undefined' && active instanceof HTMLIFrameElement) {
     active.blur();

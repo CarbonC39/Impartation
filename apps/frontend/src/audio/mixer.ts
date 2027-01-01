@@ -276,7 +276,7 @@ export class AudioMixer {
     return this.musicGain;
   }
 
-  pluginControls(): ClientPluginAudioControls {
+  pluginControls(): Pick<ClientPluginAudioControls, 'playSfx' | 'isSfxAudible'> {
     return {
       playSfx: (name: BuiltinSfxName) => {
         this.playSfx(name);

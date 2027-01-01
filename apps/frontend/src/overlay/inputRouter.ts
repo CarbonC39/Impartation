@@ -25,6 +25,7 @@ export interface InputRouterOptions {
   isMapOpen: () => boolean;
   isModalOpen: () => boolean;
   isMapInteractionBlocked?: () => boolean;
+  isToolInputActive?: () => boolean;
   closeToolWindow?: () => boolean;
   closeModal?: () => boolean;
   closeSurface?: () => boolean;
@@ -35,6 +36,14 @@ export interface InputRouterOptions {
   /** Optional overrides for headless/unit testing; defaults to global `window` and `document`. */
   targetWindow?: InputRouterWindow;
   targetDocument?: InputRouterDocument;
+}
+
+export function deepActiveElement(root: Pick<InputRouterDocument, 'activeElement'>): EventTarget | null {
+  let active = root.activeElement;
+  while (typeof Element !== 'undefined' && active instanceof Element && active.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active;
 }
 
 /**
@@ -104,7 +113,7 @@ export class InputRouter {
     if (!this.doc) return false;
     if (this.doc.hidden) return false;
     if (!this.doc.hasFocus()) return false;
-    if (isEditableTarget(this.doc.activeElement)) return false;
+    if (this.options.isToolInputActive?.() || isEditableTarget(deepActiveElement(this.doc))) return false;
     return true;
   }
 
@@ -128,7 +137,7 @@ export class InputRouter {
   private readonly handleKeyDown = (event: Event): void => {
     const keyEvent = event as KeyboardEvent;
     if (keyEvent.defaultPrevented) return;
-    if (this.composing || keyEvent.isComposing) return;
+    if (this.composing || keyEvent.isComposing || keyEvent.keyCode === 229) return;
 
     if (keyEvent.key === 'Escape') {
       if (this.options.closeToolWindow?.()) {
