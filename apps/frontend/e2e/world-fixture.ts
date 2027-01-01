@@ -73,10 +73,13 @@ export function createWorldFixture(): string {
     ],
   };
   writeFileSync(join(directory, 'studio.tmj'), JSON.stringify(studio));
+  addOfficialPluginsFixture(directory);
   const registryPath = join(directory, 'registry.json');
   writeFileSync(registryPath, JSON.stringify({ maps: [
-    { id: 'workspace', file: 'entry.tmj', defaultSpawn: 'entry' }, { id: 'studio', file: 'studio.tmj', defaultSpawn: 'arrival' },
-  ], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'workspace', maps: ['workspace', 'studio'] }, { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'studio', maps: ['workspace', 'studio'] }] }));
+    { id: 'workspace', file: 'entry.tmj', defaultSpawn: 'entry' },
+    { id: 'studio', file: 'studio.tmj', defaultSpawn: 'arrival' },
+    { id: 'official-plugins', file: 'official-plugins.tmj', defaultSpawn: 'entry' },
+  ], spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'workspace', maps: ['workspace', 'studio', 'official-plugins'] }, { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'studio', maps: ['workspace', 'studio'] }] }));
   mkdirSync(join(directory, 'plugins', 'web'), { recursive: true });
   writeFileSync(join(directory, 'plugins', 'web', 'config.json'), JSON.stringify({
     'shared-document': { url: 'https://tools.example/resources/shared-document' },
@@ -97,4 +100,75 @@ export function createWorldFixture(): string {
     join(editorAssets, 'ui.woff2'),
   );
   return registryPath;
+}
+
+/** Generate a minimal standard silent 16-bit mono PCM WAV buffer for jukebox E2E tests. */
+function createSilentWavBuffer(durationMs: number, sampleRate = 8000): Buffer {
+  const channels = 1;
+  const bitsPerSample = 16;
+  const bytesPerSample = bitsPerSample / 8;
+  const samples = Math.max(1, Math.round((durationMs / 1000) * sampleRate));
+  const dataSize = samples * channels * bytesPerSample;
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8);
+  buffer.write('fmt ', 12);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(channels, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * channels * bytesPerSample, 28);
+  buffer.writeUInt16LE(channels * bytesPerSample, 32);
+  buffer.writeUInt16LE(bitsPerSample, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(dataSize, 40);
+  return buffer;
+}
+
+/** Self-contained test map and silent WAV library for official Random & Jukebox E2E tests. */
+function addOfficialPluginsFixture(directory: string): void {
+  const map = {
+    type: 'map',
+    orientation: 'orthogonal',
+    infinite: false,
+    width: 32,
+    height: 18,
+    tilewidth: 16,
+    tileheight: 16,
+    tilesets: [{ firstgid: 1, source: 'atlas.tsj' }],
+    layers: [
+      { name: 'floor', type: 'tilelayer', width: 32, height: 18, visible: true, opacity: 1, x: 0, y: 0,
+        data: Array.from({ length: 32 * 18 }, () => 1) },
+      { name: 'spawns', type: 'objectgroup', objects: [
+        { id: 1, name: 'entry', point: true, x: 256, y: 144, width: 0, height: 0 },
+      ] },
+      { name: 'collisions', type: 'objectgroup', objects: [] },
+      { name: 'plugin-visuals', type: 'objectgroup', objects: [
+        createTestVisual(301, { x: 144, y: 144 }),
+        createTestVisual(302, { x: 368, y: 144 }),
+      ] },
+      { name: 'interactions', type: 'objectgroup', objects: [
+        { id: 3010, name: 'dice-table', class: 'random', x: 112, y: 120, width: 64, height: 48,
+          properties: [
+            { name: 'resourceId', type: 'string', value: 'official-random-dice' },
+            visualObjectProperty(301),
+          ] },
+        { id: 3020, name: 'e2e-jukebox', class: 'jukebox', x: 336, y: 120, width: 64, height: 48,
+          properties: [
+            { name: 'resourceId', type: 'string', value: 'official-jukebox' },
+            { name: 'collection', type: 'string', value: 'official-e2e' },
+            { name: 'radiusTiles', type: 'float', value: 12 },
+            visualObjectProperty(302),
+          ] },
+      ] },
+    ],
+  };
+  writeFileSync(join(directory, 'official-plugins.tmj'), JSON.stringify(map));
+
+  const jukeboxDir = join(directory, 'audio', 'jukebox', 'official-e2e');
+  mkdirSync(jukeboxDir, { recursive: true });
+  writeFileSync(join(jukeboxDir, '01-dawn.wav'), createSilentWavBuffer(3_000));
+  writeFileSync(join(jukeboxDir, '02-dusk.wav'), createSilentWavBuffer(3_000));
+  writeFileSync(join(jukeboxDir, '03-ambient.wav'), createSilentWavBuffer(20_000));
 }
