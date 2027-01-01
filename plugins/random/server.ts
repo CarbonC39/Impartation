@@ -37,7 +37,7 @@ function rollValues(config: RandomConfig): { values: number[]; total?: number } 
 }
 
 function extractErrorMessage(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : '随机参数配置无效';
+  return error instanceof Error && error.message ? error.message : '参数配置无效';
 }
 
 function readConfig(zone: Zone): RandomConfig {
@@ -97,7 +97,7 @@ const plugin: ServerPluginModule = {
         }
 
         if (!(await ctx.assertStillValid())) {
-          return { ok: false, code: 'OUT_OF_ZONE', message: '已离开互动区域，请回到区域内重试' };
+          return { ok: false, code: 'OUT_OF_ZONE', message: '请回到互动区域后重试' };
         }
 
         const key = bucketKey(ctx.mapId, ctx.resourceId, ctx.actor.privateAreaId);

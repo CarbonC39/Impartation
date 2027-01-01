@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import Database from 'better-sqlite3';
 import {
@@ -17,78 +15,18 @@ import {
   type PluginRequestContext,
   type PluginResponse,
   type RegisteredMap,
-  type ServerPluginModule,
   type Zone,
 } from '@impartation/shared';
 import { createTestMap, createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
-import type { SpaceClient } from '../src/interactions/context.js';
-import type { LoadedPlugin, LoadedPluginRegistry } from '../src/plugins/loader.js';
-import { PluginRoomHost } from '../src/plugins/room-host.js';
-
-const repoRootUrl = new URL('../../../', import.meta.url);
-const officialPluginsTsPath = fileURLToPath(new URL('packages/shared/src/official-plugins.ts', repoRootUrl));
-const officialPluginsStubUrl = pathToFileURL(officialPluginsTsPath).href;
-
-// When running before the sibling session lands packages/shared/src/official-plugins.ts,
-// provide a spec-matching in-memory stub strictly inside this test process.
-const usingOfficialPluginsStub = !existsSync(officialPluginsTsPath);
-if (usingOfficialPluginsStub) {
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (specifier.endsWith('/packages/shared/src/official-plugins.js') || specifier.endsWith('/packages/shared/src/official-plugins.ts')) {
-        return { url: officialPluginsStubUrl, shortCircuit: true };
-      }
-      return nextResolve(specifier, context);
-    },
-    load(url, context, nextLoad) {
-      if (url === officialPluginsStubUrl) {
-        return {
-          format: 'module',
-          shortCircuit: true,
-          source: `
-            const readInt = (props, name, fallback, min, max) => {
-              const raw = props[name];
-              if (raw === undefined || raw === null || raw === '') return fallback;
-              if (typeof raw !== 'number' || !Number.isInteger(raw)) {
-                throw new Error(\`Property "\${name}" must be an integer\`);
-              }
-              if (raw < min || raw > max) {
-                throw new Error(\`Property "\${name}" must be between \${min} and \${max}\`);
-              }
-              return raw;
-            };
-            export function parseRandomProperties(properties = {}) {
-              const rawMode = properties.mode;
-              const mode = rawMode === undefined || rawMode === null || rawMode === '' ? 'dice' : rawMode;
-              if (mode !== 'dice' && mode !== 'coin' && mode !== 'integer') {
-                throw new Error('Property "mode" must be dice, coin, or integer');
-              }
-              const count = readInt(properties, 'count', 1, 1, 10);
-              const sides = readInt(properties, 'sides', 6, 2, 100);
-              const min = readInt(properties, 'min', 1, -1000000, 1000000);
-              const max = readInt(properties, 'max', 100, -1000000, 1000000);
-              if (min > max) {
-                throw new Error('Property "min" must be less than or equal to "max"');
-              }
-              return { mode, count, sides, min, max };
-            }
-          `,
-        };
-      }
-      return nextLoad(url, context);
-    },
-  });
-}
-
-const randomShared = await import('../../../plugins/random/shared.js');
-const { default: randomServer } = (await import('../../../plugins/random/server.js')) as { default: ServerPluginModule };
-const { default: randomClient } = await import('../../../plugins/random/client.js');
-
-const {
+import randomClient from '../../../plugins/random/client.js';
+import randomServer from '../../../plugins/random/server.js';
+import {
   createRandomTimeline,
   formatActionLabel,
   formatActorLine,
   formatModeBadge,
+  formatPendingLabel,
+  formatReadyHint,
   formatResultSummary,
   parseRandomConfig,
   parseRandomResult,
@@ -96,7 +34,12 @@ const {
   parseRandomSnapshot,
   RANDOM_EVENT_ROLLED,
   RANDOM_MAX_HISTORY,
-} = randomShared;
+} from '../../../plugins/random/shared.js';
+import type { SpaceClient } from '../src/interactions/context.js';
+import type { LoadedPlugin, LoadedPluginRegistry } from '../src/plugins/loader.js';
+import { PluginRoomHost } from '../src/plugins/room-host.js';
+
+const repoRootUrl = new URL('../../../', import.meta.url);
 
 function makeZone(overrides: Partial<Zone> & { properties?: Record<string, unknown> } = {}): Zone {
   return {
@@ -178,17 +121,23 @@ describe('random plugin manifest and shared helpers', () => {
     assert.equal(formatModeBadge(dice), '2D6');
     assert.equal(formatActionLabel(dice, false), '掷骰子');
     assert.equal(formatActionLabel(dice, true), '再掷一次');
+    assert.equal(formatPendingLabel(dice), '掷骰中…');
+    assert.equal(formatReadyHint(dice), '等待掷骰');
 
     const coin = parseRandomConfig({ mode: 'coin', count: 1, sides: 6, min: 1, max: 100 });
     assert.ok(coin);
     assert.equal(formatModeBadge(coin), '硬币');
     assert.equal(formatActionLabel(coin, false), '抛硬币');
     assert.equal(formatActionLabel(coin, true), '再抛一次');
+    assert.equal(formatPendingLabel(coin), '抛币中…');
+    assert.equal(formatReadyHint(coin), '等待抛币');
 
     const integer = parseRandomConfig({ mode: 'integer', count: 1, sides: 6, min: 1, max: 100 });
     assert.ok(integer);
     assert.equal(formatModeBadge(integer), '1–100');
     assert.equal(formatActionLabel(integer, false), '抽取 1–100');
+    assert.equal(formatPendingLabel(integer), '抽取中…');
+    assert.equal(formatReadyHint(integer), '等待抽取');
 
     assert.equal(parseRandomConfig({ mode: 'dice', count: 0, sides: 6, min: 1, max: 100 }), null);
     assert.equal(parseRandomConfig({ mode: 'dice', count: 1, sides: 101, min: 1, max: 100 }), null);
@@ -867,5 +816,89 @@ describe('random client plugin lifecycle', () => {
 
     assert.equal(statuses.at(-1), '');
     unmount?.();
+  });
+
+  test('default D6 and non-pip modes avoid redundant stage labels', async () => {
+    const mountWith = async (
+      properties: Record<string, unknown>,
+      config: { mode: 'dice' | 'coin' | 'integer'; count: number; sides: number; min: number; max: number },
+      result: { revision: number; mode: 'dice' | 'coin' | 'integer'; values: number[]; total?: number; actorName: string; createdAt: number },
+    ) => {
+      const doc = new MockDocument();
+      const body = doc.createElement('div');
+      const subtitles: string[] = [];
+      const controls: ClientPluginModalControls = {
+        setTitle: () => {},
+        setSubtitle: sub => subtitles.push(sub),
+        setStatus: () => {},
+        close: () => {},
+      };
+      const ctx: ClientPluginContext = {
+        pluginId: 'random',
+        signal: new AbortController().signal,
+        zone: makeZone({ properties }),
+        assetUrl: path => path,
+        open: async () => ({ ok: true, revision: 0, data: { config, history: [] } }),
+        resync: async () => ({ ok: true, revision: 0, data: { config, history: [] } }),
+        command: async () => ({ ok: true, revision: result.revision, data: { result, prevRevision: 0, config } }),
+        closeSession: async () => {},
+        onEvent: () => () => {},
+        isConnected: () => true,
+      };
+      const unmount = randomClient.mount(body as unknown as HTMLElement, controls, ctx);
+      await flush();
+      return { body, subtitles, unmount };
+    };
+
+    // Default D6: pip face + point readout, short ready hint.
+    const d6 = await mountWith(
+      {},
+      { mode: 'dice', count: 1, sides: 6, min: 1, max: 100 },
+      { revision: 1, mode: 'dice', values: [4], total: 4, actorName: '小雨', createdAt: 1000 },
+    );
+    assert.equal(d6.subtitles.at(-1), '1D6');
+    assert.equal(d6.body.find(el => el.className === 'random-plugin-hint')?.textContent, '等待掷骰');
+    d6.body.find(el => el.className === 'random-plugin-primary')?.click();
+    await flush();
+    assert.ok(d6.body.find(el => el.getAttribute('class') === 'random-plugin-die-svg'));
+    assert.equal(d6.body.find(el => el.className === 'random-plugin-total')?.textContent, '4 点');
+    assert.equal(d6.body.find(el => el.className === 'random-plugin-equation'), undefined);
+    d6.unmount?.();
+
+    // Single D20: numeric die chip only, no redundant "17 点".
+    const d20 = await mountWith(
+      { mode: 'dice', count: 1, sides: 20 },
+      { mode: 'dice', count: 1, sides: 20, min: 1, max: 100 },
+      { revision: 1, mode: 'dice', values: [17], total: 17, actorName: '小雨', createdAt: 1000 },
+    );
+    d20.body.find(el => el.className === 'random-plugin-primary')?.click();
+    await flush();
+    assert.equal(d20.body.find(el => el.className === 'random-plugin-die')?.textContent, '17');
+    assert.equal(d20.body.find(el => el.className === 'random-plugin-total'), undefined);
+    d20.unmount?.();
+
+    // Multi D20: equation is already visible in chip row, so no duplicate equation line.
+    const multiD20 = await mountWith(
+      { mode: 'dice', count: 2, sides: 20 },
+      { mode: 'dice', count: 2, sides: 20, min: 1, max: 100 },
+      { revision: 1, mode: 'dice', values: [12, 17], total: 29, actorName: '小雨', createdAt: 1000 },
+    );
+    multiD20.body.find(el => el.className === 'random-plugin-primary')?.click();
+    await flush();
+    assert.equal(multiD20.body.find(el => el.className === 'random-plugin-equation'), undefined);
+    assert.equal(multiD20.body.find(el => el.className === 'random-plugin-total')?.textContent, '29');
+    multiD20.unmount?.();
+
+    // Integer: header already shows range, so no redundant range caption in stage.
+    const intRun = await mountWith(
+      { mode: 'integer', min: 1, max: 100 },
+      { mode: 'integer', count: 1, sides: 6, min: 1, max: 100 },
+      { revision: 1, mode: 'integer', values: [42], actorName: '小雨', createdAt: 1000 },
+    );
+    intRun.body.find(el => el.className === 'random-plugin-primary')?.click();
+    await flush();
+    assert.equal(intRun.body.find(el => el.className === 'random-plugin-integer')?.textContent, '42');
+    assert.equal(intRun.body.find(el => el.className === 'random-plugin-range-caption'), undefined);
+    intRun.unmount?.();
   });
 });

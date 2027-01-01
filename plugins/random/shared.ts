@@ -162,12 +162,16 @@ export function formatActionLabel(config: RandomConfig, hasResult: boolean): str
   return hasResult ? '再掷一次' : '掷骰子';
 }
 
+export function formatPendingLabel(config: RandomConfig): string {
+  if (config.mode === 'coin') return '抛币中…';
+  if (config.mode === 'integer') return '抽取中…';
+  return '掷骰中…';
+}
+
 export function formatReadyHint(config: RandomConfig): string {
-  if (config.mode === 'coin') return '点击下方按钮抛一枚硬币';
-  if (config.mode === 'integer') return `点击下方按钮从 ${config.min}–${config.max} 中抽取`;
-  return config.count === 1
-    ? `点击下方按钮掷一颗 D${config.sides}`
-    : `点击下方按钮掷出 ${config.count}D${config.sides}`;
+  if (config.mode === 'coin') return '等待抛币';
+  if (config.mode === 'integer') return '等待抽取';
+  return '等待掷骰';
 }
 
 export function formatActorLine(actorName: string, mode: RandomMode): string {

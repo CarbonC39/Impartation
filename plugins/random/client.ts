@@ -1,4 +1,5 @@
 import type { ClientPluginModule, PluginEventMessage, Zone } from '@impartation/shared';
+import { iconPath, type IconName } from '../../apps/frontend/src/ui/icons.js';
 import { parseRandomProperties } from '../../packages/shared/src/official-plugins.js';
 import {
   createRandomTimeline,
@@ -7,6 +8,7 @@ import {
   formatCoinSide,
   formatDefaultTitle,
   formatModeBadge,
+  formatPendingLabel,
   formatReadyHint,
   formatResultAnnouncement,
   formatResultSummary,
@@ -31,14 +33,13 @@ const D6_PIPS: Readonly<Record<number, readonly (readonly [number, number])[]>> 
   6: [[7, 6.5], [17, 6.5], [7, 12], [17, 12], [7, 17.5], [17, 17.5]],
 };
 
-const ICON_PATHS = {
-  dice: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
-  coin: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10"/><path d="M9.5 9.5h5"/><path d="M9.5 14.5h5"/>',
-  integer: '<line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/>',
-  chevronDown: '<path d="m6 9 6 6 6-6"/>',
-} as const;
+function iconForMode(mode: RandomConfig['mode']): IconName {
+  if (mode === 'coin') return 'coin';
+  if (mode === 'integer') return 'hash';
+  return 'dice';
+}
 
-function createSvgIcon(doc: Document, name: keyof typeof ICON_PATHS, className?: string): SVGSVGElement {
+function createSvgIcon(doc: Document, name: IconName, className?: string): SVGSVGElement {
   const svg = doc.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('fill', 'none');
@@ -49,7 +50,7 @@ function createSvgIcon(doc: Document, name: keyof typeof ICON_PATHS, className?:
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('focusable', 'false');
   svg.setAttribute('class', className ? `random-plugin-icon ${className}` : 'random-plugin-icon');
-  svg.innerHTML = ICON_PATHS[name];
+  svg.innerHTML = iconPath(name);
   return svg;
 }
 
@@ -113,7 +114,7 @@ export default {
     const label = formatDefaultTitle(config);
     return {
       label,
-      icon: config.mode === 'dice' ? 'dice' : config.mode === 'coin' ? 'coin' : 'integer',
+      icon: iconForMode(config.mode),
       title: readZoneTitle(zone, config),
       size: 'sm',
     };
@@ -227,10 +228,9 @@ export default {
     body.replaceChildren(root);
 
     const updateActionButton = () => {
-      const modeIcon = config.mode === 'coin' ? 'coin' : config.mode === 'integer' ? 'integer' : 'dice';
-      actionIconSlot.replaceChildren(createSvgIcon(doc, modeIcon));
+      actionIconSlot.replaceChildren(createSvgIcon(doc, iconForMode(config.mode)));
       const hasResult = timeline.getLatest() !== undefined;
-      actionLabel.textContent = pendingRoll ? '投掷中…' : formatActionLabel(config, hasResult);
+      actionLabel.textContent = pendingRoll ? formatPendingLabel(config) : formatActionLabel(config, hasResult);
       actionBtn.disabled = loading || pendingRoll || !ctx.isConnected();
       actionBtn.setAttribute('aria-busy', pendingRoll ? 'true' : 'false');
     };
@@ -238,11 +238,10 @@ export default {
     const renderEmptyStage = () => {
       const wrap = doc.createElement('div');
       wrap.className = 'random-plugin-empty';
-      const iconName = config.mode === 'coin' ? 'coin' : config.mode === 'integer' ? 'integer' : 'dice';
-      wrap.append(createSvgIcon(doc, iconName, 'random-plugin-empty-icon'));
+      wrap.append(createSvgIcon(doc, iconForMode(config.mode), 'random-plugin-empty-icon'));
       const hint = doc.createElement('p');
       hint.className = 'random-plugin-hint';
-      hint.textContent = loading ? '正在同步状态…' : formatReadyHint(config);
+      hint.textContent = loading ? '加载中…' : formatReadyHint(config);
       wrap.append(hint);
       stageContent.replaceChildren(wrap);
       actorLine.textContent = '';
@@ -279,15 +278,18 @@ export default {
 
       const parts: Node[] = [row];
       if (!isSingle) {
-        const equation = doc.createElement('p');
-        equation.className = 'random-plugin-equation';
-        equation.textContent = result.values.join(' + ');
+        if (usePips) {
+          const equation = doc.createElement('p');
+          equation.className = 'random-plugin-equation';
+          equation.textContent = result.values.join(' + ');
+          parts.push(equation);
+        }
 
         const total = doc.createElement('strong');
         total.className = 'random-plugin-total';
         total.textContent = String(result.total ?? result.values.reduce((sum, n) => sum + n, 0));
-        parts.push(equation, total);
-      } else {
+        parts.push(total);
+      } else if (usePips) {
         const singleLabel = doc.createElement('strong');
         singleLabel.className = 'random-plugin-total';
         singleLabel.textContent = `${result.values[0]} 点`;
@@ -309,10 +311,7 @@ export default {
       const num = doc.createElement('strong');
       num.className = 'random-plugin-integer';
       num.textContent = String(result.values[0] ?? 0);
-      const caption = doc.createElement('span');
-      caption.className = 'random-plugin-range-caption';
-      caption.textContent = `区间 ${config.min}–${config.max}`;
-      stageContent.replaceChildren(num, caption);
+      stageContent.replaceChildren(num);
     };
 
     const triggerPopAnimation = () => {
@@ -378,7 +377,7 @@ export default {
       const parsed = parseRandomSnapshot(data);
       if (!parsed) {
         errorBox.hidden = false;
-        errorText.textContent = '返回的数据格式无法识别';
+        errorText.textContent = '数据格式异常';
         controls.setStatus('同步失败');
         return false;
       }
@@ -448,7 +447,7 @@ export default {
         loading = false;
         if (!response.ok) {
           errorBox.hidden = false;
-          errorText.textContent = response.message ?? '暂时无法连接到互动区';
+          errorText.textContent = response.message ?? '加载失败，请重试';
           controls.setStatus(response.message ?? '加载失败');
           renderEmptyStage();
           updateActionButton();
@@ -462,7 +461,7 @@ export default {
         if (disposed || signal.aborted) return;
         loading = false;
         errorBox.hidden = false;
-        errorText.textContent = '连接似乎断开了，请稍后重试';
+        errorText.textContent = '连接已断开，请重试';
         controls.setStatus('加载失败');
         renderEmptyStage();
         updateActionButton();
@@ -482,13 +481,13 @@ export default {
       void ctx.command(RANDOM_COMMAND_ROLL, undefined, opId).then(response => {
         if (disposed || signal.aborted) return;
         if (!response.ok) {
-          controls.setStatus(response.message ?? '投掷失败，请重试');
+          controls.setStatus(response.message ?? '操作失败，请重试');
           return;
         }
         handleRollPayload(response.data);
       }).catch(() => {
         if (disposed || signal.aborted) return;
-        controls.setStatus('网络异常，请稍后重试');
+        controls.setStatus('网络异常，请重试');
       }).finally(() => {
         if (disposed || signal.aborted) return;
         pendingRoll = false;

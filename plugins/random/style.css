@@ -39,7 +39,7 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 122px;
+    min-height: 128px;
     padding: 14px 12px 12px;
     border: 0;
     border-radius: var(--radius-md);
@@ -115,11 +115,21 @@
     padding: 4px;
   }
 
-  .random-plugin-dice-row.is-single .random-plugin-die.is-pips {
-    width: 56px;
+  .random-plugin-dice-row.is-single .random-plugin-die {
     min-width: 56px;
     height: 56px;
+    font-size: 26px;
+  }
+
+  .random-plugin-dice-row.is-single .random-plugin-die.is-pips {
+    width: 52px;
+    min-width: 52px;
+    height: 52px;
     padding: 5px;
+  }
+
+  .random-plugin-dice-row.is-single + .random-plugin-total {
+    font-size: 22px;
   }
 
   .random-plugin-die-svg {
@@ -183,13 +193,6 @@
     line-height: 1.05;
     color: var(--ink);
     overflow-wrap: anywhere;
-  }
-
-  .random-plugin-range-caption {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--ink-2, var(--ink2));
-    font-variant-numeric: tabular-nums;
   }
 
   .random-plugin-actor {
@@ -429,7 +432,7 @@
 
   @media (max-width: 520px) {
     .random-plugin-stage {
-      min-height: 108px;
+      min-height: 118px;
       padding: 12px 10px 10px;
     }
 
