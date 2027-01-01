@@ -268,10 +268,12 @@ describe('random server plugin module', () => {
   });
 
   test('default D6, multi-dice, coin, integer endpoints, and negative ranges', async () => {
+    const signal = new AbortController().signal;
+    let publishedRevision = 0;
     const instance = randomServer.create({
       spaceId: 'main',
       pluginId: 'random',
-      signal: new AbortController().signal,
+      signal,
       config: {},
       kv: {
         get: () => undefined,
@@ -281,6 +283,11 @@ describe('random server plugin module', () => {
       },
       setTimeout: () => ({ clear() {} }),
       setInterval: () => ({ clear() {} }),
+      publishResource: () => {
+        if (signal.aborted) return 0;
+        publishedRevision += 1;
+        return publishedRevision;
+      },
     });
 
     // Default D6 (no props)
@@ -733,6 +740,7 @@ describe('random client plugin lifecycle', () => {
         eventListeners.add(listener);
         return () => eventListeners.delete(listener);
       },
+      serverNow: () => Date.now(),
       isConnected: () => true,
     };
 
@@ -843,6 +851,7 @@ describe('random client plugin lifecycle', () => {
         command: async () => ({ ok: true, revision: result.revision, data: { result, prevRevision: 0, config } }),
         closeSession: async () => {},
         onEvent: () => () => {},
+        serverNow: () => Date.now(),
         isConnected: () => true,
       };
       const unmount = randomClient.mount(body as unknown as HTMLElement, controls, ctx);
