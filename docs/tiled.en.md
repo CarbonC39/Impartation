@@ -95,7 +95,7 @@ A Portal's `targetMap` must be available in the current Space, and `targetSpawn`
 
 ### External tools
 
-A `web` area is handled by the official `web` plugin and maps its `resourceId` to a webpage URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area only displays the entry; the player must trigger it to open the link card or sandboxed embed. External plugins may declare additional zone kinds in their `manifest.json`. See [external tool entry configuration](external-tools.en.md).
+A `web` area is handled by the official `web` plugin and maps its `resourceId` to a webpage URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area only displays the entry; the player must trigger it to open the link card or sandboxed embed. External plugins may declare additional zone kinds in their `manifest.json`; run `npm run validate:world -- --world <WORLD_DIR>` to statically validate manifests, declared files, and map references without executing plugin code. See [external tool entry configuration](external-tools.en.md) and [plugins & world extensions (zh-CN)](plugins.md).
 
 ### Character attachments
 

@@ -1,6 +1,6 @@
 # 互动功能与外部服务
 
-地图中的互动分为三类：项目内置核心互动由 Impartation 管理状态和规则；官方与外置 TS 插件通过统一插件协议扩展区域互动；`web` 互动已迁为官方插件，负责打开外部网页而工具本身仍由对应服务管理。地图对象怎么制作见[Tiled 地图说明](tiled.md)，外部页面地址怎么配置见[外部工具入口配置](external-tools.md)。
+项目内置的地图互动由 Impartation 管理状态和规则。官方与外置插件使用 Plugin API v2 扩展区域互动。官方 `web` 插件打开由外部服务管理的网页。地图对象制作和工具地址配置见[Tiled 地图说明](tiled.md)和[外部工具入口配置](external-tools.md)。
 
 走近目标时，底部立即显示 `[E]` 提示。按 `E` 或点击提示可触发当前目标，也可直接点击可触及的物件。点击区域内的空地不会触发互动。多个目标重叠时，在地图上按 `Tab` 或点击提示旁的切换按钮可逐个选择。在聊天框按 `Tab` 会返回地图。物件图块会轻跳一次，座位提示显示在椅子格。唯一附件被拿走后不再参与选择，归还后恢复。
 
@@ -30,12 +30,10 @@
 
 番茄钟由区域内已登录成员共同控制，支持开始、暂停、继续和重置。完成一轮后需手动开始下一轮。相同 Space 内引用同一资源 ID 的区域共用一个计时器，不同 Space 彼此独立；房间销毁或服务重启后计时器重置。
 
-## 外置与官方 TS 插件
+## 外置与官方插件（API v2）
 
-- **信任与启用**：外置插件放置于 `<WORLD_DIR>/plugins/<id>/`，需部署者在 `ENABLED_PLUGINS` 中显式列出 ID 才会加载执行；仅安装地图或插件目录不会自动运行代码。官方内置插件位于仓库 `plugins/<id>/`，由 `OFFICIAL_PLUGINS` 控制（默认仅启用 `web`）。
-- **单文件可擦除 TS**：v1 插件使用单文件 ESM 可擦除 TypeScript（`server.ts` / `client.ts` 无运行时外部导入），服务端通过 Node 24 原生类型剥离向浏览器提供带内容哈希的 `/api/plugins/:id/client.js`，`server.ts` 与 `config.json` 永不对外暴露。
-- **通信与持久化**：统一复用 `plugin:request`（单次载荷 ≤ 2 KiB，业务参数错误仅返回失败响应不断线）与 `plugin:event`；持久化键值表 `plugin_kv` 按 `(space_id, plugin_id, resource_id)` 隔离并强制容量配额。
-- **宿主级 `ToolStage`、`ToolWindow` 与空间音频**：前端由宿主维护单一 `ToolStage`（桌台小人）、`ToolWindow`（可拖放缩放的嵌入窗口）和 `MusicController`（地图 BGM 与插件空间音乐交叉淡让仲裁）。插件通过 `ClientPluginContext` / `ClientPluginMapContext` 按需借用，离开区域、切图、断线或关闭时自动回收。同区域参与者列表与地图级快照均由服务端 `PluginRoomHost` 权威提供并严格遵守私密区隔离。详见[插件与世界扩展](plugins.md)。
+- 官方插件位于仓库 `plugins/<id>/`（`OFFICIAL_PLUGINS`，默认 `web`），外置插件位于 `<WORLD_DIR>/plugins/<id>/`（`ENABLED_PLUGINS` 显式启用）。每端发布自包含 JS ESM 入口，`server.js` 与 `config.json` 不对外暴露；插件安装、构建与接口详情见[插件与世界扩展](plugins.md)和[插件 API v2 接口参考](plugin-api-v2.md)。
+- 插件通过 `plugin:request`/`plugin:event` 通信，持久化数据写入按 `(space_id, plugin_id, resource_id)` 隔离的 `plugin_kv`，并按需借用宿主级 `ToolStage`、`ToolWindow`（支持 `ShadowRoot` 原生 `<link>` 样式加载）与 `MusicController`。离开区域、切图、断线或关闭时自动回收资源；同区域参与者与地图级快照由服务端权威提供并隔离私密区。
 
 ## 外部网页入口（官方 `web` 插件）
 
@@ -43,15 +41,15 @@
 
 | 地图资源 ID | 用途示例 | 服务状态 |
 | --- | --- | --- |
-| `shared-canvas` | 白板 | Compose 示例提供可选 WBO 服务配置 |
+| `shared-canvas` | 白板 | 单独部署 WBO 等服务 |
 | `shared-drawing` | 面向绘师的共同作画 | 需另行部署兼容的服务 |
 | `lounge-screen` | YouTube/Bilibili 同步观看 | 需另行部署兼容的服务 |
-| `shared-document` | 协作文档 | Compose 示例提供可选 Etherpad 服务配置 |
+| `shared-document` | 协作文档 | 单独部署 Etherpad 等服务 |
 
 这些 ID 是地图中的示例入口，不表示对应服务已在目标环境部署或完成浏览器验收。Neko 共享浏览器也不提供视频同步语义；项目不包含视频通话或屏幕共享功能。
 
 外部服务自行管理账号、权限、内容和持久化。项目不会把 Impartation 账号或管理员角色映射到工具，不代理工具流量，不签发工具凭据，也不管理外部容器。URL 会对位于对应区域的浏览器可见，不能包含密码、访问 token 或私密邀请信息。需要限制访问时，应由外部服务或部署者配置的反向代理负责。
 
-## 验收范围
+## 验证范围
 
-自动化检查覆盖内置互动、插件运行时与 KV 隔离、宿主 `ToolStage`/`ToolWindow` 生命周期及 `web` 插件的链接卡片、嵌入沙盒和参与者私密区隔离；它不验证真实第三方服务的登录、协作、持久化或媒体同步。实际启用外部服务时，应从目标浏览器检查可访问性、权限和所需功能。测试命令与覆盖边界见[测试说明](testing.md)。
+自动化测试覆盖内置互动、插件运行时与 `plugin_kv` 隔离、宿主 `ToolStage`/`ToolWindow` 生命周期及 `web` 插件的链接卡片、嵌入沙盒和参与者私密区隔离；不验证真实第三方服务的登录、协作、持久化或媒体同步。实际启用外部服务时，应从目标浏览器检查可访问性、权限和所需功能。测试命令与覆盖边界见[测试说明](testing.md)。

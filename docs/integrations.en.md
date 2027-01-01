@@ -1,6 +1,6 @@
 # Interactions and External Services
 
-Map interactions fall into two groups: built-in interactions whose state and rules are managed by Impartation, and `web` interactions that open an external webpage managed by its own service. This document explains their responsibilities and data scope. See [Tiled map authoring](tiled.en.md) and [external tool configuration](external-tools.en.md).
+Impartation manages the state and rules for built-in map interactions. Official and external plugins extend map interactions through Plugin API v2. The official `web` plugin opens pages managed by external services. See [Tiled map authoring](tiled.en.md), [external tool configuration](external-tools.en.md), [plugins & extensions (zh-CN)](plugins.md), and the [Plugin API v2 reference (zh-CN)](plugin-api-v2.md).
 
 Click or tap the prop itself to interact. Empty floor inside its area does nothing. While seated, click the linked desktop to reopen furniture choices. A unique attachment disappears from the map and target list until returned. Embedded tool windows allow movement while blocking map interaction shortcuts and clicks.
 
@@ -28,14 +28,14 @@ Board and Pomodoro operations require a valid account connection and presence in
 
 ## External services
 
-A map `web` interaction is handled by the official `web` plugin (`plugins/web/`). Each area maps its `resourceId` to a URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area displays an in-world entry; the link card or embedded window opens only after the player triggers it. External TS plugins can extend additional zone kinds when explicitly listed in `ENABLED_PLUGINS` (see [plugins & extensions (zh-CN)](plugins.md)).
+A map `web` interaction is handled by the official `web` plugin (`plugins/web/`). Each area maps its `resourceId` to a URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area displays an in-world entry; the link card or embedded window opens only after the player triggers it. Official and external plugins share Plugin API v2 (self-contained JS ESM per side; external plugins enabled explicitly via `ENABLED_PLUGINS`; `server.js` and `config.json` are never exposed over HTTP). They communicate via `plugin:request`/`plugin:event`, persist data in Space-scoped `plugin_kv`, and borrow host-managed `ToolStage`, `ToolWindow` (supporting native `<link>` stylesheets inside `ShadowRoot`), and `MusicController` controls that are released on exit, map change, disconnect, or close. See [plugins & extensions (zh-CN)](plugins.md) and the [Plugin API v2 reference (zh-CN)](plugin-api-v2.md).
 
 | Example map resource ID | Example purpose | Service status |
 | --- | --- | --- |
-| `shared-canvas` | Whiteboard | Optional WBO service is described in the Compose example |
+| `shared-canvas` | Whiteboard | Deploy WBO or another whiteboard service separately |
 | `shared-drawing` | Collaborative drawing for artists | Deploy a compatible service separately |
 | `lounge-screen` | Synchronized YouTube/Bilibili viewing | Deploy a compatible service separately |
-| `shared-document` | Collaborative document | Optional Etherpad service is described in the Compose example |
+| `shared-document` | Collaborative document | Deploy Etherpad or another collaboration service separately |
 
 These are example map entries. They do not mean a service is deployed or has passed browser acceptance in a target environment. The shared Neko browser does not synchronize video playback. The project does not include video calls or screen sharing.
 
@@ -43,6 +43,6 @@ External services manage their own accounts, permissions, content, and persisten
 
 A tool can open in a new `external` tab or an `embed` iframe. Embedding depends on the target service's CSP, login method, and browser policy. See [external tool configuration](external-tools.en.md) for iframe sandbox rules. The project has no iframe bridge or service-specific adapter. Leaving the area closes the embedded window but does not revoke the external service's login session.
 
-## Acceptance scope
+## Verification scope
 
-Automated checks cover built-in interaction rules and external entry URL configuration and opening behavior. They do not verify real third-party login, collaboration, persistence, or media synchronization. When enabling an external service, check browser access, permissions, and required features in the target environment. See the [testing guide](testing.en.md).
+Automated tests cover built-in interaction rules, plugin runtime and `plugin_kv` isolation, and `web` entry configuration and opening behavior. They do not verify real third-party login, collaboration, persistence, or media synchronization. When enabling an external service, check browser access, permissions, and required features in the target environment. See the [testing guide](testing.en.md).

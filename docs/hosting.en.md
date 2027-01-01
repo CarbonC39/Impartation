@@ -11,6 +11,7 @@ The current deployment uses one backend process and local SQLite. Each Space has
 | SQLite database | `/app/data/world.sqlite` | Persist and regularly back up `/app/data` |
 | World directory (registry, maps, covers, audio, emotes, plugins) | `/app/assets/maps/` (bundled default) | Use bundled assets or mount one read-only world directory and set `WORLD_DIR=/app/world` |
 | Frontend files | `/app/apps/frontend/dist` | Included in the image; covers are served by the backend |
+| Plugins | `/app/plugins/web/` (official `web` plugin) | Get prebuilt examples from the Release archive. Mount external plugins under `<WORLD_DIR>/plugins/<id>/` and set `ENABLED_PLUGINS` |
 | External tool content | Each tool's own storage | Maintain each service separately |
 
 Board posts are stored by `(Space ID, resourceId)`. Keep Space IDs unchanged to retain existing posts; changing an ID creates a new data scope and does not migrate posts. Players, timers, private areas, and furniture selection in a Space room are runtime state and are lost when the room is destroyed or the backend restarts.
@@ -94,7 +95,19 @@ Register the maps and Space in `world/registry.json`, for example:
 }
 ```
 
-Validate before deployment (`npm run validate:world -- --world ./world`), then mount the single world directory read-only and set `WORLD_DIR=/app/world`:
+Before deployment, use the static validator to check the registry, maps, assets, and plugin packages. From a source checkout, run `npm run validate:world -- --world ./world`. From an extracted Release archive, run `npm ci --omit=dev` to install the application dependencies, then run `node apps/backend/build/world-cli.js --world ./world`.
+
+With the Docker image, run the compiled CLI in a temporary container using the same world mount and environment as the deployment.
+
+```sh
+docker run --rm \
+  --mount "type=bind,src=${PWD}/world,dst=/app/world,readonly" \
+  --env-file .env.production \
+  ghcr.io/carbonc39/virtualworkspace:latest \
+  node apps/backend/build/world-cli.js --world /app/world
+```
+
+Mount the world directory read-only and set `WORLD_DIR=/app/world` for the server.
 
 ```sh
 docker run -d --name impartation --restart unless-stopped \
@@ -116,7 +129,7 @@ Give each active area its own decorative tile object and select it using the Til
 
 For each `privateArea` that needs a lock and invitation panel, add a `privateAreaControl` on walkable ground inside the room. Set the object property `areaObjectId` to the room, or omit it if exactly one room overlaps. Rooms without controls cannot use invitations or locks. The server requires an active occupant standing in a matching control zone for each invitation, lock or unlock.
 
-Review chair offsets and `facing`. Selecting a specific chair turns the character automatically when the server approves the sit. A generic sit still requires matching the authored direction to claim a seat. Run `npm run validate:world -- --world ./world`, restart the backend and test access both inside and outside each control zone.
+Review chair offsets and `facing`. Selecting a specific chair turns the character automatically when the server approves the sit. A generic sit still requires matching the authored direction to claim a seat. Use the validation command for your deployment above, restart the backend, and test access both inside and outside each control zone.
 
 ### Deployment checks
 

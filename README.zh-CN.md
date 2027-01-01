@@ -20,12 +20,14 @@ npm run dev
 
 | 命令 | 用途 |
 | --- | --- |
+| `npm run build:plugins` | 原地生成官方 `web` 插件 JS（`plugins/web/*.js`），并将示范插件构建到 `examples/plugins/dist/{club-poll,jukebox}` |
+| `npm run typecheck` | 构建 shared 后对各 workspace、E2E 与 `examples/plugins/tsconfig.json` 执行 strict 类型检查 |
+| `npm run check:css` | 静态校验前端和插件的样式分层、令牌、选择器、渐变及 z-index 规则 |
+| `npm run validate:world -- --world <目录>` | 构建 shared 与插件后，静态校验世界目录、地图、BGM、表情包与插件包（不执行插件代码） |
 | `npm run check` | 类型检查、Node 测试和生产构建 |
-| `npm run check:css` | 静态校验前端 `@layer` 样式令牌、选择器、渐变与层级规则 |
-| `npm run validate:world -- --world <目录>` | 静态校验世界目录、地图、BGM、表情包与插件配置（不执行插件代码） |
 | `npm run test:e2e` | Chromium 浏览器测试 |
 | `npm run check:all` | 执行 `check` 与 `test:e2e` |
-| `npm run build` | 构建所有 workspace |
+| `npm run build` | 构建 shared、插件、后端与前端 |
 | `npm start` | 启动已构建的后端 |
 
 首次运行浏览器测试前，用 `npx playwright install chromium` 安装 Chromium。覆盖范围和环境说明见[测试文档](docs/testing.md)。
@@ -34,16 +36,17 @@ npm run dev
 
 本地开发可从 `.env.example` 开始配置。部署时设置至少 32 字符的随机 `IDENTITY_SECRET`、`IDENTITY_BASE_URL` 和 `IDENTITY_TRUSTED_ORIGINS`。当前使用单后端实例和 SQLite；请持久化并备份 `data/world.sqlite`。
 
-[托管指南](docs/hosting.md)介绍 Space、地图、Docker 挂载、部署与回滚。仓库提供 [Docker Compose 示例](compose.example.yml) 和 [Docker 镜像](https://github.com/carbonc39/impartation/pkgs/container/virtualworkspace)。
+[托管指南](docs/hosting.md)介绍 Space、地图、Docker 挂载、部署与回滚。仓库提供 [Docker Compose 示例](compose.example.yml) 和 [Docker 镜像](https://github.com/carbonc39/impartation/pkgs/container/virtualworkspace)。Release 压缩包附带构建产物、`plugins/web` 与可直接复制的 `examples/plugins/dist/`；Docker 镜像只内置官方 `web` 插件。
 
-地图几何与互动由 Tiled JSON 定义，见[地图制作](docs/tiled.md)。[互动说明](docs/integrations.md)介绍内置功能和外部服务边界；外置 TS 插件、自定义表情包与音频配置见[插件与世界扩展](docs/plugins.md)；配置外部网页入口见[外部工具入口配置](docs/external-tools.md)。
+地图几何与互动由 Tiled JSON 定义，见[地图制作](docs/tiled.md)、[互动说明](docs/integrations.md)、[外部工具入口配置](docs/external-tools.md)、[插件与世界扩展](docs/plugins.md)和[插件 API v2 接口参考](docs/plugin-api-v2.md)。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
 | [托管指南](docs/hosting.md) | 统一世界目录（`WORLD_DIR`）、Space、地图 BGM、Docker 与排查 |
-| [插件与世界扩展](docs/plugins.md) | 外置 TS 插件、示范插件（投票/点唱机）与自定义表情包 |
+| [插件与世界扩展](docs/plugins.md) | Plugin API v2 安装、构建、配置、示范插件、BGM 与自定义表情包 |
+| [插件 API v2 接口参考](docs/plugin-api-v2.md) | 清单、描述、HTTP 路由、生命周期、SDK 签名、配额与待办 |
 | [架构](docs/architecture.md) | 模块、状态归属和功能边界 |
 | [前端维护规范（EN）](docs/frontend.md) | `@layer` 样式令牌、外部 `custom.css` 覆写、弹窗与 HUD 约定、图标规范 |
 | [账号与权限](docs/account-system.md) | 注册、session、造型保存和管理员操作 |

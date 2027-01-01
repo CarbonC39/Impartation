@@ -11,6 +11,7 @@
 | SQLite 数据库 | `/app/data/world.sqlite` | 持久化并定期备份 `/app/data` |
 | 世界目录（registry、地图、封面等） | `/app/assets/maps/`（内置默认） | 使用镜像内置世界，或只读挂载单一目录并设置 `WORLD_DIR=/app/world` |
 | 前端文件 | `/app/apps/frontend/dist` | 镜像自带；无需额外挂载封面目录 |
+| 插件 | `/app/plugins/web/`（官方 `web` 插件） | 可从 Release 压缩包获取示范插件成品。将外置插件挂载至 `<WORLD_DIR>/plugins/<id>/` 并设置 `ENABLED_PLUGINS` |
 | 外部工具内容 | 各工具自己的存储 | 按对应服务单独维护 |
 
 留言按 `(Space ID, resourceId)` 保存。保持现有留言数据时不要更改 Space ID；改 ID 会建立新的数据范围，不会自动迁移留言。Space room 内的玩家、计时器、私密区域和家具选择属于运行状态，房间销毁或后端重启后不恢复。
@@ -27,7 +28,7 @@ world/
 ├── audio/            # 可选：服主自备地图背景音乐（.mp3/.ogg/.wav/.m4a/.webm）
 ├── emotes/           # 可选：自定义表情包目录（按子目录分包，支持可选 pack.json）
 ├── custom.css        # 可选：站点外部样式覆写（由后端在 /api/custom.css 提供）
-└── plugins/          # 可选：外置 TS 插件及配置（如 plugins/web/config.json）
+└── plugins/          # 可选：外置插件（API v2 JS ESM 发布包）及配置（如 plugins/web/config.json）
 ```
 
 > 所有对外资源均经启动期安全资源解析器校验：限定在世界目录根内、禁止越界软链接、仅允许普通文件，不通过静态目录整包暴露。
@@ -114,10 +115,16 @@ cp assets/maps/tiles.png world/covers/main.png
 }
 ```
 
-部署前可运行世界校验 CLI 检查 registry、地图尺寸、互动定义、封面与素材引用（纯数据校验，不执行代码）：
+部署前可用静态 CLI 检查 registry、地图、素材引用与插件包。在源码仓库中运行 `npm run validate:world -- --world ./world`。使用 Release 归档时，在解压后的应用根目录执行 `npm ci --omit=dev` 安装应用依赖，再运行 `node apps/backend/build/world-cli.js --world ./world`。
+
+使用 Docker 镜像时，按部署时的方式挂载世界目录和传入环境变量，在临时容器中运行编译版 CLI。
 
 ```sh
-npm run validate:world -- --world ./world
+docker run --rm \
+  --mount "type=bind,src=${PWD}/world,dst=/app/world,readonly" \
+  --env-file .env.production \
+  ghcr.io/carbonc39/virtualworkspace:latest \
+  node apps/backend/build/world-cli.js --world /app/world
 ```
 
 将单一世界目录只读挂载到容器，并设置 `WORLD_DIR=/app/world`：
@@ -142,7 +149,7 @@ docker run -d --name impartation --restart unless-stopped \
 
 为需要邀请和门锁面板的每个 `privateArea` 在房内可行走处添加 `privateAreaControl`，用 object 属性 `areaObjectId` 指向房间。仅与一个房间重叠时可省略该属性。没有控制区的房间无法邀请或操作门锁。服务器只接受已入场成员在对应控制区内发出的邀请和门锁操作。
 
-检查座位的 `facing` 和偏移量。选定具体座位后，服务器会在成功落座时自动转向。普通坐下仍需朝向匹配才能占用座位。运行 `npm run validate:world -- --world ./world`，重启后端，再分别从控制区内外测试权限。
+检查座位的 `facing` 和偏移量。选定具体座位后，服务器会在成功落座时自动转向。普通坐下仍需朝向匹配才能占用座位。用上文适用于当前部署方式的命令校验世界，重启后端，再分别从控制区内外测试权限。
 
 ### 部署检查
 

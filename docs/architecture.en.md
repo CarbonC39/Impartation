@@ -44,7 +44,7 @@ The server reads Tiled JSON to build map semantics for movement, collision, and 
 | Map objects, action occupancy, private-area sessions | Current Space room, isolated by map ID |
 | Board posts | SQLite, persisted by `(space_id, resourceId)` |
 | Pomodoro timer | Current Space room, shared by `resourceId`; resets when the room is recreated |
-| Map and WebTool catalogs | Loaded at backend startup and shared by the instance |
+| Map and plugin catalogs | Loaded at backend startup and shared by the instance (plugin `config.json` is server-only) |
 | External tool content | Owned by the external service; this project stores only public entry configuration |
 
 Identity comes from a server-validated Better Auth session. A client-supplied user ID, nickname, or role does not grant access. For each protected live operation, the server checks the verified identity, authoritative position, and interaction rules.
@@ -57,12 +57,12 @@ Map interactions are declared in the Tiled `interactions` object layer. `package
 
 Server handlers validate identity, map position, permissions, and business input. Client handlers present UI, send requests, and clean up subscriptions and DOM. Interactions must release their resources when a user leaves an area, disconnects, or the interaction is destroyed. Shared resources use `resourceId`; map object IDs locate map state and do not replace identity or permission checks.
 
-Built-in interactions include Portals, boards, Pomodoro timers, wardrobes, action anchors, variant selectors, private areas, map BGM, and chat emotes. External webpage entries are handled by the official `web` plugin reading `<WORLD_DIR>/plugins/web/config.json`, while optional external TS plugins enabled via `ENABLED_PLUGINS` communicate through `plugin:request`/`plugin:event`, Space-scoped `plugin_kv`, and host-managed window/stage/audio controls. The project does not proxy external traffic, map project identities, or manage tool containers. See [external tool configuration](external-tools.en.md) and [plugins & extensions (zh-CN)](plugins.md).
+Built-in interactions include Portals, boards, Pomodoro timers, wardrobes, action anchors, variant selectors, private areas, map BGM, and chat emotes. External webpage entries are handled by the official `web` plugin reading `<WORLD_DIR>/plugins/web/config.json`. Official and external plugins share Plugin API v2 (self-contained JS ESM per side; external plugins enabled explicitly via `ENABLED_PLUGINS`) and integrate through `plugin:request`/`plugin:event`, Space-scoped `plugin_kv`, and host-managed window/stage/audio controls. The project does not proxy external traffic, map project identities, or manage tool containers. See [external tool configuration](external-tools.en.md), [plugins & extensions (zh-CN)](plugins.md), and the [Plugin API v2 reference (zh-CN)](plugin-api-v2.md).
 
 ## Deployment boundary
 
 The current deployment uses one backend instance and local SQLite. Space rooms, queues, and live interaction state are held in process memory. Supporting more backend replicas requires cross-process room routing, persistence, and state notifications. Persist and back up the SQLite data directory. If HTTP Basic Auth is needed, configure it in the deployer's reverse proxy.
 
-The HTTP API exposes the public map catalog, normalized map assets, public WebTool configuration, and WebRTC ICE configuration. Account and admin APIs require a server-validated session. Maps and tool configuration load at startup and require a backend restart after changes. See the README and [hosting guide](hosting.en.md) for environment variables, proxy, and deployment steps.
+The HTTP API exposes the public map catalog, normalized map assets, plugin manifests and frontend artifacts, and WebRTC ICE configuration. Account and admin APIs require a server-validated session; plugin `config.json` is never exposed over HTTP. Maps and plugin configuration load at startup and require a backend restart after changes. See the README and [hosting guide](hosting.en.md) for environment variables, proxy, and deployment steps.
 
 Test commands, coverage, and automation limits are documented in the [testing guide](testing.en.md).

@@ -89,7 +89,7 @@ Never write raw numeric `z-index` values outside `tokens.css`. Always reference 
   - For built-in presets (`lilac`, `mint`, `night`), `theme.ts` only sets `document.documentElement.dataset.theme` and clears inline `--*` properties on `:root`, ensuring external `:root` overrides in `custom.css` take precedence. Inline `--*` variables are only written when `data-theme="custom"` is active.
 
 ### Plugin CSS Compatibility Aliases
-Official and external client plugins (`plugins/web/client.ts`, `examples/plugins/*/client.ts`) reference legacy CSS variables inside their injected `<style>` tags. Keep these aliases mapped in `tokens.css` (and in `theme.ts` custom mode):
+Official and external client plugins load their v2 `style.css` inside the host's content `ShadowRoot`. The official and example plugins use CSS variables inherited from the host. Keep these aliases mapped in `tokens.css` and in `theme.ts` custom mode.
 
 `--panel`, `--ink`, `--ink2`, `--soft`, `--cell`, `--field`, `--sel`, `--sel-ink`, `--accent`, `--accent-ink`, `--line`, `--drop`, `--dot`, `--bg`, `--pixel`, `--px`, `--px-sm`, `--px-flat`.
 
