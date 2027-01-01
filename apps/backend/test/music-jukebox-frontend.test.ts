@@ -19,7 +19,7 @@ import {
 } from '../../frontend/src/audio/music.js';
 import { scopePluginAudio } from '../../frontend/src/plugins/audioScope.js';
 import { PluginMapHost, type PluginMapHostRoom } from '../../frontend/src/interactions/plugin/mapHost.js';
-import jukeboxClient from '../../../examples/plugins/jukebox/client.js';
+import jukeboxClient from '../../../plugins/jukebox/client.js';
 
 class FakeDocument extends EventTarget implements AudioMixerDocument, MusicControllerDocument {
   hidden = false;
@@ -366,14 +366,54 @@ describe('MusicController', () => {
   });
 });
 
-describe('examples/plugins/jukebox/client.ts mountMap', () => {
+describe('plugins/jukebox/client.ts mountMap', () => {
+  type ExtendedTrackCall = ClientPluginMusicTrack & {
+    playbackId?: string;
+    startedAt?: number;
+    durationMs?: number;
+  };
+  type MusicStatus = 'playing' | 'blocked' | 'error' | 'idle';
+
   interface TestMapHarness {
     readonly ctx: ClientPluginMapContext;
-    readonly trackCalls: Array<ClientPluginMusicTrack | null>;
+    readonly trackCalls: Array<ExtendedTrackCall | null>;
     getFetchCount(): number;
+    getRetryCount(): number;
     setNextMapState(data: unknown): void;
     emitPlayer(state: ClientPluginPlayerState): void;
     emitEvent(event: PluginEventMessage): void;
+    emitMusicStatus(status: MusicStatus): void;
+  }
+
+  function makeState(overrides: {
+    track?: { id: string; title: string; url: string; durationMs: number } | null;
+    playing?: boolean;
+    mode?: 'shuffle' | 'loop';
+    loop?: boolean;
+    playbackId?: string | null;
+    startedAt?: number;
+    requestedBy?: string;
+    source?: 'manual' | 'auto' | 'none';
+    collection?: string;
+    trackCount?: number;
+  }) {
+    const track = overrides.track ?? null;
+    const playing = overrides.playing ?? track !== null;
+    const mode = overrides.mode ?? (overrides.loop ? 'loop' : 'shuffle');
+    const trackCount = overrides.trackCount ?? (track ? 2 : 0);
+    return {
+      collection: overrides.collection ?? 'default',
+      trackCount,
+      playing,
+      mode,
+      loop: overrides.loop ?? (mode === 'loop' || trackCount <= 1),
+      track: playing ? track : null,
+      playbackId: playing ? (overrides.playbackId ?? 'pb-1') : null,
+      startedAt: playing ? (overrides.startedAt ?? 1000) : 0,
+      requestedBy: playing ? (overrides.requestedBy ?? 'DJ') : '',
+      source: playing ? (overrides.source ?? 'manual') : 'none',
+      updatedAt: 1000,
+    };
   }
 
   function createHarness(options: {
@@ -381,16 +421,25 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
     zoneAreas?: Record<string, string>;
     tileSize?: number;
     initialMapState: unknown;
+    serverNow?: () => number;
   }): TestMapHarness {
     const tileSize = options.tileSize ?? 16;
     const zoneAreas = options.zoneAreas ?? {};
-    const trackCalls: Array<ClientPluginMusicTrack | null> = [];
+    const trackCalls: Array<ExtendedTrackCall | null> = [];
     const playerListeners = new Set<(state: ClientPluginPlayerState) => void>();
     const eventListeners = new Set<(event: PluginEventMessage) => void>();
+    const statusListeners = new Set<(status: MusicStatus) => void>();
     let fetchCount = 0;
+    let retryCount = 0;
     let mapStateData = options.initialMapState;
 
-    const ctx: ClientPluginMapContext = {
+    const ctx: ClientPluginMapContext & {
+      serverNow: () => number;
+      audio: NonNullable<ClientPluginMapContext['audio']> & {
+        onMusicStatus: (listener: (status: MusicStatus) => void) => () => void;
+        retryPlayback: () => void;
+      };
+    } = {
       pluginId: 'jukebox',
       mapId: 'lobby',
       signal: new AbortController().signal,
@@ -398,6 +447,7 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       zones: options.zones,
       zonePrivateAreaId: zoneId => zoneAreas[zoneId] ?? '',
       assetUrl: relativePath => `/api/plugins/jukebox/assets/${relativePath}`,
+      serverNow: options.serverNow ?? (() => 10_000),
       fetchMapState: async () => {
         fetchCount++;
         return { ok: true, mapId: 'lobby', data: mapStateData };
@@ -416,7 +466,14 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
         isSfxAudible: () => true,
         duckMusic: () => () => {},
         setMusicTrack(_sourceId, track) {
-          trackCalls.push(track);
+          trackCalls.push(track as ExtendedTrackCall | null);
+        },
+        onMusicStatus(listener) {
+          statusListeners.add(listener);
+          return () => statusListeners.delete(listener);
+        },
+        retryPlayback() {
+          retryCount++;
         },
       },
     };
@@ -425,6 +482,7 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       ctx,
       trackCalls,
       getFetchCount: () => fetchCount,
+      getRetryCount: () => retryCount,
       setNextMapState(data) {
         mapStateData = data;
       },
@@ -434,10 +492,13 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       emitEvent(event) {
         for (const listener of [...eventListeners]) listener(event);
       },
+      emitMusicStatus(status) {
+        for (const listener of [...statusListeners]) listener(status);
+      },
     };
   }
 
-  test('computes cosine spatial rolloff inside zone, at half radius, and outside radius', async () => {
+  test('computes cosine spatial rolloff inside zone, at half radius, and outside radius with sync metadata', async () => {
     const zone = makeZone({
       id: 'deck',
       x: 100,
@@ -450,11 +511,16 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       zones: [zone],
       tileSize: 16,
       initialMapState: {
-        tracks: [{ id: 't1', title: 'Sunny', file: 'tracks/sunny.mp3' }],
         zones: [{
           zoneId: 'deck',
           resourceId: 'deck',
-          state: { trackId: 't1', playing: true, loop: true, updatedBy: 'DJ', updatedAt: 1 },
+          revision: 1,
+          state: makeState({
+            track: { id: 't1', title: 'Sunny', url: '/api/world/jukebox/default/sunny.mp3?v=1', durationMs: 120_000 },
+            loop: true,
+            playbackId: 'pb-sunny',
+            startedAt: 5000,
+          }),
         }],
       },
     });
@@ -463,19 +529,25 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
     assert.equal(typeof cleanup, 'function');
     await Promise.resolve();
 
-    // Inside zone -> weight 1.
+    // Inside zone -> weight 1 with full sync metadata.
     harness.emitPlayer({ x: 116, y: 116, privateAreaId: '' });
     assert.deepEqual(harness.trackCalls.at(-1), {
-      url: '/api/plugins/jukebox/assets/tracks/sunny.mp3',
+      url: '/api/world/jukebox/default/sunny.mp3?v=1',
       loop: true,
       weight: 1,
+      playbackId: 'pb-sunny',
+      startedAt: 5000,
+      durationMs: 120_000,
     });
 
     // Half radius (5 tiles = 80px from right edge x=132 -> x=212) -> cos(pi/2)=0 => weight 0.5.
     harness.emitPlayer({ x: 212, y: 116, privateAreaId: '' });
     const mid = harness.trackCalls.at(-1);
     assert.ok(mid);
-    assert.equal(mid.url, '/api/plugins/jukebox/assets/tracks/sunny.mp3');
+    assert.equal(mid.url, '/api/world/jukebox/default/sunny.mp3?v=1');
+    assert.equal(mid.playbackId, 'pb-sunny');
+    assert.equal(mid.startedAt, 5000);
+    assert.equal(mid.durationMs, 120_000);
     approxEqual(mid.weight, 0.5);
 
     // Outside radius (10 tiles = 160px from right edge x=132 -> x=292) -> null.
@@ -500,11 +572,17 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       zones: [zone],
       tileSize: 16,
       initialMapState: {
-        tracks: [{ id: 't1', title: 'Focus', file: 'tracks/focus.ogg' }],
         zones: [{
           zoneId: 'booth',
           resourceId: 'booth',
-          state: { trackId: 't1', playing: true, loop: false, updatedBy: 'DJ', updatedAt: 1 },
+          revision: 1,
+          state: makeState({
+            track: { id: 't1', title: 'Focus', url: '/api/world/jukebox/default/focus.ogg?v=1', durationMs: 60_000 },
+            loop: false,
+            mode: 'shuffle',
+            playbackId: 'pb-focus',
+            startedAt: 2000,
+          }),
         }],
       },
     });
@@ -514,9 +592,12 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
 
     harness.emitPlayer({ x: 16, y: 16, privateAreaId: '' });
     assert.deepEqual(harness.trackCalls.at(-1), {
-      url: '/api/plugins/jukebox/assets/tracks/focus.ogg',
+      url: '/api/world/jukebox/default/focus.ogg?v=1',
       loop: false,
       weight: 1,
+      playbackId: 'pb-focus',
+      startedAt: 2000,
+      durationMs: 60_000,
     });
 
     harness.emitPlayer({ x: 33, y: 16, privateAreaId: '' });
@@ -543,20 +624,18 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       properties: { radiusTiles: 20 },
     });
 
-    const tracks = [
-      { id: 'pub', title: 'Public Song', file: 'tracks/pub.mp3' },
-      { id: 'priv', title: 'Private Song', file: 'tracks/priv.mp3' },
-    ];
+    const pubTrack = { id: 'pub', title: 'Public Song', url: '/api/world/jukebox/default/pub.mp3?v=1', durationMs: 90_000 };
+    const privTrack = { id: 'priv', title: 'Private Song', url: '/api/world/jukebox/default/priv.mp3?v=1', durationMs: 80_000 };
     const harness = createHarness({
       zones: [publicZone, privateZone],
       zoneAreas: { 'public-deck': '', 'private-deck': 'room-a' },
       tileSize: 16,
       initialMapState: {
-        tracks,
         zones: [{
           zoneId: 'public-deck',
           resourceId: 'public-deck',
-          state: { trackId: 'pub', playing: true, loop: true, updatedBy: 'DJ', updatedAt: 1 },
+          revision: 1,
+          state: makeState({ track: pubTrack, loop: true, playbackId: 'pb-pub', startedAt: 1000 }),
         }],
       },
     });
@@ -567,21 +646,22 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
 
     // Standing in public area hears public jukebox.
     harness.emitPlayer({ x: 116, y: 116, privateAreaId: '' });
-    assert.equal(harness.trackCalls.at(-1)?.url, '/api/plugins/jukebox/assets/tracks/pub.mp3');
+    assert.equal(harness.trackCalls.at(-1)?.url, pubTrack.url);
 
     // Prepare server mapState for when the player steps into private room-a.
     harness.setNextMapState({
-      tracks,
       zones: [
         {
           zoneId: 'public-deck',
           resourceId: 'public-deck',
-          state: { trackId: 'pub', playing: true, loop: true, updatedBy: 'DJ', updatedAt: 1 },
+          revision: 1,
+          state: makeState({ track: pubTrack, loop: true, playbackId: 'pb-pub', startedAt: 1000 }),
         },
         {
           zoneId: 'private-deck',
           resourceId: 'private-deck',
-          state: { trackId: 'priv', playing: true, loop: false, updatedBy: 'Host', updatedAt: 2 },
+          revision: 2,
+          state: makeState({ track: privTrack, loop: false, mode: 'shuffle', playbackId: 'pb-priv', startedAt: 2000, requestedBy: 'Host' }),
         },
       ],
     });
@@ -594,18 +674,21 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
     // Once mapState resolves, the private-room jukebox starts playing at weight 1.
     await Promise.resolve();
     assert.deepEqual(harness.trackCalls.at(-1), {
-      url: '/api/plugins/jukebox/assets/tracks/priv.mp3',
+      url: privTrack.url,
       loop: false,
       weight: 1,
+      playbackId: 'pb-priv',
+      startedAt: 2000,
+      durationMs: 80_000,
     });
 
     // Stepping into a different private room mutes BOTH the public and room-a jukeboxes.
     harness.setNextMapState({
-      tracks,
       zones: [{
         zoneId: 'public-deck',
         resourceId: 'public-deck',
-        state: { trackId: 'pub', playing: true, loop: true, updatedBy: 'DJ', updatedAt: 1 },
+        revision: 1,
+        state: makeState({ track: pubTrack, loop: true, playbackId: 'pb-pub', startedAt: 1000 }),
       }],
     });
     harness.emitPlayer({ x: 176, y: 116, privateAreaId: 'room-b' });
@@ -634,17 +717,15 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       height: 32,
       properties: { radiusTiles: 10 },
     });
+    const westTrack = { id: 'w', title: 'West', url: '/api/world/jukebox/default/west.mp3?v=1', durationMs: 60_000 };
+    const eastTrack = { id: 'e', title: 'East', url: '/api/world/jukebox/default/east.mp3?v=1', durationMs: 70_000 };
     const harness = createHarness({
       zones: [west, east],
       tileSize: 16,
       initialMapState: {
-        tracks: [
-          { id: 'w', title: 'West', file: 'tracks/west.mp3' },
-          { id: 'e', title: 'East', file: 'tracks/east.mp3' },
-        ],
         zones: [
-          { zoneId: 'west', resourceId: 'west', state: { trackId: 'w', playing: true, loop: true, updatedBy: '', updatedAt: 1 } },
-          { zoneId: 'east', resourceId: 'east', state: { trackId: 'e', playing: true, loop: true, updatedBy: '', updatedAt: 1 } },
+          { zoneId: 'west', resourceId: 'west', revision: 1, state: makeState({ track: westTrack, loop: true, playbackId: 'pb-w', startedAt: 1000 }) },
+          { zoneId: 'east', resourceId: 'east', revision: 1, state: makeState({ track: eastTrack, loop: true, playbackId: 'pb-e', startedAt: 1000 }) },
         ],
       },
     });
@@ -654,13 +735,13 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
 
     // Closer to west (dist 16px vs 80px) -> west wins.
     harness.emitPlayer({ x: 48, y: 16, privateAreaId: '' });
-    assert.equal(harness.trackCalls.at(-1)?.url, '/api/plugins/jukebox/assets/tracks/west.mp3');
+    assert.equal(harness.trackCalls.at(-1)?.url, westTrack.url);
 
     // Closer to east (dist 16px vs 80px) -> east wins.
     harness.emitPlayer({ x: 112, y: 16, privateAreaId: '' });
-    assert.equal(harness.trackCalls.at(-1)?.url, '/api/plugins/jukebox/assets/tracks/east.mp3');
+    assert.equal(harness.trackCalls.at(-1)?.url, eastTrack.url);
 
-    // Pausing east via live event falls back seamlessly to west.
+    // Stopping east via live event falls back seamlessly to west.
     harness.emitEvent({
       pluginId: 'jukebox',
       mapId: 'lobby',
@@ -669,10 +750,10 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
       revision: 2,
       event: 'jukebox:state',
       payload: {
-        state: { trackId: 'e', playing: false, loop: true, updatedBy: 'DJ', updatedAt: 2 },
+        state: makeState({ track: null, playing: false, loop: true }),
       },
     });
-    assert.equal(harness.trackCalls.at(-1)?.url, '/api/plugins/jukebox/assets/tracks/west.mp3');
+    assert.equal(harness.trackCalls.at(-1)?.url, westTrack.url);
 
     cleanup?.();
   });
@@ -708,11 +789,16 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
           ok: true,
           mapId: 'lobby',
           data: {
-            tracks: [{ id: 'theme', title: 'Club', file: 'tracks/club.mp3' }],
             zones: [{
               zoneId: 'deck',
               resourceId: 'deck',
-              state: { trackId: 'theme', playing: true, loop: true, updatedBy: 'DJ', updatedAt: 1 },
+              revision: 1,
+              state: makeState({
+                track: { id: 'theme', title: 'Club', url: '/api/world/jukebox/default/club.mp3?v=1', durationMs: 90_000 },
+                loop: true,
+                playbackId: 'pb-club',
+                startedAt: 1000,
+              }),
             }],
           },
         };
@@ -725,7 +811,7 @@ describe('examples/plugins/jukebox/client.ts mountMap', () => {
         descriptor: {
           id: 'jukebox',
           name: '点唱机',
-          version: '1.0.0',
+          version: '2.0.0',
           apiVersion: 2,
           author: 'Test',
           label: '点唱机',

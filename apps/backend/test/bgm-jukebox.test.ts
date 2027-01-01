@@ -19,15 +19,30 @@ import { createPluginKvStore } from '../src/plugins/kv.js';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 import { loadWorldRegistry } from '../src/world-loader.js';
 import { formatWorldCliUsage, runWorldCli } from '../src/world-cli.js';
-import jukebox from '../../../examples/plugins/jukebox/server.js';
+import jukebox, { type JukeboxCatalogPage, type JukeboxPlaybackState } from '../../../plugins/jukebox/server.js';
 
-const example = fileURLToPath(new URL('../../../examples/plugins/dist/jukebox/', import.meta.url));
 const tiles = fileURLToPath(new URL('../../../assets/maps/tiles.png', import.meta.url));
 const origin = 'http://localhost:5173';
-const tracks = [
-  { id: 'first', title: 'First', file: 'tracks/first.m4a' },
-  { id: 'second', title: 'Second', file: 'tracks/second.webm' },
-];
+
+function createMinimalWav(durationMs: number, sampleRate = 8000): Buffer {
+  const dataSize = Math.max(1, Math.round((sampleRate * durationMs) / 1000));
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write('RIFF', 0, 'ascii');
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8, 'ascii');
+  buffer.write('fmt ', 12, 'ascii');
+  buffer.writeUInt32LE(16, 16); // PCM chunk size
+  buffer.writeUInt16LE(1, 20); // PCM format
+  buffer.writeUInt16LE(1, 22); // mono
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate, 28); // byte rate (8-bit mono)
+  buffer.writeUInt16LE(1, 32); // block align
+  buffer.writeUInt16LE(8, 34); // bits per sample
+  buffer.write('data', 36, 'ascii');
+  buffer.writeUInt32LE(dataSize, 40);
+  buffer.fill(0x80, 44);
+  return buffer;
+}
 
 function scratch(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'impartation-audio-test-'));
@@ -74,7 +89,7 @@ function writeMaps(world: string, withJukebox = false) {
   writeFileSync(join(dir, 'studio.tmj'), JSON.stringify(createTestMap()));
 }
 
-test('map BGM is resolved against the world root and counted by validate:world', t => {
+test('map BGM is resolved against the world root and counted by validate:world', async t => {
   const world = scratch(t);
   writeMaps(world);
   mkdirSync(join(world, '.audio'));
@@ -91,7 +106,7 @@ test('map BGM is resolved against the world root and counted by validate:world',
   assert.equal(studio.bgmVolume, undefined);
   assert.equal('bgm' in lobby, false);
   assert.equal(loadWorldRegistry(writeRegistry(world, '.audio/theme.ogg')).registry.maps[0].bgmVolume, undefined);
-  const result = runWorldCli(['--world', world], {});
+  const result = await runWorldCli(['--world', world], {});
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stdout, /Assets: 2 map asset\(s\), 0 cover\(s\), 1 bgm track\(s\) \(3 total\)/);
   assert.throws(() => loadWorldRegistry(writeRegistry(world, '.audio/theme.ogg', 1.01)), /bgmVolume/);
@@ -120,7 +135,7 @@ const removedEnv = {
   VOICE_DISCONNECT_RADIUS: 'invalid',
 };
 
-test('legacy environment values are ignored by config and world validation', t => {
+test('legacy environment values are ignored by config and world validation', async t => {
   const world = scratch(t);
   writeMaps(world);
   writeRegistry(world);
@@ -129,7 +144,7 @@ test('legacy environment values are ignored by config and world validation', t =
   assert.equal(loaded.config.WORLD_ROOT, world);
   assert.equal(loaded.voiceConfig.connectRadius, 192);
   assert.equal(loaded.voiceConfig.disconnectRadius, 288);
-  const result = runWorldCli([], { ...removedEnv, WORLD_DIR: world });
+  const result = await runWorldCli([], { ...removedEnv, WORLD_DIR: world });
   assert.equal(result.exitCode, 0, result.stderr);
   for (const key of Object.keys(removedEnv)) {
     assert.equal(Object.hasOwn(configSchema.shape, key), false, key);
@@ -145,7 +160,7 @@ test('only mapState requests may omit the zone ID', () => {
   }
 });
 
-test('jukebox validates radius and normalizes empty or outdated selections', async t => {
+test('jukebox validates radius and collection and keeps playback state in memory', async t => {
   const zone = { id: 'deck', kind: 'jukebox', resourceId: 'desk', x: 0, y: 0, width: 16, height: 16, properties: {} };
   for (const radiusTiles of [undefined, 0, 16.5, 64]) {
     assert.doesNotThrow(() => jukebox.validateZone({ ...zone, properties: { radiusTiles } }));
@@ -153,36 +168,60 @@ test('jukebox validates radius and normalizes empty or outdated selections', asy
   for (const radiusTiles of [null, '12', -1, 65, NaN, Infinity]) {
     assert.throws(() => jukebox.validateZone({ ...zone, properties: { radiusTiles } }), /radiusTiles/);
   }
+  for (const collection of [undefined, 'default', 'cafe', 'lofi_01']) {
+    assert.doesNotThrow(() => jukebox.validateZone({ ...zone, properties: { collection } }));
+  }
+  for (const collection of [null, 123, '', '  ', '.', '..', '.hidden', '../escape', 'a/b', 'a\\b']) {
+    assert.throws(() => jukebox.validateZone({ ...zone, properties: { collection } }), /collection/);
+  }
 
   const database = openDatabase(':memory:');
   t.after(() => database.close());
   const scope = { spaceId: 'main', pluginId: 'jukebox' };
   const kv = createPluginKvStore(database, scope);
-  const signal = new AbortController().signal;
-  const init = { ...scope, signal, kv, setTimeout: () => ({ clear() {} }), setInterval: () => ({ clear() {} }) };
-  const instance = jukebox.create({ ...init, config: {} });
-  const ctx = {
-    ...scope, signal, kv, mapId: 'lobby', zone, resourceId: zone.resourceId,
-    actor: { sessionId: 'session', userId: 'user', name: 'DJ', role: 'member' as const, mapId: 'lobby', privateAreaId: '' },
-    participants: () => [], assertStillValid: async () => true, broadcast() {}, nextRevision: () => 0,
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  let rev = 0;
+  const init = {
+    ...scope,
+    signal: controller.signal,
+    kv,
+    setTimeout: () => ({ clear() {} }),
+    setInterval: () => ({ clear() {} }),
+    publishResource: () => ++rev,
   };
-  assert.deepEqual(await instance.onOpen(ctx), {
-    revision: 0, data: { tracks: [], state: { trackId: null, playing: false, loop: false, updatedBy: '', updatedAt: 0 } },
+  const instance = jukebox.create({ ...init, config: { collections: {} } });
+  const ctx = {
+    ...scope, signal: controller.signal, kv, mapId: 'lobby', zone, resourceId: zone.resourceId,
+    actor: { sessionId: 'session', userId: 'user', name: 'DJ', role: 'member' as const, mapId: 'lobby', privateAreaId: '' },
+    participants: () => [], assertStillValid: async () => true, broadcast() {}, nextRevision: () => ++rev,
+  };
+  assert.deepEqual(await instance.onOpen?.(ctx), {
+    revision: 0,
+    data: {
+      state: {
+        collection: 'default',
+        trackCount: 0,
+        playing: false,
+        mode: 'shuffle',
+        loop: true,
+        track: null,
+        playbackId: null,
+        startedAt: 0,
+        requestedBy: '',
+        source: 'none',
+        updatedAt: 0,
+      },
+      page: { offset: 0, limit: 20, total: 0, hasMore: false, items: [] },
+    },
   });
-  assert.deepEqual(await instance.onCommand(ctx, 'play', undefined), {
-    ok: false, code: 'NO_TRACKS', message: '还没有配置可播放的曲目',
+  assert.deepEqual(await instance.onCommand?.(ctx, 'play', undefined), {
+    ok: false, code: 'NO_TRACKS', message: '曲库里还没有可播放的音乐',
   });
   assert.equal(kv.get(ctx.resourceId, 'state'), undefined);
-
-  const oldState = { trackId: 'removed', playing: true, loop: true, updatedBy: 'DJ', updatedAt: 123 };
-  const { revision } = kv.set(ctx.resourceId, 'state', oldState);
-  const remaining = tracks.slice(0, 1);
-  assert.deepEqual(await jukebox.create({ ...init, config: { tracks: remaining } }).onOpen(ctx), {
-    revision, data: { tracks: remaining, state: { ...oldState, trackId: 'first', playing: false } },
-  });
 });
 
-describe('BGM and jukebox through the backend', { timeout: 30_000 }, () => {
+describe('BGM and official jukebox through the backend', { timeout: 30_000 }, () => {
   type Backend = typeof import('../src/app.config.js').server;
   type TestRoom = Room<SpaceRoom>;
   let world: string;
@@ -195,25 +234,20 @@ describe('BGM and jukebox through the backend', { timeout: 30_000 }, () => {
     world = mkdtempSync(join(tmpdir(), 'impartation-live-audio-'));
     writeMaps(world, true);
     mkdirSync(join(world, '.audio'));
-    writeFileSync(join(world, '.audio', 'theme.wav'), Buffer.from('RIFF\x04\x00\x00\x00WAVE'));
+    writeFileSync(join(world, '.audio', 'theme.wav'), createMinimalWav(1000));
     writeRegistry(world, '.audio/theme.wav', 0.4);
-    const plugin = join(world, 'plugins', 'jukebox');
-    mkdirSync(join(plugin, 'assets', 'tracks'), { recursive: true });
-    for (const file of ['manifest.json', 'server.js', 'client.js', 'style.css']) {
-      copyFileSync(join(example, file), join(plugin, file));
-    }
-    for (const track of tracks) writeFileSync(join(plugin, 'assets', track.file), Buffer.from(track.id));
-    writeFileSync(join(plugin, 'config.json'), JSON.stringify({ tracks: [
-      ...tracks,
-      { ...tracks[0], title: 'Duplicate' },
-      ...['/absolute.mp3', '../escape.ogg', 'tracks/%2e%2e/out.wav', 'tracks\\name.mp3', 'tracks/wrong.txt']
-        .map((file, index) => ({ id: `invalid${index}`, title: 'Invalid', file })),
-      { id: '', title: 'Invalid', file: 'tracks/first.m4a' },
-      { id: 'blank-title', title: ' ', file: 'tracks/first.m4a' },
-    ] }));
+
+    const jukeboxLibrary = join(world, 'audio', 'jukebox', 'default');
+    mkdirSync(jukeboxLibrary, { recursive: true });
+    writeFileSync(join(jukeboxLibrary, '01-first.wav'), createMinimalWav(2000));
+    writeFileSync(join(jukeboxLibrary, '02-second.wav'), createMinimalWav(3000));
+    writeFileSync(join(jukeboxLibrary, '.hidden.wav'), createMinimalWav(1000));
+    writeFileSync(join(jukeboxLibrary, 'corrupt.mp3'), Buffer.from('not-an-audio-file'));
+
     Object.assign(process.env, removedEnv, {
-      WORLD_DIR: world, DATABASE_PATH: join(world, 'world.sqlite'), ENABLED_PLUGINS: 'jukebox',
+      WORLD_DIR: world, DATABASE_PATH: join(world, 'world.sqlite'),
     });
+    delete process.env.ENABLED_PLUGINS;
     ({ server } = await import('../src/app.config.js'));
     ({ db: database } = await import('../src/db.js'));
     await server.listen(0, '127.0.0.1');
@@ -271,7 +305,7 @@ describe('BGM and jukebox through the backend', { timeout: 30_000 }, () => {
     return room.request('plugin:request', { pluginId: 'jukebox', op, ...options });
   }
 
-  test('serves registry BGM and plugin audio while ignoring legacy tool config', async () => {
+  test('serves registry BGM while ignoring legacy tool config', async () => {
     const registry = worldRegistryResponseSchema.parse(await (await fetch(`${endpoint}/api/world`)).json());
     const [lobby] = registry.maps;
     assert.equal(lobby.bgmUrl, '/api/maps/lobby/bgm');
@@ -280,19 +314,13 @@ describe('BGM and jukebox through the backend', { timeout: 30_000 }, () => {
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type') ?? '', /^audio\//);
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
-    assert.equal(await response.text(), 'RIFF\x04\x00\x00\x00WAVE');
     for (const map of ['studio', 'unknown']) {
       assert.equal((await fetch(`${endpoint}/api/maps/${map}/bgm`)).status, 404);
-    }
-    for (const track of tracks) {
-      const asset = await fetch(`${endpoint}/api/plugins/jukebox/assets/${track.file}`);
-      assert.equal(asset.status, 200);
-      assert.equal(await asset.text(), track.id);
     }
     assert.equal((await fetch(`${endpoint}/api/tools`)).status, 404);
   });
 
-  test('plays, pauses and loops tracks, delivers events beyond the zone, and restores state after room recreation', async () => {
+  test('plays, switches mode, delivers lightweight map events, serves versioned audio, and resets idle after room recreation', async () => {
     const actor = await joinRoom('DJ');
     const listener = await joinRoom('Listener');
     const elsewhere = await joinRoom('Studio');
@@ -302,49 +330,82 @@ describe('BGM and jukebox through the backend', { timeout: 30_000 }, () => {
     place(actor, 96, 416);
     place(elsewhere, 704, 416);
     assert.equal((await elsewhere.request('portal', { zoneId: 'studio-door' })).ok, true);
-    const initialState = { trackId: 'first', playing: false, loop: false, updatedBy: '', updatedAt: 0 };
-    assert.deepEqual(await send(listener, 'mapState'), {
-      ok: true, mapId: 'lobby', data: { tracks, zones: [{ zoneId: 'public-deck', resourceId: 'public', state: initialState }] },
-    });
+
+    const mapStateRes = await send(listener, 'mapState');
+    assert.equal(mapStateRes.ok, true);
+    assert.equal(mapStateRes.mapId, 'lobby');
+    const mapData = mapStateRes.data as { zones: Array<{ zoneId: string; resourceId: string; state: JukeboxPlaybackState }> };
+    assert.equal('tracks' in (mapStateRes.data as Record<string, unknown>), false);
+    assert.equal(mapData.zones.length, 1);
+    assert.equal(mapData.zones[0]!.zoneId, 'public-deck');
+    assert.equal(mapData.zones[0]!.state.playing, false);
+    assert.equal(mapData.zones[0]!.state.trackCount, 2);
+
     const zoneId = 'public-deck';
     const opened = await send(actor, 'open', { zoneId });
+    assert.equal(opened.ok, true);
     assert.equal(opened.revision, 0);
-    assert.deepEqual(opened.data, { tracks, state: initialState });
+    const openData = opened.data as { state: JukeboxPlaybackState; page: JukeboxCatalogPage };
+    assert.equal(openData.page.total, 2);
+    assert.equal(openData.page.items.length, 2);
+    const [firstTrack, secondTrack] = openData.page.items;
+    assert.ok(firstTrack && secondTrack);
+
     assert.equal((await send(listener, 'open', { zoneId })).code, 'OUT_OF_ZONE');
     assert.equal((await send(actor, 'command', { zoneId, command: 'selectTrack', payload: { trackId: 'missing' } })).code, 'UNKNOWN_TRACK');
 
-    const actions = [
-      { command: 'selectTrack', playing: true, loop: false },
-      { command: 'pause', playing: false, loop: false },
-      { command: 'play', playing: true, loop: false },
-      { command: 'toggleLoop', playing: true, loop: true },
-    ];
-    for (const [index, { command, playing, loop }] of actions.entries()) {
-      const result = await send(actor, 'command', { zoneId, command, payload: { trackId: 'second' } });
-      assert.equal(result.ok, true, result.message);
-      assert.equal(result.revision, index + 1);
-      const { state } = result.data as { state: Record<string, unknown> };
-      const { updatedAt, ...playback } = state;
-      assert.ok(typeof updatedAt === 'number' && updatedAt > 0);
-      assert.deepEqual(playback, { trackId: 'second', playing, loop, updatedBy: 'DJ' });
-      await send(listener, 'mapState');
-      assert.deepEqual(listenerEvents.at(-1), {
-        pluginId: 'jukebox', mapId: 'lobby', resourceId: 'public', zoneId, event: 'jukebox:state',
-        revision: result.revision, payload: result.data,
-      });
-    }
-    assert.equal(listenerEvents.length, 4);
-    assert.deepEqual(actorEvents.map(event => event.revision), [1, 1, 2, 2, 3, 3, 4, 4]);
+    const selected = await send(actor, 'command', { zoneId, command: 'selectTrack', payload: { trackId: secondTrack.id } });
+    assert.equal(selected.ok, true, selected.message);
+    assert.equal(selected.revision, 1);
+    const selectedState = (selected.data as { state: JukeboxPlaybackState }).state;
+    assert.equal(selectedState.playing, true);
+    assert.equal(selectedState.track?.id, secondTrack.id);
+    assert.equal(selectedState.requestedBy, 'DJ');
+    assert.equal(selectedState.source, 'manual');
+    assert.ok(selectedState.playbackId);
+    assert.ok(selectedState.startedAt > 0);
+    assert.ok(selectedState.track?.url);
+
+    // Verify served jukebox world audio URL and Range support.
+    const audioRes = await fetch(endpoint + selectedState.track!.url);
+    assert.equal(audioRes.status, 200);
+    assert.match(audioRes.headers.get('content-type') ?? '', /^audio\//);
+    assert.equal(audioRes.headers.get('x-content-type-options'), 'nosniff');
+    const rangeRes = await fetch(endpoint + selectedState.track!.url, { headers: { Range: 'bytes=0-15' } });
+    assert.equal(rangeRes.status, 206);
+    assert.equal((await rangeRes.arrayBuffer()).byteLength, 16);
+
+    // Switch to loop mode preserving current track, then stop.
+    const looped = await send(actor, 'command', { zoneId, command: 'setMode', payload: { mode: 'loop' } });
+    assert.equal(looped.ok, true);
+    assert.equal(looped.revision, 2);
+    const loopedState = (looped.data as { state: JukeboxPlaybackState }).state;
+    assert.equal(loopedState.mode, 'loop');
+    assert.equal(loopedState.loop, true);
+    assert.equal(loopedState.track?.id, secondTrack.id);
+
+    const stopped = await send(actor, 'command', { zoneId, command: 'stop' });
+    assert.equal(stopped.ok, true);
+    assert.equal(stopped.revision, 3);
+    assert.equal((stopped.data as { state: JukeboxPlaybackState }).state.playing, false);
+
+    await send(listener, 'mapState');
+    assert.deepEqual(listenerEvents.map(event => event.revision), [1, 2, 3]);
+    assert.deepEqual(actorEvents.map(event => event.revision), [1, 2, 3]);
     assert.equal((await send(elsewhere, 'mapState')).mapId, 'studio');
     assert.deepEqual(elsewhereEvents, []);
 
-    const persisted = await send(actor, 'resync', { zoneId });
+    // In-memory state resets to idle when room is recreated.
+    await send(actor, 'command', { zoneId, command: 'selectTrack', payload: { trackId: firstTrack.id } });
     const oldId = actor.roomId;
     await localRoom(actor).disconnect();
     const restarted = await joinRoom('Restarted');
     assert.notEqual(restarted.roomId, oldId);
     place(restarted, 96, 416);
-    assert.deepEqual(await send(restarted, 'open', { zoneId }), persisted);
+    const reopened = await send(restarted, 'open', { zoneId });
+    assert.equal(reopened.ok, true);
+    assert.equal((reopened.data as { state: JukeboxPlaybackState }).state.playing, false);
+    assert.equal((reopened.data as { state: JukeboxPlaybackState }).state.track, null);
 
     await localRoom(restarted).disconnect();
   });
@@ -374,10 +435,10 @@ describe('BGM and jukebox through the backend', { timeout: 30_000 }, () => {
     const result = await send(actor, 'command', { zoneId: 'private-deck', command: 'play' });
     assert.equal(result.ok, true, result.message);
     await Promise.all([visibleZones(sameArea), visibleZones(outside), visibleZones(otherArea)]);
-    assert.deepEqual(eligible, [{
-      pluginId: 'jukebox', mapId: 'lobby', zoneId: 'private-deck', resourceId: 'private',
-      event: 'jukebox:state', revision: result.revision, payload: result.data,
-    }]);
+    assert.equal(eligible.length, 1);
+    assert.equal(eligible[0]!.resourceId, 'private');
+    assert.equal(eligible[0]!.event, 'jukebox:state');
+    assert.equal(eligible[0]!.revision, result.revision);
     assert.deepEqual(publicEvents, []);
     assert.deepEqual(otherEvents, []);
   });

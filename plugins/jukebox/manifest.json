@@ -8,5 +8,5 @@
   "zoneKinds": ["jukebox"],
   "server": true,
   "client": { "label": "点唱机", "load": "map", "style": true },
-  "description": "空间范围共享点唱机，播放服主自备音频并与地图 BGM 平滑淡让"
+  "description": "空间范围共享点唱机，播放服主自备曲库并与地图 BGM 平滑淡让"
 }
