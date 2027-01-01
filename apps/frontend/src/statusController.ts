@@ -82,7 +82,7 @@ export class StatusController {
       this.win.addEventListener('blur', this.handleWindowBlur, { signal });
       this.win.addEventListener('focus', this.handleWindowFocus, { signal });
       for (const eventName of ACTIVITY_EVENTS) {
-        this.win.addEventListener(eventName, this.handleActivity, { signal, passive: true });
+        this.win.addEventListener(eventName, this.handleActivity, { signal, passive: true, capture: true });
       }
     }
     if (this.doc) {

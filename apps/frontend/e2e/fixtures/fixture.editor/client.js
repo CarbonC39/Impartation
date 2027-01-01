@@ -39,7 +39,7 @@ export default {
       panel.append(editor, shortcuts, layout, menu);
       screen.append(panel);
 
-      const face = new FontFace('"fixture.editor-UI"', `url(${ctx.assetUrl('nested/ui.woff2')})`);
+      const face = new FontFace('fixture.editor-UI', `url(${ctx.assetUrl('nested/ui.woff2')})`);
       void face.load().then(() => {
         if (!windowSignal.aborted) {
           doc.fonts.add(face);

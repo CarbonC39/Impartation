@@ -374,12 +374,12 @@ export class MusicController {
 
   private applyMix(immediate: boolean): void {
     const effectiveMusic = this.audioMixer.effectiveMusicGain();
+    const duckWeight = Math.min(1, ...this.musicDucks.values());
     const bgmScale = this.bgmUrl ? this.bgmVolumeScale : 0;
     const fgWeight = this.foregroundUrl ? this.foregroundWeight : 0;
-    const { bgmGain, foregroundGain } = computeMusicMix(effectiveMusic, bgmScale, fgWeight);
+    const { bgmGain, foregroundGain } = computeMusicMix(effectiveMusic * duckWeight, bgmScale, fgWeight);
 
-    const duckWeight = Math.min(1, ...this.musicDucks.values());
-    this.bgmTargetGain = this.bgmUrl ? bgmGain * duckWeight : 0;
+    this.bgmTargetGain = this.bgmUrl ? bgmGain : 0;
     this.fgTargetGain = this.foregroundUrl ? foregroundGain : 0;
 
     if (immediate || this.rampMs <= 0 || !this.raf) {

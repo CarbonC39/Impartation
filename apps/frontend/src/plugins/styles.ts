@@ -31,6 +31,16 @@ export function mountPluginStyle(root: ShadowRoot, href: string | undefined, sig
     signal.addEventListener('abort', remove, { once: true });
     // An external sheet keeps the original URL as the base for plugin assets and lets
     // the browser coalesce concurrent requests and reuse the immutable response.
-    root.prepend(stylesheet);
+    // Insert after any direct host <style> elements so host @layer reset/layout stay before
+    // plugin @layer components rules in the ShadowRoot cascade.
+    let lastHostStyle: Element | undefined;
+    for (const child of root.children) {
+      if (child.tagName === 'STYLE') lastHostStyle = child;
+    }
+    if (lastHostStyle) {
+      lastHostStyle.after(stylesheet);
+    } else {
+      root.prepend(stylesheet);
+    }
   });
 }

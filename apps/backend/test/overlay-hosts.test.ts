@@ -13,6 +13,7 @@ import {
   isEditableTarget,
   type InputRouterDocument,
 } from '../../frontend/src/overlay/inputRouter.js';
+import { mountPluginStyle } from '../../frontend/src/plugins/styles.js';
 
 class FakeClassList {
   private readonly tokens = new Set<string>();
@@ -790,4 +791,78 @@ test('InputRouter enforces focus/IME/modal priority, interact precedence, and Es
   win.dispatchEvent(escAfterDispose);
   assert.equal(escAfterDispose.defaultPrevented, false);
   assert.equal(modalOpen, true);
+});
+
+test('mountPluginStyle inserts after direct host <style> elements and prepends when none exist', async () => {
+  type FakeNode = {
+    tagName: string;
+    rel?: string;
+    href?: string;
+    listeners: Map<string, Set<() => void>>;
+    addEventListener(type: string, fn: () => void): void;
+    remove(): void;
+    after(node: FakeNode): void;
+  };
+
+  function makeShadowRoot(initialTags: string[]) {
+    const children: FakeNode[] = [];
+    const makeNode = (tagName: string): FakeNode => {
+      const node: FakeNode = {
+        tagName,
+        listeners: new Map(),
+        addEventListener(type, fn) {
+          let set = this.listeners.get(type);
+          if (!set) {
+            set = new Set();
+            this.listeners.set(type, set);
+          }
+          set.add(fn);
+        },
+        remove() {
+          const idx = children.indexOf(node);
+          if (idx >= 0) children.splice(idx, 1);
+        },
+        after(other) {
+          const idx = children.indexOf(node);
+          if (idx >= 0) children.splice(idx + 1, 0, other);
+        },
+      };
+      return node;
+    };
+    for (const tag of initialTags) children.push(makeNode(tag));
+    const root = {
+      ownerDocument: {
+        createElement(tag: string) {
+          return makeNode(tag.toUpperCase());
+        },
+      },
+      children,
+      prepend(node: FakeNode) {
+        children.unshift(node);
+      },
+    };
+    return { root: root as unknown as ShadowRoot, children };
+  }
+
+  // ToolWindow ShadowRoot: host <style> elements stay before plugin <link> so @layer reset/layout precede @layer components.
+  const withHostStyle = makeShadowRoot(['STYLE', 'STYLE', 'DIV', 'DIV']);
+  const controller1 = new AbortController();
+  const loading1 = mountPluginStyle(withHostStyle.root, '/api/plugins/p/style.css?v=1', controller1.signal);
+  assert.deepEqual(withHostStyle.children.map(n => n.tagName), ['STYLE', 'STYLE', 'LINK', 'DIV', 'DIV']);
+  const link1 = withHostStyle.children[2]!;
+  for (const fn of link1.listeners.get('load') ?? []) fn();
+  await loading1;
+  controller1.abort();
+  assert.deepEqual(withHostStyle.children.map(n => n.tagName), ['STYLE', 'STYLE', 'DIV', 'DIV']);
+
+  // Standard plugin panel ShadowRoot without host <style>: prepends <link> before content.
+  const withoutHostStyle = makeShadowRoot(['DIV']);
+  const controller2 = new AbortController();
+  const loading2 = mountPluginStyle(withoutHostStyle.root, '/api/plugins/p/style.css?v=1', controller2.signal);
+  assert.deepEqual(withoutHostStyle.children.map(n => n.tagName), ['LINK', 'DIV']);
+  const link2 = withoutHostStyle.children[0]!;
+  for (const fn of link2.listeners.get('load') ?? []) fn();
+  await loading2;
+  controller2.abort();
+  assert.deepEqual(withoutHostStyle.children.map(n => n.tagName), ['DIV']);
 });

@@ -2734,6 +2734,8 @@ test('plugin v2 retries failed styles and isolates tool focus, assets and cleanu
     await expect(window.locator('.fixture-ui')).toHaveCSS('font-family', /fixture\.editor-UI/);
     await expect.poll(() => page.evaluate(() => document.fonts.load('16px "fixture.editor-UI"').then(faces => faces.length > 0))).toBe(true);
     await expect(window.locator('.fixture-ui')).toHaveCSS('background-image', new RegExp(`${assetPath}tiles[.]png`));
+    await expect(shortcuts).toHaveCSS('letter-spacing', '4px');
+    await expect(shortcuts).toHaveCSS('font-weight', '700');
 
     await shortcuts.click();
     await expect(popup).toBeVisible();

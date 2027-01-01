@@ -1,16 +1,19 @@
-button {
-  letter-spacing: 4px;
-}
+@layer components {
+  button {
+    letter-spacing: 4px;
+    font-weight: 700;
+  }
 
-.fixture-ui {
-  background-image: url('./assets/nested/tiles.png');
-  background-color: var(--ink);
-  font-family: 'fixture.editor-UI', sans-serif;
-}
+  .fixture-ui {
+    background-image: url('./assets/nested/tiles.png');
+    background-color: var(--ink);
+    font-family: 'fixture.editor-UI', sans-serif;
+  }
 
-.fixture-menu {
-  position: absolute;
-  top: 36px;
-  left: 36px;
-  background: var(--surface);
+  .fixture-menu {
+    position: absolute;
+    top: 36px;
+    left: 36px;
+    background: var(--surface);
+  }
 }

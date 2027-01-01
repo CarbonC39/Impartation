@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,9 +14,10 @@ import { Client, type Room } from '@colyseus/sdk';
 import '@colyseus/testing';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import {
-  pluginManifestResponseSchema, pluginManifestSchema, SPACE_REPLACED_CLOSE_CODE,
+  Player, pluginIdSchema, pluginManifestResponseSchema, pluginManifestSchema, SPACE_REPLACED_CLOSE_CODE,
   SpaceState,
   type PluginEventMessage, type PluginManifest, type PluginRequest, type PluginResponse, type PluginStageParticipant,
+  type RegisteredMap, type ServerPluginModule,
 } from '@impartation/shared';
 import { createTestMap, createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
 import { loadConfig } from '../src/config-schema.js';
@@ -24,9 +25,11 @@ import { openDatabase } from '../src/database.js';
 import { normalizeWebToolsConfig } from '../src/interactions/web/config.js';
 import {
   buildInteractionDefinitions, loadEnabledPlugins, scanPluginsStatic, DEFAULT_OFFICIAL_PLUGINS_DIR,
-  MAX_PLUGIN_ASSETS_PER_PLUGIN, MAX_PLUGIN_SCRIPT_BYTES, MAX_PLUGIN_STYLE_BYTES,
+  MAX_PLUGIN_ASSETS_PER_PLUGIN, MAX_PLUGIN_CLIENT_BYTES, MAX_PLUGIN_PACKAGE_BYTES, MAX_PLUGIN_SERVER_BYTES,
+  MAX_PLUGIN_STYLE_BYTES, MAX_TOTAL_PLUGINS_BYTES,
   readPluginConfig, type LoadedPlugin,
 } from '../src/plugins/loader.js';
+import type { SpaceClient } from '../src/interactions/context.js';
 import { PluginRoomHost } from '../src/plugins/room-host.js';
 import { preparePlugins } from '../src/plugins/world-validation.js';
 import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
@@ -61,6 +64,18 @@ test('enabled plugin configuration preserves order and validates IDs', () => {
   assert.deepEqual(loadConfig({ ENABLED_PLUGINS: ' second, ,first, second ' }).config.enabledPlugins, ['second', 'first']);
   assert.throws(() => loadConfig({ ENABLED_PLUGINS: 'poll,../other' }), /Invalid plugin ID/);
   assert.deepEqual(loadConfig({ ENABLED_PLUGINS: 'poll,io.example.poll' }).config.enabledPlugins, ['poll', 'io.example.poll']);
+
+  const maxSegment = `a${'b'.repeat(61)}c`;
+  assert.equal(maxSegment.length, 63);
+  for (const valid of ['a', 'a.b', 'web', 'club-poll', 'jukebox', 'fixture.editor', 'io.example.poll', maxSegment, `${maxSegment}.${maxSegment}`]) {
+    assert.equal(pluginIdSchema.safeParse(valid).success, true, `Expected valid plugin ID: ${valid}`);
+  }
+  for (const invalid of [
+    '', '1abc', '-abc', 'a-', 'a.-b', 'a.b-', 'a.--', 'a.1b', 'a..b', '.a', 'a.', 'A.b',
+    'a'.repeat(64), `ok.${'a'.repeat(64)}`, `${'a'.repeat(63)}.${'b'.repeat(63)}.c`,
+  ]) {
+    assert.equal(pluginIdSchema.safeParse(invalid).success, false, `Expected invalid plugin ID: ${invalid}`);
+  }
 });
 
 test('v2 manifests require attribution and validate optional public repository URLs', () => {
@@ -209,13 +224,68 @@ test('plugin scanning confines files, caps input, and ignores disabled plugins',
   writeFileSync(join(assets, 'extra.txt'), '');
   assert.throws(() => scanPluginsStatic(world, ['poll']), /exceed limit/);
   rmSync(assets, { recursive: true });
-  writeFileSync(join(plugin, 'server.js'), ' '.repeat(MAX_PLUGIN_SCRIPT_BYTES + 1));
+  writeFileSync(join(plugin, 'server.js'), '');
+  truncateSync(join(plugin, 'server.js'), MAX_PLUGIN_SERVER_BYTES + 1);
   assert.throws(() => scanPluginsStatic(world, ['poll']), /exceeds maximum allowed size/);
 
   writeFileSync(join(plugin, 'server.js'), 'export default { create: true };');
   await assert.rejects(loadEnabledPlugins(world, ['poll']), /requires a default object export with create/);
   writeFileSync(join(plugin, 'server.js'), 'export default { create() { return {}; }, validateZone: true };');
   await assert.rejects(loadEnabledPlugins(world, ['poll']), /validateZone/);
+});
+
+test('plugin scanning enforces client/style, per-package, and aggregate disk byte budgets', t => {
+  const world = scratch(t);
+
+  // Client entry allows up to 8 MiB (e.g., 3 MiB passes; 8 MiB + 1 fails).
+  const rich = writePlugin(world, 'rich', { server: false, client, zoneKinds: ['richZone'] });
+  const richClient = join(rich, 'client.js');
+  const richStyle = join(rich, 'style.css');
+  writeFileSync(richClient, '');
+  truncateSync(richClient, 3 * 1024 * 1024);
+  writeFileSync(richStyle, ':host {}');
+  assert.equal(scanPluginsStatic(world, ['rich']).length, 1);
+
+  truncateSync(richClient, MAX_PLUGIN_CLIENT_BYTES + 1);
+  assert.throws(() => scanPluginsStatic(world, ['rich']), /client entry.*exceeds maximum allowed size/);
+  truncateSync(richClient, 1024);
+
+  truncateSync(richStyle, MAX_PLUGIN_STYLE_BYTES + 1);
+  assert.throws(() => scanPluginsStatic(world, ['rich']), /stylesheet.*exceeds maximum allowed size/);
+  truncateSync(richStyle, 1024);
+
+  // Per-package budget (32 MiB) counts manifest + client + server + style + assets via stat sizes.
+  const richAssets = join(rich, 'assets');
+  mkdirSync(richAssets, { recursive: true });
+  const halfA = join(richAssets, 'part-a.bin.txt');
+  const halfB = join(richAssets, 'part-b.bin.txt');
+  writeFileSync(halfA, '');
+  writeFileSync(halfB, '');
+  const overHalfPackage = Math.floor(MAX_PLUGIN_PACKAGE_BYTES / 2) + 1024;
+  truncateSync(halfA, overHalfPackage);
+  truncateSync(halfB, overHalfPackage);
+  assert.throws(() => scanPluginsStatic(world, ['rich']), /package exceeds maximum allowed size/);
+  rmSync(richAssets, { recursive: true, force: true });
+
+  // Aggregate enabled plugins disk budget (128 MiB): 4 x 26 MiB passes, 5 x 26 MiB fails.
+  const chunkSize = 26 * 1024 * 1024;
+  assert.ok(chunkSize < MAX_PLUGIN_PACKAGE_BYTES);
+  assert.ok(chunkSize * 4 < MAX_TOTAL_PLUGINS_BYTES);
+  assert.ok(chunkSize * 5 > MAX_TOTAL_PLUGINS_BYTES);
+  const packIds: string[] = [];
+  for (let i = 1; i <= 5; i++) {
+    const id = `pack-${i}`;
+    packIds.push(id);
+    const dir = writePlugin(world, id, { server: false, client: { label: `Pack ${i}`, load: 'interaction', style: false }, zoneKinds: [`packZone${i}`] });
+    writeFileSync(join(dir, 'client.js'), 'export default { mount() {} };');
+    const assetsDir = join(dir, 'assets');
+    mkdirSync(assetsDir, { recursive: true });
+    const blob = join(assetsDir, 'data.txt');
+    writeFileSync(blob, '');
+    truncateSync(blob, chunkSize);
+  }
+  assert.equal(scanPluginsStatic(world, packIds.slice(0, 4)).length, 4);
+  assert.throws(() => scanPluginsStatic(world, packIds), /Enabled plugins exceed total maximum allowed size/);
 });
 
 test('pure client plugins ignore local config and require only their declared artifacts', async t => {
@@ -275,6 +345,228 @@ test('room disposal clears tracked timers and continues after a plugin disposal 
   assert.equal(scheduled.size, 0);
   assert.deepEqual(aborted, ['first', 'second']);
   assert.deepEqual(disposed, ['first', 'second']);
+});
+
+test('PluginRoomHost enforces per-plugin 32-timer cap and 100ms minimum setInterval period', t => {
+  const database = openDatabase(':memory:');
+  t.after(() => database.close());
+  type Entry = { kind: 'setTimeout' | 'setInterval'; fn: () => void; ms: number; cleared: boolean };
+  const entries: Entry[] = [];
+  const clock = {
+    setTimeout(fn: () => void, ms: number) {
+      const entry: Entry = { kind: 'setTimeout', fn, ms, cleared: false };
+      entries.push(entry);
+      return { clear() { entry.cleared = true; } };
+    },
+    setInterval(fn: () => void, ms: number) {
+      const entry: Entry = { kind: 'setInterval', fn, ms, cleared: false };
+      entries.push(entry);
+      return { clear() { entry.cleared = true; } };
+    },
+  };
+
+  let initA!: Parameters<ServerPluginModule['create']>[0];
+  let initB!: Parameters<ServerPluginModule['create']>[0];
+  const makeLoaded = (id: string, capture: (ctx: Parameters<ServerPluginModule['create']>[0]) => void): LoadedPlugin => {
+    const descriptor = { id, name: id, apiVersion: 2 as const, author: 'Tester', version: '1', zoneKinds: [id], server: true };
+    return {
+      descriptor,
+      manifest: { ...descriptor },
+      assets: new Map(),
+      config: {},
+      server: {
+        create(ctx) {
+          capture(ctx);
+          return {};
+        },
+      },
+    };
+  };
+  const plugins = new Map<string, LoadedPlugin>([
+    ['alpha', makeLoaded('alpha', ctx => { initA = ctx; })],
+    ['beta', makeLoaded('beta', ctx => { initB = ctx; })],
+  ]);
+  const host = new PluginRoomHost({
+    spaceId: 'main',
+    maps: new Map(),
+    state: new SpaceState(),
+    database,
+    clock,
+    plugins: { plugins, zoneKindToPlugin: new Map(), manifestResponse: { plugins: [] } },
+    authorize: async () => undefined,
+    getClient: () => undefined,
+    getConnectionGeneration: () => 0,
+  });
+  host.initialize();
+
+  // Minimum setInterval period is 100 ms.
+  for (const invalidMs of [99, 50, 0, -10, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => initA.setInterval(() => {}, invalidMs), /setInterval period must be at least 100ms/);
+  }
+  const intervalHandle = initA.setInterval(() => {}, 100);
+  const handles = [intervalHandle];
+  for (let i = 1; i < 32; i++) {
+    handles.push(initA.setTimeout(() => {}, 1000));
+  }
+  // 33rd active timer for alpha throws, while beta still has its own independent 32-timer quota.
+  assert.throws(() => initA.setTimeout(() => {}, 1000), /exceeded active timer limit \(32\)/);
+  const betaHandle = initB.setTimeout(() => {}, 1000);
+  betaHandle.clear();
+
+  // Clearing a timer releases its slot.
+  intervalHandle.clear();
+  const replacement = initA.setTimeout(() => {}, 500);
+  assert.throws(() => initA.setTimeout(() => {}, 500), /exceeded active timer limit \(32\)/);
+
+  // Firing a setTimeout releases its slot immediately (even before callback finishes).
+  const firedEntry = entries.find(e => e.kind === 'setTimeout' && !e.cleared)!;
+  firedEntry.fn();
+  const afterFire = initA.setTimeout(() => {}, 500);
+  assert.throws(() => initA.setTimeout(() => {}, 500), /exceeded active timer limit \(32\)/);
+  replacement.clear();
+  afterFire.clear();
+
+  host.dispose();
+  assert.equal(entries.every(e => e.cleared || e === firedEntry), true);
+});
+
+test('PluginRoomHost enforces non-close rate/in-flight limits, close exemption, and 64 KiB response cap', async t => {
+  const database = openDatabase(':memory:');
+  t.after(() => database.close());
+  database.prepare("INSERT INTO profiles (user_id, name, role, updated_at) VALUES ('u1', 'Alice', 'member', 0)").run();
+
+  const state = new SpaceState();
+  const player = new Player();
+  player.userId = 'u1';
+  player.name = 'Alice';
+  player.role = 'member';
+  player.mapId = 'lobby';
+  player.x = 50;
+  player.y = 50;
+  player.connected = true;
+  state.players.set('s1', player);
+
+  const map: RegisteredMap = {
+    id: 'lobby',
+    url: '/api/maps/lobby',
+    defaultSpawn: 'default',
+    world: {
+      width: 320,
+      height: 320,
+      tileSize: 16,
+      spawns: { default: { x: 50, y: 50 } },
+      collisions: [],
+      zones: [{ id: 'z1', kind: 'demo', resourceId: 'res1', x: 0, y: 0, width: 100, height: 100, properties: {} }],
+      actions: [],
+      selectors: [],
+      variantTargets: [],
+    },
+  };
+
+  let mode: 'ok' | 'hold' | 'oversized' = 'ok';
+  const waiters: Array<() => void> = [];
+  let closeCalls = 0;
+
+  const descriptor = { id: 'demo', name: 'Demo', apiVersion: 2 as const, author: 'Tester', version: '1', zoneKinds: ['demo'], server: true };
+  const loaded: LoadedPlugin = {
+    descriptor,
+    manifest: { ...descriptor },
+    assets: new Map(),
+    config: {},
+    server: {
+      create() {
+        const waitIfHolding = () => mode === 'hold' ? new Promise<void>(resolve => waiters.push(resolve)) : Promise.resolve();
+        const dataFor = () => mode === 'oversized' ? 'x'.repeat(65_536) : { ok: true };
+        return {
+          async onMapState() {
+            await waitIfHolding();
+            return dataFor();
+          },
+          async onOpen() {
+            await waitIfHolding();
+            return { revision: 1, data: dataFor() };
+          },
+          async onResync() {
+            await waitIfHolding();
+            return { revision: 1, data: dataFor() };
+          },
+          async onCommand() {
+            await waitIfHolding();
+            return { ok: true, revision: 2, data: dataFor() };
+          },
+          onClose() {
+            closeCalls++;
+          },
+        };
+      },
+    },
+  };
+
+  const client = { sessionId: 's1', send() {} } as unknown as SpaceClient;
+  const host = new PluginRoomHost({
+    spaceId: 'main',
+    maps: new Map([['lobby', map]]),
+    state,
+    database,
+    clock: { setTimeout: () => ({ clear() {} }), setInterval: () => ({ clear() {} }) },
+    plugins: {
+      plugins: new Map([['demo', loaded]]),
+      zoneKindToPlugin: new Map([['demo', loaded]]),
+      manifestResponse: { plugins: [descriptor] },
+    },
+    authorize: async () => ({ id: 'u1', username: 'alice', name: 'Alice', role: 'member' as const, avatar: 'mint', appearance: {} } as unknown as ReturnType<typeof import('../src/identity.js').activeProfile>),
+    getClient: id => (id === 's1' ? client : undefined),
+    getConnectionGeneration: () => 1,
+  });
+  host.initialize();
+  t.after(() => host.dispose());
+
+  // 1. 64 KiB serialized response cap applies to open, resync, command, and mapState.
+  mode = 'oversized';
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', op: 'mapState' })).code, 'PAYLOAD_TOO_LARGE');
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'open' })).code, 'PAYLOAD_TOO_LARGE');
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'resync' })).code, 'PAYLOAD_TOO_LARGE');
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'command', command: 'big' })).code, 'PAYLOAD_TOO_LARGE');
+
+  // Reset per-connection window for clean rate-limit & in-flight assertions.
+  host.releasePlayer('s1');
+  closeCalls = 0;
+
+  // 2. Max 4 in-flight requests across non-close ops; 5th returns RATE_LIMITED; close ALWAYS bypasses.
+  mode = 'ok';
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'open' })).ok, true);
+  mode = 'hold';
+  const inflight = [
+    host.handleRequest(client, { pluginId: 'demo', op: 'mapState' }),
+    host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'resync' }),
+    host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'open' }),
+    host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'command', command: 'act' }),
+  ];
+  // Wait a microtask tick so all 4 enter authorize/handler.
+  await Promise.resolve();
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', op: 'mapState' })).code, 'RATE_LIMITED');
+  // close bypasses the 4 in-flight cap and closes the active subscription immediately.
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'close' })).ok, true);
+  assert.equal(closeCalls, 1);
+  while (waiters.length) waiters.shift()!();
+  await Promise.all(inflight);
+
+  // 3. Per-connection 10 requests/sec cap across non-close ops (open/resync/mapState); close ALWAYS bypasses.
+  host.releasePlayer('s1');
+  mode = 'ok';
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'open' })).ok, true);
+  for (let i = 0; i < 9; i++) {
+    const op = i % 2 === 0 ? 'mapState' : 'resync';
+    const req = op === 'mapState' ? { pluginId: 'demo', op } : { pluginId: 'demo', zoneId: 'z1', op };
+    assert.equal((await host.handleRequest(client, req)).ok, true, `Request ${i + 2} should succeed`);
+  }
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', op: 'mapState' })).code, 'RATE_LIMITED');
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'resync' })).code, 'RATE_LIMITED');
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'open' })).code, 'RATE_LIMITED');
+  // Even after exhausting the 10 req/s cap, close succeeds and triggers onClose.
+  const closeBefore = closeCalls;
+  assert.equal((await host.handleRequest(client, { pluginId: 'demo', zoneId: 'z1', op: 'close' })).ok, true);
+  assert.equal(closeCalls, closeBefore + 1);
 });
 
 test('server boot evaluates enabled plugins and validates the world before opening the database', t => {

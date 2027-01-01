@@ -8,7 +8,7 @@ export const CORE_RESERVED_ZONE_KINDS = [
   'board', 'pomodoro', 'Portal', 'wardrobe', 'privateArea', 'privateAreaControl', 'attachment', 'action', 'variantSelector',
 ] as const;
 
-export const pluginIdSchema = z.string().max(128).regex(/^[a-z][a-z0-9-]*(?:[.][a-z0-9-]+)*$/);
+export const pluginIdSchema = z.string().max(128).regex(/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?:[.][a-z](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/);
 export const pluginZoneKindSchema = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
 const pluginRepositorySchema = z.url({ protocol: /^https$/ }).max(2048).refine(value => {
   const url = URL.parse(value);
@@ -212,7 +212,7 @@ export interface ClientPluginModalControls {
 }
 
 export interface ClientPluginEntryDescriptor {
-  label: string;
+  label?: string;
   icon?: string;
   title?: string;
   size?: ClientPluginModalSize;

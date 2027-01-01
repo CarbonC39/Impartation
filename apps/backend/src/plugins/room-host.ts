@@ -44,10 +44,16 @@ type RevisionScope = { spaceId: string; pluginId: string; resourceId: string };
 
 const COMMAND_TTL_MS = 60_000;
 const MAX_CACHED_COMMANDS = 64;
+const REQUESTS_PER_SECOND = 10;
+const MAX_IN_FLIGHT_REQUESTS = 4;
 const COMMANDS_PER_SECOND = 5;
+const MAX_PLUGIN_RESPONSE_BYTES = 65_536;
+const MAX_TIMERS_PER_PLUGIN = 32;
+const MIN_INTERVAL_MS = 100;
 const fail = (code: string, message: string): PluginResponse => ({ ok: false, code, message });
 const staleContext = () => fail('STALE_CONTEXT', '状态已变更，请重试');
 const rateLimited = () => fail('RATE_LIMITED', '操作过快，请稍后重试');
+const responseTooLarge = () => fail('PAYLOAD_TOO_LARGE', '响应体积超过 64 KiB 限制');
 const staleWrite = () => new PluginKvError('STALE_WRITE', '操作已过期：角色已离开区域或连接状态已变化');
 const wrongResource = () => new PluginKvError('INVALID_KEY', '资源不在当前操作范围内');
 
@@ -58,6 +64,10 @@ function jsonWithinLimit(value: unknown, maxBytes: number): boolean {
   } catch {
     return false;
   }
+}
+
+function enforceResponseSize(response: PluginResponse): PluginResponse {
+  return jsonWithinLimit(response, MAX_PLUGIN_RESPONSE_BYTES) ? response : responseTooLarge();
 }
 
 function safelyRun(callback: () => void | Promise<void>) {
@@ -71,11 +81,13 @@ function safelyRun(callback: () => void | Promise<void>) {
 export class PluginRoomHost {
   private readonly instances = new Map<string, ServerPluginInstance>();
   private readonly instanceControllers = new Map<string, AbortController>();
-  private readonly timers = new Set<PluginTimerHandle>();
+  private readonly timers = new Map<string, Set<PluginTimerHandle>>();
   private readonly subscriptions = new Map<string, Map<string, Subscription>>();
   private readonly revisions = new Map<string, number>();
   private readonly commands = new Map<string, Map<string, CachedCommand>>();
   private readonly commandTimes = new Map<string, number[]>();
+  private readonly requestTimes = new Map<string, number[]>();
+  private readonly inFlightRequests = new Map<string, Set<symbol>>();
   private readonly readRevision;
   private readonly saveRevision;
   private readonly readRole;
@@ -110,8 +122,8 @@ export class PluginRoomHost {
         } });
         this.instances.set(pluginId, plugin.server.create({
           spaceId, pluginId, kv, config: plugin.config, signal: controller.signal,
-          setTimeout: (fn, ms) => this.addTimer('setTimeout', fn, ms),
-          setInterval: (fn, ms) => this.addTimer('setInterval', fn, ms),
+          setTimeout: (fn, ms) => this.addTimer(pluginId, 'setTimeout', fn, ms),
+          setInterval: (fn, ms) => this.addTimer(pluginId, 'setInterval', fn, ms),
         }));
       }
     } catch (error) {
@@ -120,15 +132,45 @@ export class PluginRoomHost {
     }
   }
 
-  private addTimer(kind: 'setTimeout' | 'setInterval', callback: () => void, ms: number): PluginTimerHandle {
-    if (this.disposed) return { clear() {} };
-    const timer = this.options.clock[kind](() => {
-      if (this.disposed) return;
-      if (kind === 'setTimeout') this.timers.delete(handle);
-      safelyRun(callback);
-    }, ms);
-    const handle = { clear: () => { this.timers.delete(handle); timer.clear(); } };
-    this.timers.add(handle);
+  private addTimer(pluginId: string, kind: 'setTimeout' | 'setInterval', callback: () => void, ms: number): PluginTimerHandle {
+    if (this.disposed || this.instanceControllers.get(pluginId)?.signal.aborted) return { clear() {} };
+    if (kind === 'setInterval' && (!Number.isFinite(ms) || ms < MIN_INTERVAL_MS)) {
+      throw new Error(`Plugin "${pluginId}" setInterval period must be at least ${MIN_INTERVAL_MS}ms`);
+    }
+    let pluginTimers = this.timers.get(pluginId);
+    if (!pluginTimers) {
+      pluginTimers = new Set<PluginTimerHandle>();
+      this.timers.set(pluginId, pluginTimers);
+    }
+    if (pluginTimers.size >= MAX_TIMERS_PER_PLUGIN) {
+      throw new Error(`Plugin "${pluginId}" exceeded active timer limit (${MAX_TIMERS_PER_PLUGIN})`);
+    }
+    let cleared = false;
+    let fired = false;
+    let timer: PluginTimerHandle | undefined;
+    const handle: PluginTimerHandle = {
+      clear: () => {
+        if (cleared) return;
+        cleared = true;
+        pluginTimers.delete(handle);
+        timer?.clear();
+      },
+    };
+    pluginTimers.add(handle);
+    try {
+      timer = this.options.clock[kind](() => {
+        if (this.disposed || cleared) return;
+        if (kind === 'setTimeout') {
+          fired = true;
+          pluginTimers.delete(handle);
+        }
+        safelyRun(callback);
+      }, ms);
+    } catch (error) {
+      pluginTimers.delete(handle);
+      throw error;
+    }
+    if (fired) pluginTimers.delete(handle);
     return handle;
   }
 
@@ -179,6 +221,8 @@ export class PluginRoomHost {
     for (const key of this.subscriptions.get(sessionId)?.keys() ?? []) this.closeSubscription(sessionId, key);
     this.commands.delete(sessionId);
     this.commandTimes.delete(sessionId);
+    this.requestTimes.delete(sessionId);
+    this.inFlightRequests.delete(sessionId);
   }
 
   dispose() {
@@ -186,12 +230,17 @@ export class PluginRoomHost {
     this.disposed = true;
     for (const sessionId of this.subscriptions.keys()) this.releasePlayer(sessionId);
     for (const controller of this.instanceControllers.values()) controller.abort();
-    for (const timer of this.timers) safelyRun(() => timer.clear());
+    for (const pluginTimers of this.timers.values()) {
+      for (const timer of [...pluginTimers]) safelyRun(() => timer.clear());
+    }
+    this.timers.clear();
     for (const instance of this.instances.values()) safelyRun(() => instance.dispose?.());
     this.instances.clear();
     this.instanceControllers.clear();
     this.commands.clear();
     this.commandTimes.clear();
+    this.requestTimes.clear();
+    this.inFlightRequests.clear();
     this.revisions.clear();
   }
 
@@ -246,10 +295,45 @@ export class PluginRoomHost {
 
     const req = parsed.data;
     const { sessionId } = client;
-    const { authorize, getConnectionGeneration, maps, plugins, state } = this.options;
+    const { plugins } = this.options;
     const plugin = plugins.plugins.get(req.pluginId);
     const instance = this.instances.get(req.pluginId);
     if (!plugin?.server || !instance) return fail('UNKNOWN_PLUGIN', '插件未启用或不支持服务端请求');
+
+    if (req.op === 'close') {
+      return this.executeRequest(client, req, plugin, instance);
+    }
+
+    let inFlight = this.inFlightRequests.get(sessionId);
+    if (inFlight && inFlight.size >= MAX_IN_FLIGHT_REQUESTS) return rateLimited();
+    const now = performance.now();
+    const recent = (this.requestTimes.get(sessionId) ?? []).filter(time => now - time < 1000);
+    if (recent.length >= REQUESTS_PER_SECOND) return rateLimited();
+    this.requestTimes.set(sessionId, [...recent, now]);
+    if (!inFlight) {
+      inFlight = new Set<symbol>();
+      this.inFlightRequests.set(sessionId, inFlight);
+    }
+    const token = Symbol();
+    inFlight.add(token);
+    try {
+      return await this.executeRequest(client, req, plugin, instance);
+    } finally {
+      inFlight.delete(token);
+      if (inFlight.size === 0 && this.inFlightRequests.get(sessionId) === inFlight) {
+        this.inFlightRequests.delete(sessionId);
+      }
+    }
+  }
+
+  private async executeRequest(
+    client: SpaceClient,
+    req: PluginRequest,
+    plugin: NonNullable<ReturnType<LoadedPluginRegistry['plugins']['get']>>,
+    instance: ServerPluginInstance,
+  ): Promise<PluginResponse> {
+    const { sessionId } = client;
+    const { authorize, getConnectionGeneration, maps, state } = this.options;
 
     const expectedGen = getConnectionGeneration(sessionId);
     const profile = await authorize(client).catch(() => undefined);
@@ -285,7 +369,7 @@ export class PluginRoomHost {
           actor: { sessionId, userId: profile.id, name: profile.name, role, mapId, privateAreaId },
         });
         if (!isStillValid()) return staleContext();
-        return { ok: true, mapId, data };
+        return enforceResponseSize({ ok: true, mapId, data });
       } catch (error) {
         return error instanceof PluginKvError
           ? fail(error.code, error.message)
@@ -386,7 +470,7 @@ export class PluginRoomHost {
         if (req.op === 'command') {
           const result = await instance.onCommand?.(context, req.command!, req.payload, req.operationId);
           if (!isStillValidSync()) return staleContext();
-          return { ...(result ?? fail('UNSUPPORTED_COMMAND', '插件不支持此操作')), ...metadata };
+          return enforceResponseSize({ ...(result ?? fail('UNSUPPORTED_COMMAND', '插件不支持此操作')), ...metadata });
         }
         const snapshot = req.op === 'resync'
           ? await (instance.onResync ?? instance.onOpen)?.call(instance, context, req.sinceRevision)
@@ -396,7 +480,9 @@ export class PluginRoomHost {
           return staleContext();
         }
         const { revision, data } = snapshot ?? { revision: this.revision(req.pluginId, zone.resourceId), data: null };
-        return { ok: true, ...metadata, revision, data };
+        const response = enforceResponseSize({ ok: true, ...metadata, revision, data });
+        if (!response.ok) closeCurrentSubscription();
+        return response;
       } catch (error) {
         if (req.op !== 'command') closeCurrentSubscription();
         return error instanceof PluginKvError

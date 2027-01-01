@@ -624,4 +624,63 @@ describe('StatusController', () => {
     timers.advance(300_000);
     assert.equal(changes.length, changesAfterDispose);
   });
+
+  test('registers activity listeners in capture phase so typing inside ToolWindow still resets idle timer', () => {
+    const timers = new FakeTimers();
+    const doc = new FakeStatusDocument();
+    const recordedOptions = new Map<string, AddEventListenerOptions | undefined>();
+    const captureListeners = new Map<string, Set<(event: Event) => void>>();
+    const bubbleListeners = new Map<string, Set<(event: Event) => void>>();
+
+    const win = {
+      addEventListener(type: string, listener: (event: Event) => void, options?: AddEventListenerOptions) {
+        recordedOptions.set(type, options);
+        const bucket = options?.capture ? captureListeners : bubbleListeners;
+        let set = bucket.get(type);
+        if (!set) {
+          set = new Set();
+          bucket.set(type, set);
+        }
+        set.add(listener);
+        options?.signal?.addEventListener('abort', () => set.delete(listener), { once: true });
+      },
+      // Simulate a ToolWindow shadow host stopping bubble propagation after the capture phase.
+      dispatchThroughToolHost(type: string) {
+        const event = new Event(type, { bubbles: true });
+        for (const listener of [...(captureListeners.get(type) ?? [])]) listener(event);
+        event.stopPropagation();
+        if (!event.cancelBubble) {
+          for (const listener of [...(bubbleListeners.get(type) ?? [])]) listener(event);
+        }
+      },
+    };
+
+    const controller = new StatusController({
+      idleMs: 1000,
+      targetWindow: win,
+      targetDocument: doc,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+    });
+
+    for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const) {
+      assert.equal(recordedOptions.get(type)?.capture, true, `${type} listener must use capture phase`);
+      assert.equal(recordedOptions.get(type)?.passive, true, `${type} listener must be passive`);
+    }
+
+    timers.advance(800);
+    assert.equal(controller.isAway(), false);
+    // Keydown inside ToolWindow stops propagation on the bubble phase, but capture listener resets idle timer.
+    win.dispatchThroughToolHost('keydown');
+    timers.advance(800);
+    assert.equal(controller.isAway(), false);
+    timers.advance(200);
+    assert.equal(controller.isAway(), true);
+
+    // Subsequent keydown in ToolWindow clears idle away immediately.
+    win.dispatchThroughToolHost('keydown');
+    assert.equal(controller.isAway(), false);
+
+    controller.dispose();
+  });
 });

@@ -28,7 +28,7 @@
 | 字段 | 约束 | 说明 |
 | --- | --- | --- |
 | `apiVersion` | 字面量 `2` | 必填 |
-| `id` | `^[a-z][a-z0-9-]*(?:[.][a-z0-9-]+)*$`，长 ≤ 128 | 必填，须与目录名一致；推荐反向域名或作者前缀，宿主不强制段数或归属校验 |
+| `id` | `^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?:[.][a-z](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`，总长 ≤ 128，每段 1–63 字符 | 必填，须与目录名一致；每段以小写字母开头且不以连字符结尾；推荐反向域名或作者前缀，宿主不强制段数或归属校验 |
 | `author` | trim 后 1–80 字符 | 必填，公开署名（纯文本，不作为信任证明） |
 | `repository` | HTTPS URL，长 ≤ 2048，禁凭据、`?`、`#` | 可选，公开仓库地址（宿主不主动请求） |
 | `name` | trim 后 1–64 字符 | 必填 |
@@ -44,9 +44,12 @@
 
 | 项 | 限制 |
 | --- | --- |
-| `client.js` / `server.js` | 各 ≤ 2 MiB，拒绝符号链接与越界路径 |
-| `style.css` | ≤ 256 KiB |
+| `client.js` | ≤ 8 MiB，拒绝符号链接与越界路径 |
+| `server.js` | ≤ 2 MiB，拒绝符号链接与越界路径 |
+| `style.css` | ≤ 512 KiB |
 | `manifest.json` / `config.json` | 各 ≤ 64 KiB |
+| 单插件总包体积 | ≤ 32 MiB（含 `manifest.json`、`client.js`、`server.js`、`style.css` 与 `assets/`） |
+| 全部已启用插件总体积 | ≤ 128 MiB |
 | `assets/` 文件数 | 单插件 ≤ 200 个 |
 | `assets/` 允许扩展名 | `.png` `.jpg` `.jpeg` `.webp` `.gif` `.avif` `.json` `.txt` `.mp3` `.ogg` `.wav` `.m4a` `.webm` `.woff2` |
 
@@ -70,7 +73,7 @@
 ## 样式加载与静态校验
 
 - **客户端加载**：宿主直接用清单中的 `label` 注册互动提示。`load: 'interaction'` 的入口在首次激活时加载，`load: 'map'` 的入口在进入含匹配区域的地图时加载。并发请求共享模块加载结果，加载失败后可重试。离开后中止挂载，已加载的 ESM 模块可由浏览器缓存。
-- **样式加载**：`apps/frontend/src/plugins/styles.ts` 的 `mountPluginStyle(root, href, signal)` 在 `ShadowRoot` 内插入原生 `<link rel="stylesheet" href="...">`（`root.prepend(stylesheet)`），在 `signal` 中止或加载失败时移除。CSS 中的相对路径（如 `./assets/...`）由浏览器直接按 `style.css` 的实际 URL 解析，不做内联 CSS 扫描或改写。Shadow DOM 用于隔离样式影响，不隔离脚本。
+- **样式加载**：`apps/frontend/src/plugins/styles.ts` 的 `mountPluginStyle(root, href, signal)` 在 `ShadowRoot` 内插入原生 `<link rel="stylesheet" href="...">`（若存在宿主直接子级 `<style>`，插入到最后一个直接子级 `<style>` 之后，否则 `root.prepend(stylesheet)`，以保持宿主 `@layer reset`/`@layer layout` 在插件 `@layer components` 之前），在 `signal` 中止或加载失败时移除。CSS 中的相对路径（如 `./assets/...`）由浏览器直接按 `style.css` 的实际 URL 解析，不做内联 CSS 扫描或改写。Shadow DOM 用于隔离样式影响，不隔离脚本。
 - **静态校验 CLI**：`validate:world` 复用纯数据扫描校验函数（清单、声明文件、大小与数量上限、保留类型、重复 ID / `zoneKind`、私密区资源域冲突，以及 `web` 配置和跨源 `allowSameOrigin` 规则），**不执行插件代码，不调用 `prepare` 或 `validateZone`**。
 
 ## 通信协议与配额
@@ -80,8 +83,9 @@
 | 消息 / 机制 | 限制 / 字段 |
 | --- | --- |
 | `plugin:request` | ≤ 2 KiB；字段：`pluginId`、`zoneId?`、`op`（`'open' \| 'command' \| 'close' \| 'resync' \| 'mapState'`）、`command?`、`operationId?`、`payload?`、`sinceRevision?` |
-| `PluginResponse` | `{ ok, message?, code?, mapId?, zoneId?, resourceId?, revision?, data? }` |
+| `PluginResponse` | ≤ 64 KiB（`open`、`resync`、`command`、`mapState` 序列化后超限时返回 `PAYLOAD_TOO_LARGE`）；字段：`{ ok, message?, code?, mapId?, zoneId?, resourceId?, revision?, data? }` |
 | `plugin:event` | ≤ 16 KiB；字段：`pluginId`、`mapId`、`zoneId`、`resourceId`、`revision`、`event`、`payload` |
+| 请求限流与并发 | 非 `close` 操作（`open`、`resync`、`mapState`、`command`）每连接每秒最多 10 次请求且最多 4 个并发在途请求（超限返回 `RATE_LIMITED`）；`close` 始终豁免限流与并发限制 |
 | 命令限流与幂等 | 每连接每秒最多 5 次命令；带 `operationId` 的命令按会话/作用域缓存 60 秒（最多 64 条） |
 
 `op: 'mapState'` 不要求 `zoneId`，其 `kv` 为只读且仅限当前玩家可见的同地图区域资源。其余操作要求 `zoneId`，除 `close` 外服务端校验玩家当前处于对应区域及私密区。
@@ -114,7 +118,7 @@ export interface ServerPluginModule {
 | 类型 / 成员 | 契约 |
 | --- | --- |
 | `ServerPluginPrepareInput` | 只读 `{ config, hostOrigin, references }`；每次启动执行一次，返回普通对象作为规范化配置传入 `create`。失败仅报告插件 ID 与字段名（可通过错误对象的 `field` 属性提供），不输出配置值 |
-| `ServerPluginInitContext` | `{ spaceId, pluginId, signal, kv, config, setTimeout, setInterval }`；`signal` 在 Space 实例销毁时中止，定时器由宿主统一回收 |
+| `ServerPluginInitContext` | `{ spaceId, pluginId, signal, kv, config, setTimeout, setInterval }`；`signal` 在 Space 实例销毁时中止，定时器由宿主统一回收；单插件每 Space 最多 32 个活跃定时器，`setInterval` 最小周期 100 ms（越限抛错，触发/清理/销毁后回收槽位） |
 | `ServerPluginInstance.onMapState?(ctx)` | 响应 `mapState`；`ctx` 含 `spaceId`、`pluginId`、`actor`、`mapId`、`zones`、只读 `kv` |
 | `ServerPluginInstance.onOpen?(ctx)` | 返回 `{ revision, data }` |
 | `ServerPluginInstance.onResync?(ctx, sinceRevision?)` | 返回 `{ revision, data }`；未实现时回退到 `onOpen` |
@@ -139,12 +143,12 @@ export interface ClientPluginModule {
 
 | 类型 / 成员 | 契约 |
 | --- | --- |
-| `ClientPluginEntryDescriptor` | `{ label, icon?, title?, size?: 'sm' \| 'md' \| 'lg' }` |
+| `ClientPluginEntryDescriptor` | `{ label?, icon?, title?, size?: 'sm' \| 'md' \| 'lg' }` |
 | `ClientPluginModalControls` | `{ setTitle, setSubtitle, setStatus, close }` |
 | `ClientPluginContext` | `{ pluginId, signal, zone, assetUrl, open, resync, command, closeSession, onEvent, isConnected, audio?, stage?, openToolWindow? }` |
 | `ClientPluginMapContext` | `{ pluginId, mapId, signal, tileSize, zones, zonePrivateAreaId, assetUrl, fetchMapState, onEvent, onPlayerState, isConnected, audio? }` |
 | `ClientPluginStageControls` | `{ show(participants), update(participants), hide() }` |
-| `ClientPluginAudioControls` | `{ playSfx(name), isSfxAudible(), duckMusic(weight): () => void, setMusicTrack?(sourceId, track) }`；`duckMusic` 取值 `0`–`1`（多请求取最小值），返回幂等释放函数 |
+| `ClientPluginAudioControls` | `{ playSfx(name), isSfxAudible(), duckMusic(weight): () => void, setMusicTrack?(sourceId, track) }`；`duckMusic` 取值 `0`–`1`（多请求取最小值），同时压低地图 BGM 与前景房间音乐（如 `jukebox`），返回幂等释放函数 |
 | `ClientPluginToolWindowOptions` | `{ title, onClose?, layout?: 'normal' \| 'maximized', input?: 'game' \| 'tool' }` |
 | `ClientPluginToolWindowHandle` | `{ root: ShadowRoot, signal: AbortSignal, screen, links, setTitle, setMaximized, close }` |
 

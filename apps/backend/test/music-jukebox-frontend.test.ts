@@ -260,7 +260,7 @@ describe('MusicController', () => {
     mixer.dispose();
   });
 
-  test('combines music duck requests and releases them with each scope', () => {
+  test('combines music duck requests across BGM and foreground tracks and releases them with each scope', () => {
     const mixer = new AudioMixer({ storage: null, createAudioContext: () => undefined });
     mixer.setMasterVolume(1);
     mixer.setMusicVolume(0.8);
@@ -271,19 +271,35 @@ describe('MusicController', () => {
     map.controls.setMusicTrack?.('main', { url: '/foreground.mp3', weight: 0.25 });
     interaction.controls.setMusicTrack?.('main', { url: '/tool.mp3', weight: 0.1 });
 
+    // Before ducking: BGM = 0.8 * 0.75 = 0.6, foreground = 0.8 * 0.25 = 0.2.
+    approxEqual(music.getSnapshot().bgmGain, 0.6);
+    approxEqual(music.getSnapshot().foregroundGain, 0.2);
+
     const unduck = map.controls.duckMusic(0.5);
     interaction.controls.duckMusic(0.2);
+    // Min duck weight is 0.2 -> both BGM (0.6 * 0.2 = 0.12) and foreground (0.2 * 0.2 = 0.04) are ducked.
     approxEqual(music.getSnapshot().bgmGain, 0.12);
-    approxEqual(music.getSnapshot().foregroundGain, 0.2);
+    approxEqual(music.getSnapshot().foregroundGain, 0.04);
+
+    // duckMusic(0) silences both map BGM and foreground room music cleanly.
+    const unduckMute = map.controls.duckMusic(0);
+    approxEqual(music.getSnapshot().bgmGain, 0);
+    approxEqual(music.getSnapshot().foregroundGain, 0);
+    unduckMute();
+    approxEqual(music.getSnapshot().bgmGain, 0.12);
+    approxEqual(music.getSnapshot().foregroundGain, 0.04);
 
     interaction.release();
     approxEqual(music.getSnapshot().bgmGain, 0.3);
+    approxEqual(music.getSnapshot().foregroundGain, 0.1);
     assert.equal(music.getSnapshot().foregroundUrl, '/foreground.mp3');
     unduck();
     unduck();
     approxEqual(music.getSnapshot().bgmGain, 0.6);
+    approxEqual(music.getSnapshot().foregroundGain, 0.2);
     map.release();
     approxEqual(music.getSnapshot().bgmGain, 0.8);
+    approxEqual(music.getSnapshot().foregroundGain, 0);
 
     music.dispose();
     mixer.dispose();

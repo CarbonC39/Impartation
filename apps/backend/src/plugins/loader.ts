@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -12,8 +12,12 @@ import { assertSafeWorldFile, isStrictlyInsideRoot, resolveWorldRoot, WORLD_AUDI
 export const PLUGIN_STATIC_ASSET_EXTENSIONS = [
   '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.json', '.txt', ...WORLD_AUDIO_EXTENSIONS, '.woff2',
 ] as const;
-export const MAX_PLUGIN_SCRIPT_BYTES = 2 * 1024 * 1024;
-export const MAX_PLUGIN_STYLE_BYTES = 256 * 1024;
+export const MAX_PLUGIN_CLIENT_BYTES = 8 * 1024 * 1024;
+export const MAX_PLUGIN_SERVER_BYTES = 2 * 1024 * 1024;
+export const MAX_PLUGIN_SCRIPT_BYTES = MAX_PLUGIN_SERVER_BYTES;
+export const MAX_PLUGIN_STYLE_BYTES = 512 * 1024;
+export const MAX_PLUGIN_PACKAGE_BYTES = 32 * 1024 * 1024;
+export const MAX_TOTAL_PLUGINS_BYTES = 128 * 1024 * 1024;
 export const MAX_PLUGIN_ASSETS_PER_PLUGIN = 200;
 const MAX_PLUGIN_JSON_BYTES = 64 * 1024;
 export const DEFAULT_OFFICIAL_PLUGINS_DIR = fileURLToPath(new URL('../../../../plugins', import.meta.url));
@@ -65,10 +69,11 @@ function pluginFile(root: string, path: string, kind: string, allowedExtensions:
   return assertSafeWorldFile(root, path, { kind, allowedExtensions, maxBytes });
 }
 
-function scanAssets(pluginDir: string): Map<string, string> {
+function scanAssets(pluginDir: string): { assets: Map<string, string>; bytes: number } {
   const assets = new Map<string, string>();
+  let bytes = 0;
   const assetsPath = join(pluginDir, 'assets');
-  if (!rejectSymlink(assetsPath, 'Plugin assets')) return assets;
+  if (!rejectSymlink(assetsPath, 'Plugin assets')) return { assets, bytes };
   const root = confinedDirectory(pluginDir, assetsPath, 'Plugin assets');
 
   const walk = (directory: string) => {
@@ -79,16 +84,17 @@ function scanAssets(pluginDir: string): Map<string, string> {
         walk(path);
         continue;
       }
-      const file = pluginFile(root, path, 'Plugin asset', PLUGIN_STATIC_ASSET_EXTENSIONS);
+      const file = pluginFile(root, path, 'Plugin asset', PLUGIN_STATIC_ASSET_EXTENSIONS, MAX_PLUGIN_PACKAGE_BYTES);
       if (assets.size >= MAX_PLUGIN_ASSETS_PER_PLUGIN) {
         throw new Error(`Plugin assets exceed limit of ${MAX_PLUGIN_ASSETS_PER_PLUGIN} files in "${root}"`);
       }
+      bytes += statSync(file).size;
       assets.set(relative(root, path).split(sep).join('/'), file);
     }
   };
 
   walk(root);
-  return assets;
+  return { assets, bytes };
 }
 
 export function resolvePluginAsset(plugin: LoadedPlugin | undefined, key: string): string | undefined {
@@ -144,6 +150,7 @@ export function scanPluginsStatic(
     .sort() : []);
   const zoneOwners = new Map<string, string>();
   const reserved = new Set<string>(CORE_RESERVED_ZONE_KINDS);
+  let totalPluginsBytes = 0;
 
   const scan = (id: string, pluginDir: string): ScannedPlugin => {
     const manifestPath = pluginFile(pluginDir, join(pluginDir, 'manifest.json'), `Plugin "${id}" manifest`, ['.json'], MAX_PLUGIN_JSON_BYTES);
@@ -166,12 +173,34 @@ export function scanPluginsStatic(
       if (owner) throw new Error(`Duplicate plugin zone kind "${kind}" in "${owner}" and "${id}"`);
       zoneOwners.set(kind, id);
     }
+    const serverPath = manifest.server
+      ? pluginFile(pluginDir, join(pluginDir, 'server.js'), `Plugin "${id}" server entry`, ['.js'], MAX_PLUGIN_SERVER_BYTES)
+      : undefined;
+    const clientPath = manifest.client
+      ? pluginFile(pluginDir, join(pluginDir, 'client.js'), `Plugin "${id}" client entry`, ['.js'], MAX_PLUGIN_CLIENT_BYTES)
+      : undefined;
+    const stylePath = manifest.client?.style
+      ? pluginFile(pluginDir, join(pluginDir, 'style.css'), `Plugin "${id}" stylesheet`, ['.css'], MAX_PLUGIN_STYLE_BYTES)
+      : undefined;
+    const { assets, bytes: assetBytes } = scanAssets(pluginDir);
+    const packageBytes = statSync(manifestPath).size
+      + (serverPath ? statSync(serverPath).size : 0)
+      + (clientPath ? statSync(clientPath).size : 0)
+      + (stylePath ? statSync(stylePath).size : 0)
+      + assetBytes;
+    if (packageBytes > MAX_PLUGIN_PACKAGE_BYTES) {
+      throw new Error(`Plugin "${id}" package exceeds maximum allowed size (${packageBytes} > ${MAX_PLUGIN_PACKAGE_BYTES} bytes)`);
+    }
+    totalPluginsBytes += packageBytes;
+    if (totalPluginsBytes > MAX_TOTAL_PLUGINS_BYTES) {
+      throw new Error(`Enabled plugins exceed total maximum allowed size (${totalPluginsBytes} > ${MAX_TOTAL_PLUGINS_BYTES} bytes)`);
+    }
     return {
       manifest,
-      serverPath: manifest.server ? pluginFile(pluginDir, join(pluginDir, 'server.js'), `Plugin "${id}" server entry`, ['.js'], MAX_PLUGIN_SCRIPT_BYTES) : undefined,
-      clientPath: manifest.client ? pluginFile(pluginDir, join(pluginDir, 'client.js'), `Plugin "${id}" client entry`, ['.js'], MAX_PLUGIN_SCRIPT_BYTES) : undefined,
-      stylePath: manifest.client?.style ? pluginFile(pluginDir, join(pluginDir, 'style.css'), `Plugin "${id}" stylesheet`, ['.css'], MAX_PLUGIN_STYLE_BYTES) : undefined,
-      assets: scanAssets(pluginDir),
+      serverPath,
+      clientPath,
+      stylePath,
+      assets,
       config: manifest.server ? readPluginConfig(root, id) ?? {} : {},
     };
   };
