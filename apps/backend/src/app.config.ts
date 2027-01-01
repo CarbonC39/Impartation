@@ -4,7 +4,8 @@ import express, { type Response } from 'express';
 import { toNodeHandler } from 'better-auth/node';
 import { config, clientConfig, voiceConfig } from './config.js';
 import { issueVoiceCredentials } from './voice-credentials.js';
-import { worldRegistry, renderMaps, worldAssets, worldCovers, worldBgms } from './world.js';
+import { worldRegistry, renderMaps, worldAssets, worldCovers, worldBgms, jukeboxLibrary } from './world.js';
+import { matchesIfNoneMatch, resolveJukeboxFile } from './jukebox-library.js';
 import { loadedPlugins } from './plugins/index.js';
 import { resolvePluginAsset } from './plugins/loader.js';
 import type { PluginArtifact } from './plugin-runtime.js';
@@ -13,6 +14,7 @@ import { EMPTY_CUSTOM_CSS, resolveCustomCssPath } from './custom-css.js';
 
 // Wait for plugin and world validation before evaluating modules that open the database.
 for (const warning of loadedEmotes.warnings) console.warn(warning);
+for (const warning of jukeboxLibrary.warnings) console.warn(warning);
 const { db } = await import('./db.js');
 const { SpaceRoom } = await import('./rooms/SpaceRoom.js');
 const { auth, activeProfile, identityFromHeaders } = await import('./identity.js');
@@ -56,6 +58,34 @@ export const server = defineServer({
       res.sendFile(entry.filePath, { dotfiles: 'allow' });
     });
     app.use('/api/emotes', (_req, res) => { res.sendStatus(404); });
+    app.get('/api/jukebox/:collection/:trackId', (req, res) => {
+      const entry = resolveJukeboxFile(jukeboxLibrary.files, req.params.collection, req.params.trackId);
+      if (!entry) { res.sendStatus(404); return; }
+      res.setHeader('Content-Type', entry.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('ETag', entry.etag);
+      res.setHeader('Cache-Control', req.query.v === entry.contentHash ? 'public, max-age=31536000, immutable' : 'no-store');
+      if ((req.method === 'GET' || req.method === 'HEAD') && matchesIfNoneMatch(req.headers['if-none-match'], entry.etag)) {
+        res.status(304).end();
+        return;
+      }
+      // The library already filters hidden entries. The configured world path can itself be hidden.
+      res.sendFile(
+        entry.filePath,
+        { dotfiles: 'allow', etag: false, lastModified: false, cacheControl: false },
+        (error: (Error & { status?: number; statusCode?: number; headers?: Record<string, string> }) | undefined) => {
+          if (!error || res.headersSent) return;
+          if (error.headers) {
+            for (const [key, value] of Object.entries(error.headers)) {
+              res.setHeader(key, value);
+            }
+          }
+          res.sendStatus(error.statusCode ?? error.status ?? 500);
+        },
+      );
+    });
+    app.use('/api/jukebox', (_req, res) => { res.sendStatus(404); });
     app.get('/api/plugins/manifest', (_req, res) => { res.json(loadedPlugins.manifestResponse); });
     app.get('/api/plugins/:id/client.js', (req, res) => {
       sendPluginArtifact(res, loadedPlugins.plugins.get(req.params.id)?.client, 'text/javascript', req.query.v);
