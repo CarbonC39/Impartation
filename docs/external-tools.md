@@ -30,7 +30,7 @@
 | `manualExternalOpen` | boolean | `false` | `embed` 打开后，在窗口顶栏额外显示手动新标签页链接 |
 | `allowSameOrigin` | boolean | `false` | 仅为**跨源**自托管服务的 `embed` iframe 增加 `allow-same-origin` |
 
-更改配置后重启后端，也可用 `npm run validate:world -- --world <WORLD_DIR>` 提前静态校验配置和区域引用。启动与静态校验都会检查每个配置项至少对应一个 `web` 区域；某个资源 ID 在地图中重复使用时，所有匹配区域都必须是 `web` 类型。如需禁用官方 `web` 插件，可将 `OFFICIAL_PLUGINS` 设为空字符串。
+更改配置后重启后端，也可用 `npm run validate:world -- --world <WORLD_DIR>` 提前静态校验配置和区域引用。启动与静态校验都会检查每个配置项至少对应一个 `web` 区域；某个资源 ID 在地图中重复使用时，所有匹配区域都必须是 `web` 类型。官方 `web` 插件随应用交付且无需启用开关；不配置外部服务或 `config.json` 时仍可正常开服。
 
 ## 打开方式与安全边界
 

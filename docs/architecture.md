@@ -43,7 +43,8 @@ flowchart LR
 | 玩家位置、聊天、语音信令 | 当前 Space room；Space 间隔离，room 销毁后不恢复运行态 |
 | 地图对象、动作占用、私密区域会话 | 当前 Space room，按 map ID 隔离 |
 | 留言 | SQLite，按 `(space_id, resourceId)` 持久化 |
-| 番茄钟 | 当前 Space room，按 `resourceId` 共享；room 重建后重置 |
+| 计时器（`timer`） | 当前 Space room，按 `resourceId` 共享（公开走房间状态，私密仅经 `timer:sync` 推给有权成员）；room 重建后重置 |
+| 随机与点唱机运行态 | 当前 Space room 内存（`random` 保留最近 20 条记录，`jukebox` 维护当前曲目与时间线）；room 重建后清空 |
 | 地图与插件配置 | 后端启动时载入，整个实例共用（插件 `config.json` 仅服务端读取） |
 | 外部工具内容 | 对应外部服务负责；项目只保存公开入口配置 |
 
@@ -57,12 +58,12 @@ flowchart LR
 
 服务端交互负责校验身份、地图位置、权限和业务输入。客户端 handler 负责呈现界面、发送请求及清理订阅和 DOM。交互离开区域、断线或销毁时必须清理自身资源。共享资源通过 `resourceId` 关联；地图对象 ID 用于定位地图内状态，不替代身份或权限校验。
 
-项目内置 Portal、留言板、番茄钟、衣柜、动作锚点、变体选择、私密区域、地图 BGM 与聊天表情包。外部网页入口由官方 `web` 插件处理，按 `resourceId` 读取 `<WORLD_DIR>/plugins/web/config.json`。官方与外置插件共用 Plugin API v2（每端自包含 JS ESM；外置插件通过 `ENABLED_PLUGINS` 显式启用），通过 `plugin:request`/`plugin:event`、按 Space 隔离的 `plugin_kv` 与宿主窗口/桌台/音频能力集成。项目不代理外部服务流量、不映射项目身份，也不管理工具容器。详见[插件与世界扩展](plugins.md)、[插件 API v2 接口参考](plugin-api-v2.md)和[外部工具配置](external-tools.md)。
+项目内置 Portal、留言板、共享计时器（`timer`，含倒计时、正计时与番茄钟模式）、衣柜、动作锚点、变体选择、私密区域、地图 BGM 与聊天表情包。官方插件位于 `plugins/<id>/`（构建至 `plugins/dist/<id>`，随应用默认全部启用，无 `OFFICIAL_PLUGINS` 开关），包含 `web`（外部网页入口，按 `resourceId` 读取 `<WORLD_DIR>/plugins/web/config.json`）、`random`（共享骰子/硬币/整数区间）与 `jukebox`（空间点唱机，音频位于 `<WORLD_DIR>/audio/jukebox/<collection>/`，经 `/api/jukebox/<collection>/<trackId>` 提供公开访问）。官方与外置插件共用 Plugin API v2（每端自包含 JS ESM；外置插件仅通过 `ENABLED_PLUGINS` 显式启用），通过 `plugin:request`/`plugin:event`、按 Space 隔离的 `plugin_kv`、`publishResource`、`serverNow()` 与宿主窗口/桌台/音频能力集成。项目不代理外部服务流量、不映射项目身份，也不管理工具容器。详见[插件与世界扩展](plugins.md)、[插件 API v2 接口参考](plugin-api-v2.md)和[外部工具配置](external-tools.md)。
 
 ## 部署边界
 
 当前部署模型是单个后端实例和本地 SQLite。Space room、排队状态和运行中的交互状态保存在进程内；增加后端副本前，需要先设计跨进程房间调度、持久化和状态通知。SQLite 数据目录需要持久化与备份；HTTP Basic Auth（如需）由部署者的反向代理提供。
 
-HTTP API 提供公开地图目录、规范化地图资源、插件清单与前端产物、以及 WebRTC ICE 配置；账号及管理员 API 由服务端 session 保护，插件 `config.json` 不对外暴露。地图和插件配置在启动时读取，变更后需重启后端。具体环境变量、代理和部署步骤见 README 与[托管指南](hosting.md)。
+HTTP API 提供公开地图目录、规范化地图资源、点唱机公开音频、插件清单与前端产物、以及 WebRTC ICE 配置；账号及管理员 API 由服务端 session 保护，插件 `config.json` 不对外暴露。地图和插件配置在启动时读取，变更后需重启后端。具体环境变量、代理和部署步骤见 README 与[托管指南](hosting.md)。
 
 测试命令、覆盖范围和自动化验证边界集中记录在[测试说明](testing.md)。

@@ -30,7 +30,7 @@ A flat JSON object without the `"tools"` wrapper is also accepted.
 | `manualExternalOpen` | boolean | `false` | In embed mode, also show a manual link to open a new tab |
 | `allowSameOrigin` | boolean | `false` | Add `allow-same-origin` only for **cross-origin** self-hosted services |
 
-Restart the backend after changing the configuration, or validate statically with `npm run validate:world -- --world <WORLD_DIR>`. Startup and static validation check that each entry matches at least one `web` area (and that every zone reusing the resource ID is of kind `web`), and reject `allowSameOrigin: true` for URLs sharing the Impartation host origin. To disable the official `web` plugin, set `OFFICIAL_PLUGINS=""`.
+Restart the backend after changing the configuration, or validate statically with `npm run validate:world -- --world <WORLD_DIR>`. Startup and static validation check that each entry matches at least one `web` area (and that every zone reusing the resource ID is of kind `web`), and reject `allowSameOrigin: true` for URLs sharing the Impartation host origin. The official `web` plugin is bundled with no toggle variable; the server starts normally without any external service or `config.json`.
 
 ## Opening behavior and security
 

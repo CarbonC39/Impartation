@@ -13,7 +13,7 @@ Built-in area panels can stay visible for 1.5 tiles after exit. The server still
 | Interaction | Map type | Purpose | State scope |
 | --- | --- | --- | --- |
 | Board | `board` | Post and delete messages in a map area | Stored by Space and `resourceId`; maps in a Space can share it |
-| Shared Pomodoro | `pomodoro` | Shared 25-minute focus and 5-minute break timer | Shared by Space and `resourceId`; resets when the Space room is recreated |
+| Shared Timer | `timer` | Countdown, stopwatch, and Pomodoro modes | Shared by Space and `resourceId` (cannot cross privacy domains); resets when the Space room is recreated |
 | Portal | `Portal` | Move between maps in one Space | Server validates destination map, spawn, and private-area access |
 | Private area | `privateArea`, `privateAreaControl` | Active occupants invite members and lock or unlock entry from a matching control | Temporary within the Space room |
 | Wardrobe | `wardrobe` | Open the character appearance editor | Appearance is saved in the account profile |
@@ -22,13 +22,23 @@ Built-in area panels can stay visible for 1.5 tiles after exit. The server still
 
 A board stores up to 100 posts per resource, each 1–500 characters. Authors can delete their own posts; admins can delete any post. The server derives the author from the account identity; clients cannot provide author information.
 
-Logged-in members in the area control the Pomodoro timer: start, pause, resume, or reset. Starting the next round after completion is manual. Areas with the same resource ID in one Space share a timer; different Spaces are isolated. The timer resets when its room is destroyed or the server restarts.
+`timer` supports `countdown` (default; presets 1/5/10 min and custom `1`–`180` min), `stopwatch`, and `pomodoro` (default 25 min focus / 5 min break, manual next round). Logged-in members in the area can start, pause, resume, or reset (resetting an active timer requires confirmation). Labels are single-line up to 40 characters. Pinning (`#timer-pinned-hud`) and end alerts are personal preferences. Public timers are shared per Space; private timers are sent only to entitled members via `timer:sync` and never placed in room-wide Schema state. Exiting a private area or losing permission immediately clears private timer state, pinned bars, and alerts. All timers reset when the room is destroyed or the server restarts.
 
-Board and Pomodoro operations require a valid account connection and presence in the corresponding interaction area. The server validates identity, current position, and resource ID, and rate-limits consecutive operations. Other interaction types apply their own map-position and membership checks. See [account rules](account-system.en.md).
+Board and Timer operations require a valid account connection and presence in the corresponding interaction area. The server validates identity, current position, and resource ID, and rate-limits consecutive operations. Other interaction types apply their own map-position and membership checks. See [account rules](account-system.en.md).
+
+## Official and external plugins (API v2)
+
+Official plugins live in `plugins/<id>/`, build to `plugins/dist/<id>`, and are bundled with no `OFFICIAL_PLUGINS` toggle:
+
+- `web`: external webpage entries (link card or strictly sandboxed iframe).
+- `random`: shared dice, coin, and integer range tool (default D6, zero config, Node `crypto.randomInt`, recent 20 results in room memory isolated by map, resource, and private area).
+- `jukebox`: spatial shared jukebox playing host-supplied audio from `<WORLD_DIR>/audio/jukebox/<collection>/` with a Space-scoped timeline, shared shuffle/loop modes, and crossfade with map BGM.
+
+External plugins live under `<WORLD_DIR>/plugins/<id>/` and require explicit `ENABLED_PLUGINS`. Both use self-contained JS ESM bundles; `server.js` and `config.json` are never exposed over HTTP. Plugins communicate via `plugin:request`/`plugin:event`, persist data in Space-scoped `plugin_kv`, and borrow host-managed `ToolStage`, `ToolWindow` (supporting native `<link>` stylesheets inside `ShadowRoot`), and `MusicController` controls (with `serverNow()`, playback status notifications, and local retry), released on exit, map change, disconnect, or close. See [external tool configuration](external-tools.en.md), [plugins & extensions (zh-CN)](plugins.md), and the [Plugin API v2 reference (zh-CN)](plugin-api-v2.md).
 
 ## External services
 
-A map `web` interaction is handled by the official `web` plugin (`plugins/web/`). Each area maps its `resourceId` to a URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area displays an in-world entry; the link card or embedded window opens only after the player triggers it. Official and external plugins share Plugin API v2 (self-contained JS ESM per side; external plugins enabled explicitly via `ENABLED_PLUGINS`; `server.js` and `config.json` are never exposed over HTTP). They communicate via `plugin:request`/`plugin:event`, persist data in Space-scoped `plugin_kv`, and borrow host-managed `ToolStage`, `ToolWindow` (supporting native `<link>` stylesheets inside `ShadowRoot`), and `MusicController` controls that are released on exit, map change, disconnect, or close. See [plugins & extensions (zh-CN)](plugins.md) and the [Plugin API v2 reference (zh-CN)](plugin-api-v2.md).
+A map `web` interaction is handled by the official `web` plugin. Each area maps its `resourceId` to a URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area displays an in-world entry; the link card or embedded window opens only after the player triggers it.
 
 | Example map resource ID | Example purpose | Service status |
 | --- | --- | --- |

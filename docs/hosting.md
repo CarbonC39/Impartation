@@ -1,6 +1,24 @@
 # 托管指南：Space 与地图
 
-本文面向站点托管者，说明运行限制、统一世界目录部署（`WORLD_DIR`）和更新检查。基础安装与生产身份配置见 [README](../README.zh-CN.md#配置与部署)，地图制作见[Tiled 地图说明](tiled.md)。
+本文面向站点托管者，说明单镜像最短开服路径、统一世界目录部署（`WORLD_DIR`）、运行限制、破坏性变更和更新检查。基础安装与生产身份配置见 [README](../README.zh-CN.md#配置与部署)，地图制作见[Tiled 地图说明](tiled.md)，外置插件授权见[插件与世界扩展](plugins.md)，可选外部工具见[外部工具入口配置](external-tools.md)。
+
+## 最短开服路径（单镜像）
+
+首选单个应用镜像，挂载只读世界目录和可写数据目录：
+
+```sh
+docker run -d --name impartation --restart unless-stopped \
+  -p 127.0.0.1:2567:2567 \
+  -v impartation-data:/app/data \
+  --mount "type=bind,src=${PWD}/world,dst=/app/world,readonly" \
+  --env-file .env.production \
+  -e WORLD_DIR=/app/world \
+  ghcr.io/carbonc39/virtualworkspace:latest
+```
+
+- `.env.production` 只需基本站点与账号配置：`IDENTITY_SECRET`（至少 32 字符）、`IDENTITY_BASE_URL`、`IDENTITY_TRUSTED_ORIGINS`。
+- 随应用交付的官方插件（`web`、`random`、`jukebox`）全部默认可用，无需设置任何插件开关变量；内置计时器（`timer`）、骰子/随机工具（`random`）均零配置开箱即用，点唱机（`jukebox`）只需在世界目录放入自备音频。
+- 不依赖任何外部服务、API Key 或额外容器。后续按需扩展：[Tiled 地图制作](tiled.md) · [外置插件授权（`ENABLED_PLUGINS`）](plugins.md) · [可选外部服务](external-tools.md)。
 
 ## 运行与持久数据
 
@@ -11,7 +29,7 @@
 | SQLite 数据库 | `/app/data/world.sqlite` | 持久化并定期备份 `/app/data` |
 | 世界目录（registry、地图、封面等） | `/app/assets/maps/`（内置默认） | 使用镜像内置世界，或只读挂载单一目录并设置 `WORLD_DIR=/app/world` |
 | 前端文件 | `/app/apps/frontend/dist` | 镜像自带；无需额外挂载封面目录 |
-| 插件 | `/app/plugins/web/`（官方 `web` 插件） | 可从 Release 压缩包获取示范插件成品。将外置插件挂载至 `<WORLD_DIR>/plugins/<id>/` 并设置 `ENABLED_PLUGINS` |
+| 插件 | `/app/plugins/dist/{web,random,jukebox}`（随镜像内置） | 无需官方开关。外置插件挂载至 `<WORLD_DIR>/plugins/<id>/` 并显式设置 `ENABLED_PLUGINS` |
 | 外部工具内容 | 各工具自己的存储 | 按对应服务单独维护 |
 
 留言按 `(Space ID, resourceId)` 保存。保持现有留言数据时不要更改 Space ID；改 ID 会建立新的数据范围，不会自动迁移留言。Space room 内的玩家、计时器、私密区域和家具选择属于运行状态，房间销毁或后端重启后不恢复。
@@ -25,7 +43,7 @@ world/
 ├── registry.json     # 必需：地图、BGM 与 Space 注册表
 ├── maps/             # 地图（.tmj）、外部 tileset（.tsj）与图块素材
 ├── covers/           # Space 封面图片（由后端按白名单托管）
-├── audio/            # 可选：服主自备地图背景音乐（.mp3/.ogg/.wav/.m4a/.webm）
+├── audio/            # 可选：地图 BGM 与点唱机曲库（audio/jukebox/<collection>/，.mp3/.ogg/.wav/.m4a/.webm）
 ├── emotes/           # 可选：自定义表情包目录（按子目录分包，支持可选 pack.json）
 ├── custom.css        # 可选：站点外部样式覆写（由后端在 /api/custom.css 提供）
 └── plugins/          # 可选：外置插件（API v2 JS ESM 发布包）及配置（如 plugins/web/config.json）
@@ -115,7 +133,7 @@ cp assets/maps/tiles.png world/covers/main.png
 }
 ```
 
-部署前可用静态 CLI 检查 registry、地图、素材引用与插件包。在源码仓库中运行 `npm run validate:world -- --world ./world`。使用 Release 归档时，在解压后的应用根目录执行 `npm ci --omit=dev` 安装应用依赖，再运行 `node apps/backend/build/world-cli.js --world ./world`。
+部署前可用静态 CLI 检查 registry、地图、素材引用、点唱机曲库与已授权插件包（不执行插件代码；未指定 `--plugins` 或 `ENABLED_PLUGINS` 时不自动发现外置插件）。在源码仓库中运行 `npm run validate:world -- --world ./world`。使用 Release 归档时，在解压后的应用根目录执行 `npm ci --omit=dev` 安装应用依赖，再运行 `node apps/backend/build/world-cli.js --world ./world`。临时校验外置插件可传 `--plugins <id1,id2>`。
 
 使用 Docker 镜像时，按部署时的方式挂载世界目录和传入环境变量，在临时容器中运行编译版 CLI。
 
@@ -143,7 +161,18 @@ docker run -d --name impartation --restart unless-stopped \
 
 ## 更新与验收
 
-### 迁移旧地图
+### 破坏性变更与手动调整
+
+新版直接采用统一官方插件与内置 `timer` 契约，不保留双轨加载、旧类型别名或配置回退：
+
+| 旧用法 | 手动调整 |
+| --- | --- |
+| `OFFICIAL_PLUGINS` | 删除该环境变量；官方插件随应用交付并默认全部可用 |
+| Tiled 类型 `pomodoro` | 改为 `timer`，按需设置 `mode: "pomodoro"` |
+| 外置 `jukebox` 与旧曲目 JSON | 从 `ENABLED_PLUGINS` 移除 `jukebox`，将自备音频移至 `<WORLD_DIR>/audio/jukebox/<collection>/` 并移走旧插件包（旧播放状态不迁移） |
+| CLI 自动发现外置包 | 校验与部署共用同一份 `ENABLED_PLUGINS`，临时检查可显式传 `--plugins` |
+
+### 迁移更早版本地图
 
 为每个主动互动区域设置 object 属性 `visualObjectId`，在 Tiled 中选中该区域独占的装饰图块。删除附件来源上的手工 GID、位置和尺寸属性。缺少绑定的地图无法加载，详见[地图制作](tiled.md)。
 

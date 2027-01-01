@@ -20,10 +20,10 @@ Open <http://localhost:5173>. Registration is open by default; configure `REGIST
 
 | Command | Purpose |
 | --- | --- |
-| `npm run build:plugins` | Build official `web` plugin in place (`plugins/web/*.js`) and example plugins to `examples/plugins/dist/{club-poll,jukebox}` |
+| `npm run build:plugins` | Build official plugins (`web`, `random`, `jukebox`) to `plugins/dist/<id>` and the example plugin to `examples/plugins/dist/club-poll` |
 | `npm run typecheck` | Build shared types and run strict type checks across workspaces, E2E, and `examples/plugins/tsconfig.json` |
 | `npm run check:css` | Check frontend and plugin styles for CSS layers, tokens, selectors, gradients, and z-index rules |
-| `npm run validate:world -- --world <dir>` | Build shared/plugins and statically validate a world directory, maps, BGM, emotes, and plugin packages without executing plugin code |
+| `npm run validate:world -- --world <dir>` | Build shared/plugins and statically validate a world directory, maps, BGM, jukebox collections, emotes, and authorized plugin packages without executing plugin code (does not auto-discover external plugins) |
 | `npm run check` | Type checks, Node tests, and production builds |
 | `npm run test:e2e` | Chromium browser tests |
 | `npm run check:all` | Runs `check` and `test:e2e` |
@@ -36,7 +36,9 @@ Install Chromium before the first browser test run with `npx playwright install 
 
 Copy `.env.example` for local development. For deployment, set a random `IDENTITY_SECRET` of at least 32 characters, `IDENTITY_BASE_URL`, and `IDENTITY_TRUSTED_ORIGINS`. The project currently uses one backend instance and SQLite; persist and back up `data/world.sqlite`.
 
-See the [hosting guide](docs/hosting.en.md) for Spaces, maps, Docker mounts, deployment, and rollback. The repository also includes a [Docker Compose example](compose.example.yml) and a [Docker image](https://github.com/carbonc39/impartation/pkgs/container/virtualworkspace). Release archives include compiled apps, `plugins/web`, and copy-ready `examples/plugins/dist/`; the Docker image bundles only the official `web` plugin.
+The preferred deployment uses a single [Docker image](https://github.com/carbonc39/impartation/pkgs/container/virtualworkspace) with a read-only world mount and writable `/app/data`. All official plugins (`web`, `random`, `jukebox`) are bundled and available without any plugin toggle variable; built-in `timer`, `random`, and `jukebox` (with your own audio files) require no external services. External plugins under `<WORLD_DIR>/plugins/<id>/` still require explicit `ENABLED_PLUGINS`.
+
+See the [hosting guide](docs/hosting.en.md) for the shortest startup path, Spaces, maps, Docker mounts, breaking changes, and rollback. The repository also includes a [Docker Compose example](compose.example.yml). Release archives include compiled apps, `plugins/dist/{web,random,jukebox}`, and the copy-ready `examples/plugins/dist/club-poll` example.
 
 Tiled JSON defines map geometry and interactions. See [map authoring](docs/tiled.en.md), [interactions and external services](docs/integrations.en.md), [external tool configuration](docs/external-tools.en.md), [plugins & world extensions](docs/plugins.md) (zh-CN), and the [Plugin API v2 reference](docs/plugin-api-v2.md) (zh-CN).
 

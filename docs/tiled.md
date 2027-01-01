@@ -39,7 +39,7 @@
 
 ## 交互对象
 
-交互对象放在 `interactions` 图层，使用 Tiled `class` 指定类型；旧地图保存的 `type` 也可读取。所有交互对象都需要非空名称。`action`、`attachment`、`board`、`pomodoro`、`privateAreaControl`、`Portal` 和 `web` 以名称作为地图内 ID，名称须唯一；`variantSelector`、`privateArea` 和 `wardrobe` 使用 Tiled 分配的数字对象 ID。地图中的 Tiled 对象 ID 必须保持唯一。
+交互对象放在 `interactions` 图层，使用 Tiled `class` 指定类型；旧地图保存的 `type` 也可读取。所有交互对象都需要非空名称。`action`、`attachment`、`board`、`timer`、`random`、`jukebox`、`privateAreaControl`、`Portal` 和 `web` 以名称作为地图内 ID，名称须唯一；`variantSelector`、`privateArea` 和 `wardrobe` 使用 Tiled 分配的数字对象 ID。地图中的 Tiled 对象 ID 必须保持唯一。
 
 | 类型 | 形状 | 必填属性 | 用途 |
 | --- | --- | --- | --- |
@@ -49,10 +49,12 @@
 | `privateAreaControl` | 矩形或多边形 | object `visualObjectId`、可选 object `areaObjectId` | 打开所属私密房的成员与门锁面板 |
 | `wardrobe` | 矩形或多边形 | object `visualObjectId` | 打开角色衣柜 |
 | `board` | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId` | 共享留言板 |
-| `pomodoro` | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId`（可选整数 `focusMinutes`、`breakMinutes`） | 共享番茄钟计时器 |
+| `timer` | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId`（可选 `mode`、`durationMinutes`、`focusMinutes`、`breakMinutes`） | 内置共享计时器（倒计时/正计时/番茄钟） |
+| `random` | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId`（可选 `mode`、`count`、`sides`、`min`、`max`） | 官方随机工具（默认掷 D6） |
+| `jukebox` | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId`（可选 `collection`、`radiusTiles`） | 官方点唱机（自备世界曲库） |
 | `Portal` | 矩形或多边形 | string `targetMap`、string `targetSpawn` | 前往同一 Space 中的另一张地图 |
 | `web` | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId` | 打开外部网页入口（官方 `web` 插件） |
-| 插件自定义类型 | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId`（及插件可选属性） | 绑定到已启用外置插件声明的 `zoneKinds` |
+| 外置插件自定义类型 | 矩形或多边形 | object `visualObjectId`、非空 string `resourceId`（及插件可选属性） | 绑定到 `ENABLED_PLUGINS` 授权插件声明的 `zoneKinds` |
 | `attachment` | 矩形或多边形 | object `visualObjectId`、string `mode`、string `attachmentIds` | 取用角色附件 |
 
 每个主动互动区域都必须通过 Tiled 的 **object 类型**属性 `visualObjectId` 引用独占的装饰图块对象。使用对象选择器绑定图块，操作步骤见下文的附件说明。服务端用区域判断玩家是否可操作，客户端用图块边界判断点击位置并定位气泡。缺少引用或共用图块都会导致地图加载失败。
@@ -91,15 +93,71 @@
 
 将 `wardrobe` 绑定到镜子或衣柜图块。玩家在区域内操作该物件即可打开角色造型界面。
 
-`pomodoro` 区域提供共享番茄钟，可选整数属性 `focusMinutes` 和 `breakMinutes`（范围 `1`–`180`，默认分别为 `25` 和 `5`）。若同一 Space 中有多个区域共享相同的 `resourceId`，每个模式取按 Space 地图顺序、再按 Tiled 对象顺序最先出现的值。
+### 计时器、随机工具与点唱机（最小示例）
+
+三项均无需插件开关变量或外部服务，只需非空 `resourceId` 和独占的 object 属性 `visualObjectId`。旧地图的 `pomodoro` 类型需手动改为 `timer` 并按需指定 `mode: "pomodoro"`。
+
+**`timer`（内置）**：可选 `mode`（`"countdown"` \| `"stopwatch"` \| `"pomodoro"`，默认 `"countdown"`）；可选整数 `durationMinutes`（默认 `5`）、`focusMinutes`（默认 `25`）、`breakMinutes`（默认 `5`），范围均为 `1`–`180`。同一 Space 共享同一 `resourceId` 时，每项取按 Space 地图顺序、再按 Tiled 对象顺序最先出现的值。区域不得跨越 `privateArea` 边界；同一 `resourceId` 禁止跨公私域或跨不同私密房/私密地图复用。
+
+```json
+{
+  "name": "focus-corner",
+  "class": "timer",
+  "x": 608,
+  "y": 448,
+  "width": 128,
+  "height": 112,
+  "properties": [
+    { "name": "resourceId", "type": "string", "value": "focus-corner" },
+    { "name": "visualObjectId", "type": "object", "value": 297 },
+    { "name": "mode", "type": "string", "value": "pomodoro" }
+  ]
+}
+```
+
+**`random`（官方插件）**：默认掷 1D6。可选 `mode`（`"dice"` \| `"coin"` \| `"integer"`，默认 `"dice"`）、骰子整数 `count`（`1`–`10`，默认 `1`）与 `sides`（`2`–`100`，默认 `6`）、整数区间 `min` / `max`（`-1000000`–`1000000`，默认 `1`–`100`，须 `min <= max`）。
+
+```json
+{
+  "name": "dice-table",
+  "class": "random",
+  "x": 288,
+  "y": 384,
+  "width": 48,
+  "height": 48,
+  "properties": [
+    { "name": "resourceId", "type": "string", "value": "dice-table" },
+    { "name": "visualObjectId", "type": "object", "value": 303 }
+  ]
+}
+```
+
+**`jukebox`（官方插件）**：将自备音频放入 `<WORLD_DIR>/audio/jukebox/<collection>/`（默认 `default`，支持 `.mp3`/`.ogg`/`.wav`/`.m4a`/`.webm`）。可选 `collection`（单个合法目录名，≤ 64 字符；同 Space 同 `resourceId` 须一致）、`radiusTiles`（`0`–`64`，默认 `10`；`0` 仅区域内可听）。注意：点唱机音频通过公开静态路由提供，请勿放入机密音频。
+
+```json
+{
+  "name": "cafe-jukebox",
+  "class": "jukebox",
+  "x": 160,
+  "y": 240,
+  "width": 64,
+  "height": 64,
+  "properties": [
+    { "name": "resourceId", "type": "string", "value": "cafe-jukebox" },
+    { "name": "visualObjectId", "type": "object", "value": 305 },
+    { "name": "collection", "type": "string", "value": "default" },
+    { "name": "radiusTiles", "type": "float", "value": 10 }
+  ]
+}
+```
 
 Portal 的 `targetMap` 必须是当前 Space 可用地图的 ID，`targetSpawn` 必须是该地图已有的出生点名称。若多个 Space 共用一张地图，该地图上的 Portal 对每个 Space 都必须有效。
 
-### 外部工具与插件区域
+### 外部工具与外置插件区域
 
 `web` 区域由官方 `web` 插件处理，通过 `resourceId` 关联 `<WORLD_DIR>/plugins/web/config.json` 中的网页地址。进入区域后，用户可点击互动提示或按 `E` 打开链接卡片或严格沙盒嵌入窗口。外部服务自行管理登录和权限；地图配置不授予工具访问权。配置方式见[外部工具入口配置](external-tools.md)。
 
-外置插件可在其 `manifest.json` 的 `zoneKinds` 中声明新的 Tiled 区域类型（不可占用核心保留类型），地图对象同样放入 `interactions` 图层并设置非空 `resourceId`。运行 `npm run validate:world -- --world <WORLD_DIR>` 可在不执行插件代码的前提下静态校验插件 manifest、声明文件与地图引用。详见[插件与世界扩展](plugins.md)。
+外置插件可在其 `manifest.json` 的 `zoneKinds` 中声明新的 Tiled 区域类型（不可占用核心保留类型），地图对象同样放入 `interactions` 图层并设置非空 `resourceId`。运行 `npm run validate:world -- --world <WORLD_DIR> --plugins <ids>` 可在不执行插件代码的前提下静态校验清单、声明文件、官方属性与地图引用（未传 `--plugins` 或未设 `ENABLED_PLUGINS` 时不自动发现外置插件）。详见[插件与世界扩展](plugins.md)。
 
 ### 角色附件
 

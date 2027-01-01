@@ -1,6 +1,24 @@
 # Hosting Guide: Spaces and Maps
 
-This guide covers runtime limits, custom map deployment, and update checks. See the [README](../README.md#configuration-and-deployment) for installation and production identity setup, and [Tiled map authoring](tiled.en.md) for map creation.
+This guide covers the single-image quickstart, runtime limits, unified `WORLD_DIR` deployment, breaking changes, and update checks. See the [README](../README.md#configuration-and-deployment) for installation and production identity setup, [Tiled map authoring](tiled.en.md) for map creation, [plugins & extensions (zh-CN)](plugins.md) for external plugin authorization, and [external tool configuration](external-tools.en.md) for optional external services.
+
+## Quickstart (single image)
+
+The preferred startup path uses one application image with a read-only world mount and a writable data volume:
+
+```sh
+docker run -d --name impartation --restart unless-stopped \
+  -p 127.0.0.1:2567:2567 \
+  -v impartation-data:/app/data \
+  --mount "type=bind,src=${PWD}/world,dst=/app/world,readonly" \
+  --env-file .env.production \
+  -e WORLD_DIR=/app/world \
+  ghcr.io/carbonc39/virtualworkspace:latest
+```
+
+- `.env.production` only needs basic site and account settings: `IDENTITY_SECRET` (at least 32 chars), `IDENTITY_BASE_URL`, and `IDENTITY_TRUSTED_ORIGINS`.
+- Official plugins (`web`, `random`, `jukebox`) are bundled and available without any toggle variable. Built-in `timer` and official `random` work with zero extra config; `jukebox` only needs your own audio files under `audio/jukebox/<collection>/`.
+- No external service, API key, or sidecar container is required. Further reading: [Tiled map authoring](tiled.en.md) · [External plugins (`ENABLED_PLUGINS`, zh-CN)](plugins.md) · [Optional external services](external-tools.en.md).
 
 ## Runtime and persistent data
 
@@ -11,14 +29,14 @@ The current deployment uses one backend process and local SQLite. Each Space has
 | SQLite database | `/app/data/world.sqlite` | Persist and regularly back up `/app/data` |
 | World directory (registry, maps, covers, audio, emotes, plugins) | `/app/assets/maps/` (bundled default) | Use bundled assets or mount one read-only world directory and set `WORLD_DIR=/app/world` |
 | Frontend files | `/app/apps/frontend/dist` | Included in the image; covers are served by the backend |
-| Plugins | `/app/plugins/web/` (official `web` plugin) | Get prebuilt examples from the Release archive. Mount external plugins under `<WORLD_DIR>/plugins/<id>/` and set `ENABLED_PLUGINS` |
+| Plugins | `/app/plugins/dist/{web,random,jukebox}` (bundled in image) | No official toggle needed. Mount external plugins under `<WORLD_DIR>/plugins/<id>/` and set `ENABLED_PLUGINS` |
 | External tool content | Each tool's own storage | Maintain each service separately |
 
 Board posts are stored by `(Space ID, resourceId)`. Keep Space IDs unchanged to retain existing posts; changing an ID creates a new data scope and does not migrate posts. Players, timers, private areas, and furniture selection in a Space room are runtime state and are lost when the room is destroyed or the backend restarts.
 
 ## Configure Spaces and maps
 
-`WORLD_DIR` points to the unified world directory containing `registry.json` (plus optional `maps/`, `covers/`, `audio/`, `emotes/`, `custom.css`, and `plugins/`). When unset, the backend uses the bundled default world. If `<WORLD_DIR>/custom.css` exists, the backend serves it at `/api/custom.css` as an unlayered stylesheet so self-hosted deployments can override theme tokens and UI classes without `!important` (see the [frontend maintenance guide](frontend.md)). The registry has `maps` and an ordered `spaces` array, and may include `project` pointing to a Tiled project file and `emotes` (`{ "includeDefault": true }`).
+`WORLD_DIR` points to the unified world directory containing `registry.json` (plus optional `maps/`, `covers/`, `audio/` including `audio/jukebox/<collection>/`, `emotes/`, `custom.css`, and `plugins/`). When unset, the backend uses the bundled default world. If `<WORLD_DIR>/custom.css` exists, the backend serves it at `/api/custom.css` as an unlayered stylesheet so self-hosted deployments can override theme tokens and UI classes without `!important` (see the [frontend maintenance guide](frontend.md)). The registry has `maps` and an ordered `spaces` array, and may include `project` pointing to a Tiled project file and `emotes` (`{ "includeDefault": true }`).
 
 | Field | Description |
 | --- | --- |
@@ -95,7 +113,7 @@ Register the maps and Space in `world/registry.json`, for example:
 }
 ```
 
-Before deployment, use the static validator to check the registry, maps, assets, and plugin packages. From a source checkout, run `npm run validate:world -- --world ./world`. From an extracted Release archive, run `npm ci --omit=dev` to install the application dependencies, then run `node apps/backend/build/world-cli.js --world ./world`.
+Before deployment, use the static validator to check the registry, maps, assets, jukebox collections, and authorized plugin packages (does not execute plugin code; does not auto-discover external plugins when `--plugins` and `ENABLED_PLUGINS` are unset). From a source checkout, run `npm run validate:world -- --world ./world`. From an extracted Release archive, run `npm ci --omit=dev` to install the application dependencies, then run `node apps/backend/build/world-cli.js --world ./world`. Pass `--plugins <id1,id2>` for ad-hoc external plugin checks.
 
 With the Docker image, run the compiled CLI in a temporary container using the same world mount and environment as the deployment.
 
@@ -123,7 +141,18 @@ docker run -d --name impartation --restart unless-stopped \
 
 ## Updates and acceptance
 
-### Migrating existing maps
+### Breaking changes and manual migration
+
+No legacy compatibility layer, alias, or fallback is kept:
+
+| Legacy usage | Manual change |
+| --- | --- |
+| `OFFICIAL_PLUGINS` | Remove the variable; all bundled official plugins are available automatically |
+| Tiled type `pomodoro` | Change to `timer` and set `mode: "pomodoro"` as needed |
+| External `jukebox` and track JSON | Remove `jukebox` from `ENABLED_PLUGINS`, move audio files to `<WORLD_DIR>/audio/jukebox/<collection>/`, and remove the old package (playback state is not migrated) |
+| CLI external plugin auto-discovery | Use the same `ENABLED_PLUGINS` for validation and deployment, or pass `--plugins` explicitly |
+
+### Migrating earlier maps
 
 Give each active area its own decorative tile object and select it using the Tiled object property `visualObjectId`. Remove manual GID, position and size properties from attachment sources. Maps with missing bindings fail to load. See [map authoring](tiled.en.md).
 

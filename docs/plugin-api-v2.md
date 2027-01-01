@@ -21,7 +21,7 @@
 └── assets/         # 可选，白名单静态资源
 ```
 
-官方插件从仓库 `plugins/<id>/` 加载（`OFFICIAL_PLUGINS`，默认 `web`）；外置插件从 `<WORLD_DIR>/plugins/<id>/` 加载（`ENABLED_PLUGINS`，默认空）。两端至少声明 `client` 或 `server` 之一。
+官方插件从仓库 `plugins/<id>/` 构建至 `plugins/dist/<id>/`（当前包含 `web`、`random`、`jukebox`），随应用交付并默认全部可用，无 `OFFICIAL_PLUGINS` 开关；外置插件从 `<WORLD_DIR>/plugins/<id>/` 加载（`ENABLED_PLUGINS`，默认空）。两端至少声明 `client` 或 `server` 之一。
 
 ### `manifest.json` 字段
 
@@ -38,7 +38,7 @@
 | `client` | `{ label: 1–64 字符, load: 'interaction' \| 'map', style?: boolean }` | 可选；`style` 默认 `false` |
 | `description` | trim 后 ≤ 240 字符 | 可选 |
 
-核心保留 `zoneKinds`：`board`、`pomodoro`、`Portal`、`wardrobe`、`privateArea`、`privateAreaControl`、`attachment`、`action`、`variantSelector`。
+核心保留 `zoneKinds`：`board`、`timer`、`Portal`、`wardrobe`、`privateArea`、`privateAreaControl`、`attachment`、`action`、`variantSelector`。
 
 ### 文件限制与静态资源
 
@@ -74,7 +74,7 @@
 
 - **客户端加载**：宿主直接用清单中的 `label` 注册互动提示。`load: 'interaction'` 的入口在首次激活时加载，`load: 'map'` 的入口在进入含匹配区域的地图时加载。并发请求共享模块加载结果，加载失败后可重试。离开后中止挂载，已加载的 ESM 模块可由浏览器缓存。
 - **样式加载**：`apps/frontend/src/plugins/styles.ts` 的 `mountPluginStyle(root, href, signal)` 在 `ShadowRoot` 内插入原生 `<link rel="stylesheet" href="...">`（若存在宿主直接子级 `<style>`，插入到最后一个直接子级 `<style>` 之后，否则 `root.prepend(stylesheet)`，以保持宿主 `@layer reset`/`@layer layout` 在插件 `@layer components` 之前），在 `signal` 中止或加载失败时移除。CSS 中的相对路径（如 `./assets/...`）由浏览器直接按 `style.css` 的实际 URL 解析，不做内联 CSS 扫描或改写。Shadow DOM 用于隔离样式影响，不隔离脚本。
-- **静态校验 CLI**：`validate:world` 复用纯数据扫描校验函数（清单、声明文件、大小与数量上限、保留类型、重复 ID / `zoneKind`、私密区资源域冲突，以及 `web` 配置和跨源 `allowSameOrigin` 规则），**不执行插件代码，不调用 `prepare` 或 `validateZone`**。
+- **静态校验 CLI**：`validate:world` 复用官方清单、外置授权列表（未传 `--plugins` 且未设 `ENABLED_PLUGINS` 时不自动发现外置插件）及纯数据扫描校验函数（清单、声明文件、大小与数量上限、保留类型、重复 ID / `zoneKind`、私密区资源域冲突、官方插件 Tiled 属性校验、点唱机曲库扫描，以及 `web` 配置和跨源 `allowSameOrigin` 规则），**不执行插件代码，不调用 `prepare` 或 `validateZone`**。
 
 ## 通信协议与配额
 
@@ -118,7 +118,7 @@ export interface ServerPluginModule {
 | 类型 / 成员 | 契约 |
 | --- | --- |
 | `ServerPluginPrepareInput` | 只读 `{ config, hostOrigin, references }`；每次启动执行一次，返回普通对象作为规范化配置传入 `create`。失败仅报告插件 ID 与字段名（可通过错误对象的 `field` 属性提供），不输出配置值 |
-| `ServerPluginInitContext` | `{ spaceId, pluginId, signal, kv, config, setTimeout, setInterval }`；`signal` 在 Space 实例销毁时中止，定时器由宿主统一回收；单插件每 Space 最多 32 个活跃定时器，`setInterval` 最小周期 100 ms（越限抛错，触发/清理/销毁后回收槽位） |
+| `ServerPluginInitContext` | `{ spaceId, pluginId, signal, kv, config, setTimeout, setInterval, publishResource }`；`signal` 在 Space 实例销毁时中止，定时器由宿主统一回收；单插件每 Space 最多 32 个活跃定时器，`setInterval` 最小周期 100 ms（越限抛错，触发/清理/销毁后回收槽位）。`publishResource(resourceId, event, payload)` 返回递增版本号，由宿主根据已校验的地图引用推导受众与私密区并按地图投递 |
 | `ServerPluginInstance.onMapState?(ctx)` | 响应 `mapState`；`ctx` 含 `spaceId`、`pluginId`、`actor`、`mapId`、`zones`、只读 `kv` |
 | `ServerPluginInstance.onOpen?(ctx)` | 返回 `{ revision, data }` |
 | `ServerPluginInstance.onResync?(ctx, sinceRevision?)` | 返回 `{ revision, data }`；未实现时回退到 `onOpen` |
@@ -145,10 +145,10 @@ export interface ClientPluginModule {
 | --- | --- |
 | `ClientPluginEntryDescriptor` | `{ label?, icon?, title?, size?: 'sm' \| 'md' \| 'lg' }` |
 | `ClientPluginModalControls` | `{ setTitle, setSubtitle, setStatus, close }` |
-| `ClientPluginContext` | `{ pluginId, signal, zone, assetUrl, open, resync, command, closeSession, onEvent, isConnected, audio?, stage?, openToolWindow? }` |
-| `ClientPluginMapContext` | `{ pluginId, mapId, signal, tileSize, zones, zonePrivateAreaId, assetUrl, fetchMapState, onEvent, onPlayerState, isConnected, audio? }` |
+| `ClientPluginContext` | `{ pluginId, signal, zone, assetUrl, open, resync, command, closeSession, onEvent, serverNow, isConnected, audio?, stage?, openToolWindow? }` |
+| `ClientPluginMapContext` | `{ pluginId, mapId, signal, tileSize, zones, zonePrivateAreaId, assetUrl, fetchMapState, onEvent, onPlayerState, serverNow, isConnected, audio? }` |
 | `ClientPluginStageControls` | `{ show(participants), update(participants), hide() }` |
-| `ClientPluginAudioControls` | `{ playSfx(name), isSfxAudible(), duckMusic(weight): () => void, setMusicTrack?(sourceId, track) }`；`duckMusic` 取值 `0`–`1`（多请求取最小值），同时压低地图 BGM 与前景房间音乐（如 `jukebox`），返回幂等释放函数 |
+| `ClientPluginAudioControls` | `{ playSfx(name), isSfxAudible(), duckMusic(weight): () => void, setMusicTrack?(sourceId, track), onMusicStatus?(listener): () => void, retryPlayback?() }`；`duckMusic` 取值 `0`–`1`（多请求取最小值），返回幂等释放函数；`track` 为 `{ url, playbackId?, startedAt?, durationMs?, loop?, weight }`，`onMusicStatus` 推送 `'playing' \| 'blocked' \| 'error' \| 'idle'` |
 | `ClientPluginToolWindowOptions` | `{ title, onClose?, layout?: 'normal' \| 'maximized', input?: 'game' \| 'tool' }` |
 | `ClientPluginToolWindowHandle` | `{ root: ShadowRoot, signal: AbortSignal, screen, links, setTitle, setMaximized, close }` |
 
@@ -156,9 +156,9 @@ export interface ClientPluginModule {
 
 ## 构建与分发产物
 
-- 源码仓库运行 `npm run build:plugins`：官方 `web` 在 `plugins/web/` 原地生成 `client.js`、`server.js`；示范插件输出到 `examples/plugins/dist/{club-poll,jukebox}`。
-- `release/impartation.tar.gz` 包含编译后的应用、`plugins/web` 与可直接复制的 `examples/plugins/dist/`。
-- Docker 镜像只内置官方 `plugins/web/`，不包含 `examples/plugins/dist/`。
+- 源码仓库运行 `npm run build:plugins`：官方插件（`web`、`random`、`jukebox`）输出到干净的 `plugins/dist/<id>`；示范外置插件输出到 `examples/plugins/dist/club-poll`。
+- `release/impartation.tar.gz` 包含编译后的应用、`plugins/dist/{web,random,jukebox}` 与可直接复制的 `examples/plugins/dist/club-poll`。
+- Docker 镜像内置官方 `plugins/dist/{web,random,jukebox}`，不包含 `examples/plugins/dist/`。
 
 ## 外部服务接入约定
 
@@ -167,5 +167,5 @@ export interface ClientPluginModule {
 
 ## 待办
 
-- **服务端资源级生命周期**：当前未实现 `onResourceOpen(resource)`、`resource.signal`、`resource.participants()` 与 `resource.publish(event, payload)`；出现“发起者离区后仍需向在场成员独立广播”的实际需求时再按最小接口评审追加。
+- **服务端资源级生命周期**：当前已提供 `publishResource(resourceId, event, payload)` 用于按已校验引用后台广播；`onResourceOpen(resource)`、`resource.signal`、`resource.participants()` 仍未实现，按实际需求评审追加。
 - **更多分发形态**：额外 JS 分块、Worker 脚本、WASM 与原生二进制目前无专用分发与加载接口。

@@ -113,7 +113,7 @@ Official and external client plugins load their v2 `style.css` inside the host's
 ### In-Game HUD Zones & Shortcut Contract
 - **Top-Left (`.imp-hud-left`)**:
   - Unboxed stroked world/map title button (`#map-navigation-toggle`) opening `#map-navigation-panel` (with `地图` heading on the left and `#map-navigation-position` on the right of the same row).
-  - Active status capsules (`#status` hidden when empty, `#pomodoro-pinned-hud`, `#attachment-clear` using monochrome Lucide icons from `ui/icons.ts`, `#voice-status` hidden when `off`).
+  - Active status capsules (`#status` hidden when empty, `#timer-pinned-hud`, `#attachment-clear` using monochrome Lucide icons from `ui/icons.ts`, `#voice-status` hidden when `off`).
   - Inline `.world-prompts` (`#world-caption` `[E]` + `#world-caption-cycle` `Tab`) placed at the rightmost end of `.imp-hud-left`.
 - **Top-Right (`.imp-hud-right`)**: Compact `专注` / `挂机` mode pills separated from unboxed floating `设置` / `离开` icon buttons.
 - **Bottom-Left**: Soft translucent draggable/resizable/collapsible `#chat-card` (dark-mode-safe contrast across `clear` / `half` / `solid` modes).

@@ -39,7 +39,7 @@ Semantic objects in this project support only unrotated points, rectangles, and 
 
 ## Interaction objects
 
-Put interaction objects in the `interactions` layer and set their Tiled `class` to the interaction type. Legacy maps may use `type`. Every interaction object needs a non-empty name. `action`, `attachment`, `board`, `pomodoro`, `privateAreaControl`, `Portal`, and `web` use the name as their map-local ID, so these names must be unique. `variantSelector`, `privateArea`, and `wardrobe` use the numeric ID assigned by Tiled. Tiled object IDs must be unique within the map.
+Put interaction objects in the `interactions` layer and set their Tiled `class` to the interaction type. Legacy maps may use `type`. Every interaction object needs a non-empty name. `action`, `attachment`, `board`, `timer`, `random`, `jukebox`, `privateAreaControl`, `Portal`, and `web` use the name as their map-local ID, so these names must be unique. `variantSelector`, `privateArea`, and `wardrobe` use the numeric ID assigned by Tiled. Tiled object IDs must be unique within the map.
 
 | Type | Shape | Required properties | Purpose |
 | --- | --- | --- | --- |
@@ -49,10 +49,12 @@ Put interaction objects in the `interactions` layer and set their Tiled `class` 
 | `privateAreaControl` | Rectangle or polygon | object `visualObjectId`, optional object `areaObjectId` | Access the private room lock and invitations |
 | `wardrobe` | Rectangle or polygon | object `visualObjectId` | Open the character wardrobe |
 | `board` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` | Shared message board |
-| `pomodoro` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` (optional int `focusMinutes`, `breakMinutes`) | Shared Pomodoro timer |
+| `timer` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` (optional `mode`, `durationMinutes`, `focusMinutes`, `breakMinutes`) | Built-in shared timer (countdown/stopwatch/Pomodoro) |
+| `random` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` (optional `mode`, `count`, `sides`, `min`, `max`) | Official random tool (defaults to 1D6) |
+| `jukebox` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` (optional `collection`, `radiusTiles`) | Official jukebox (world audio library) |
 | `Portal` | Rectangle or polygon | string `targetMap`, string `targetSpawn` | Travel to another map in the same Space |
 | `web` | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` | Open an external webpage entry |
-| Plugin custom types | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` (plus optional plugin properties) | Bound to `zoneKinds` declared by an enabled external plugin |
+| External plugin custom types | Rectangle or polygon | object `visualObjectId`, non-empty string `resourceId` (plus optional plugin properties) | Bound to `zoneKinds` declared by an `ENABLED_PLUGINS`-authorized plugin |
 | `attachment` | Rectangle or polygon | object `visualObjectId`, string `mode`, string `attachmentIds` | Take a character attachment |
 
 Each active area must reference its own decorative tile object through the Tiled **object** property `visualObjectId`. Bind a tile with the object picker as shown in the [attachment instructions](#character-attachments). The server uses the area for reach checks. The tile bounds determine where to click and where the bubble appears. A missing or shared reference prevents the map from loading.
@@ -89,13 +91,69 @@ For older maps, add a reachable `privateAreaControl` inside each room that needs
 
 Bind the `wardrobe` area to a mirror or wardrobe tile. Players can interact with that prop from inside the area to open the character appearance editor.
 
-A `pomodoro` area provides a shared Pomodoro timer with optional integer properties `focusMinutes` and `breakMinutes` (`1`–`180`, defaults `25` and `5`). If multiple zones in a Space share the same `resourceId`, the first authored value per mode in Space map order, then Tiled object order, wins.
+### Timer, Random, and Jukebox (minimal examples)
+
+All three require no plugin toggle variable or external service—only a non-empty `resourceId` and an exclusive object property `visualObjectId`. Legacy `pomodoro` zones must be changed to `timer` (with optional `mode: "pomodoro"`).
+
+**`timer` (built-in)**: optional `mode` (`"countdown"` | `"stopwatch"` | `"pomodoro"`, default `"countdown"`); optional integer `durationMinutes` (default `5`), `focusMinutes` (default `25`), and `breakMinutes` (default `5`), each `1`–`180`. If multiple zones in a Space share a `resourceId`, the first authored value per setting in Space map order, then Tiled object order, wins. Zones cannot cross `privateArea` boundaries, and a `resourceId` cannot be shared across public/private or different private areas/maps.
+
+```json
+{
+  "name": "focus-corner",
+  "class": "timer",
+  "x": 608,
+  "y": 448,
+  "width": 128,
+  "height": 112,
+  "properties": [
+    { "name": "resourceId", "type": "string", "value": "focus-corner" },
+    { "name": "visualObjectId", "type": "object", "value": 297 },
+    { "name": "mode", "type": "string", "value": "pomodoro" }
+  ]
+}
+```
+
+**`random` (official plugin)**: defaults to 1D6. Optional `mode` (`"dice"` | `"coin"` | `"integer"`, default `"dice"`), integer `count` (`1`–`10`, default `1`), `sides` (`2`–`100`, default `6`), and integer `min`/`max` (`-1000000`–`1000000`, default `1`–`100`, requiring `min <= max`).
+
+```json
+{
+  "name": "dice-table",
+  "class": "random",
+  "x": 288,
+  "y": 384,
+  "width": 48,
+  "height": 48,
+  "properties": [
+    { "name": "resourceId", "type": "string", "value": "dice-table" },
+    { "name": "visualObjectId", "type": "object", "value": 303 }
+  ]
+}
+```
+
+**`jukebox` (official plugin)**: place your audio files under `<WORLD_DIR>/audio/jukebox/<collection>/` (default `default`; supports `.mp3`, `.ogg`, `.wav`, `.m4a`, `.webm`). Optional `collection` (single valid directory name, ≤ 64 chars; zones sharing a `resourceId` in one Space must agree) and `radiusTiles` (`0`–`64`, default `10`; `0` limits playback to inside the zone). Note: jukebox audio is served as public static assets—do not store confidential audio there.
+
+```json
+{
+  "name": "cafe-jukebox",
+  "class": "jukebox",
+  "x": 160,
+  "y": 240,
+  "width": 64,
+  "height": 64,
+  "properties": [
+    { "name": "resourceId", "type": "string", "value": "cafe-jukebox" },
+    { "name": "visualObjectId", "type": "object", "value": 305 },
+    { "name": "collection", "type": "string", "value": "default" },
+    { "name": "radiusTiles", "type": "float", "value": 10 }
+  ]
+}
+```
 
 A Portal's `targetMap` must be available in the current Space, and `targetSpawn` must name a spawn in that map. If multiple Spaces share a map, every Portal on it must be valid for each Space.
 
-### External tools
+### External tools and external plugins
 
-A `web` area is handled by the official `web` plugin and maps its `resourceId` to a webpage URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area only displays the entry; the player must trigger it to open the link card or sandboxed embed. External plugins may declare additional zone kinds in their `manifest.json`; run `npm run validate:world -- --world <WORLD_DIR>` to statically validate manifests, declared files, and map references without executing plugin code. See [external tool entry configuration](external-tools.en.md) and [plugins & world extensions (zh-CN)](plugins.md).
+A `web` area is handled by the official `web` plugin and maps its `resourceId` to a webpage URL in `<WORLD_DIR>/plugins/web/config.json`. Entering the area only displays the entry; the player must trigger it to open the link card or sandboxed embed. External plugins may declare additional zone kinds in their `manifest.json`; run `npm run validate:world -- --world <WORLD_DIR> --plugins <ids>` to statically validate manifests, declared files, official properties, and map references without executing plugin code (does not auto-discover external plugins when `--plugins` and `ENABLED_PLUGINS` are unset). See [external tool entry configuration](external-tools.en.md) and [plugins & world extensions (zh-CN)](plugins.md).
 
 ### Character attachments
 

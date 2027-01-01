@@ -15,7 +15,7 @@ npm run test:e2e
 | `npm test` | Node 协议、存储、配置、HTTP 和 WebSocket 测试 |
 | `npm run typecheck` | workspace 与 E2E 代码的 strict 类型检查 |
 | `npm run check` | 类型检查、Node 测试和生产构建 |
-| `npm run validate:world` | 世界目录、registry、地图、资源与插件静态校验（不执行插件代码） |
+| `npm run validate:world` | 世界目录、registry、地图、资源、点唱机曲库与已授权插件静态校验（不执行插件代码，未指定时不自动发现外置插件） |
 | `npm run test:e2e` | 生产构建后的 Chromium 浏览器测试 |
 | `npm run check:all` | `check` 后运行浏览器测试 |
 
@@ -27,7 +27,7 @@ nix-shell -p chromium --run 'PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromi
 
 ## 覆盖范围
 
-Node 测试覆盖 shared 协议与输入校验、客户端配置解析、Tiled 解析与正方形 `tileSize`（8–64）缩放规则、世界资源解析与 `validate:world` CLI、插件运行时/宿主与 `plugin_kv` 隔离、表情目录与前端渲染逻辑、在线/暂离状态与音频混音/BGM 点歌机、权威移动与交互权限、账号和管理员操作、SQLite 迁移、Space/Portal 隔离、WebRTC 信令及外部网页工具配置。
+Node 测试覆盖 shared 协议与输入校验、客户端配置解析、Tiled 解析与正方形 `tileSize`（8–64）缩放规则、世界资源解析与 `validate:world` CLI、插件运行时/宿主与 `plugin_kv` 隔离、表情目录与前端渲染逻辑、在线/暂离状态与音频混音/点唱机曲库、权威移动与交互权限（含 `timer` 公私域隔离）、账号和管理员操作、SQLite 迁移、Space/Portal 隔离、WebRTC 信令及外部网页工具配置。
 
 浏览器测试覆盖账号流程、地图和角色渲染、移动与动作、聊天和内置交互、Space 导航、断线恢复、外部工具入口及近距离语音。测试采用临时数据库和地图，不修改产品地图。详细测试文件位于 `apps/backend/test/` 和 `apps/frontend/e2e/`。
 
