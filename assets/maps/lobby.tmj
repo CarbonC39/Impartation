@@ -1672,6 +1672,11 @@
                  "opacity":1,
                  "properties":[
                         {
+                         "name":"mode",
+                         "type":"string",
+                         "value":"pomodoro"
+                        },
+                        {
                          "name":"resourceId",
                          "type":"string",
                          "value":"focus-corner"
@@ -1682,7 +1687,7 @@
                          "value":297
                         }],
                  "rotation":0,
-                 "type":"pomodoro",
+                 "type":"timer",
                  "visible":true,
                  "width":128,
                  "x":608,
@@ -3591,6 +3596,29 @@
                  "width":48,
                  "x":752,
                  "y":400
+                },
+                {
+                 "height":48,
+                 "id":304,
+                 "name":"dice-table",
+                 "opacity":1,
+                 "properties":[
+                        {
+                         "name":"resourceId",
+                         "type":"string",
+                         "value":"dice-table"
+                        },
+                        {
+                         "name":"visualObjectId",
+                         "type":"object",
+                         "value":303
+                        }],
+                 "rotation":0,
+                 "type":"random",
+                 "visible":true,
+                 "width":48,
+                 "x":288,
+                 "y":384
                 }],
          "opacity":1,
          "type":"objectgroup",
@@ -5180,7 +5208,7 @@
                  "y":336
                 },
                 {
-                 "gid":203,
+                 "gid":80,
                  "height":16,
                  "id":297,
                  "name":"focus-corner-timer",
@@ -5256,6 +5284,19 @@
                  "width":16,
                  "x":848,
                  "y":616
+                },
+                {
+                 "gid":96,
+                 "height":16,
+                 "id":303,
+                 "name":"dice-table-visual",
+                 "opacity":1,
+                 "rotation":0,
+                 "type":"",
+                 "visible":true,
+                 "width":16,
+                 "x":304,
+                 "y":416
                 }],
          "opacity":1,
          "type":"objectgroup",
@@ -5264,7 +5305,7 @@
          "y":0
         }],
  "nextlayerid":22,
- "nextobjectid":303,
+ "nextobjectid":305,
  "orientation":"orthogonal",
  "properties":[
         {

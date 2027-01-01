@@ -74,6 +74,10 @@
     max-height: min(620px, calc(100dvh - 16px));
   }
 
+  .interaction-surface[data-placement="bottom"] {
+    overflow: hidden;
+  }
+
   /* Smooth rounded-style directional carets aligned to --bubble-caret-x */
   .interaction-surface[data-placement]::before,
   .interaction-surface[data-placement]::after {
