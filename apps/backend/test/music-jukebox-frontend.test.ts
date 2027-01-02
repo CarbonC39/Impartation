@@ -862,4 +862,81 @@ describe('plugins/jukebox/client.ts mountMap', () => {
     musicController.dispose();
     mixer.dispose();
   });
+
+  test('MusicController re-emits blocked status on track switch and retry, and scopePluginAudio cleans up synchronous release', async () => {
+    const doc = new FakeDocument();
+    const mixer = new AudioMixer({ targetDocument: doc, storage: null, createAudioContext: () => undefined });
+    const elements: FakeAudioElement[] = [];
+    const controller = new MusicController(mixer, {
+      targetDocument: doc,
+      rampMs: 0,
+      createAudioElement: () => {
+        const el = new FakeAudioElement();
+        el.rejectNextPlay = true;
+        elements.push(el);
+        return el;
+      },
+    });
+    const statuses: ClientPluginMusicStatus[] = [];
+    const unsub = controller.onPluginMusicStatus('jukebox', status => {
+      statuses.push(status);
+    });
+
+    // Track A blocked -> emits 'blocked'.
+    controller.setPluginTrack('jukebox', 'map:deck', {
+      url: '/api/jukebox/default/a',
+      playbackId: 'pb-a',
+      loop: false,
+      weight: 1,
+    });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(statuses.at(-1), 'blocked');
+
+    // Retry Track A still blocked -> must emit 'blocked' again rather than suppressing it.
+    elements[0]!.rejectNextPlay = true;
+    const countBeforeRetry = statuses.length;
+    controller.retryPluginPlayback('jukebox');
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(statuses.length, countBeforeRetry + 1);
+    assert.equal(statuses.at(-1), 'blocked');
+
+    // Switch to Track B which is also blocked -> must emit 'blocked' again.
+    elements[0]!.rejectNextPlay = true;
+    const countBeforeSwitch = statuses.length;
+    controller.setPluginTrack('jukebox', 'map:deck', {
+      url: '/api/jukebox/default/b',
+      playbackId: 'pb-b',
+      loop: false,
+      weight: 1,
+    });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(statuses.length, countBeforeSwitch + 1);
+    assert.equal(statuses.at(-1), 'blocked');
+
+    unsub();
+
+    // Synchronous release inside onMusicStatus initial callback must unsubscribe cleanly.
+    let unsubscribed = false;
+    let live = true;
+    const scoped = scopePluginAudio(
+      {
+        playSfx() {},
+        isSfxAudible: () => true,
+        duckMusic: () => () => {},
+        onMusicStatus: listener => {
+          listener('blocked');
+          return () => { unsubscribed = true; };
+        },
+      },
+      () => live,
+    );
+    scoped.controls.onMusicStatus?.(() => {
+      live = false;
+      scoped.release();
+    });
+    assert.equal(unsubscribed, true);
+
+    controller.dispose();
+    mixer.dispose();
+  });
 });

@@ -910,4 +910,31 @@ describe('random client plugin lifecycle', () => {
     assert.equal(intRun.body.find(el => el.className === 'random-plugin-range-caption'), undefined);
     intRun.unmount?.();
   });
+
+  test('server prepare rejects zones sharing (spaceId, resourceId) with conflicting configs', () => {
+    const z1 = makeZone({ id: 'r1', resourceId: 'shared-dice', properties: { mode: 'dice', sides: 6 } });
+    const z2 = makeZone({ id: 'r2', resourceId: 'shared-dice', properties: { mode: 'dice', sides: 20 } });
+    assert.throws(
+      () => randomServer.prepare?.({
+        config: {},
+        hostOrigin: 'http://localhost:5173',
+        references: [
+          { spaceId: 'main', mapId: 'lobby', privateAreaId: '', zone: z1 },
+          { spaceId: 'main', mapId: 'lobby', privateAreaId: '', zone: z2 },
+        ],
+      }),
+      /conflicting configurations/,
+    );
+  });
+
+  test('parseRandomRollPayload rejects malformed config instead of silently dropping it', () => {
+    assert.equal(
+      parseRandomRollPayload({
+        result: { revision: 1, mode: 'dice', values: [4], total: 4, actorName: '小雨', createdAt: 1000 },
+        prevRevision: 0,
+        config: { mode: 'invalid', count: 1, sides: 6, min: 1, max: 100 },
+      }),
+      null,
+    );
+  });
 });

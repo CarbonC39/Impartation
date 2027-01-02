@@ -113,7 +113,7 @@ All three require no plugin toggle variable or external service—only a non-emp
 }
 ```
 
-**`random` (official plugin)**: defaults to 1D6. Optional `mode` (`"dice"` | `"coin"` | `"integer"`, default `"dice"`), integer `count` (`1`–`10`, default `1`), `sides` (`2`–`100`, default `6`), and integer `min`/`max` (`-1000000`–`1000000`, default `1`–`100`, requiring `min <= max`).
+**`random` (official plugin)**: defaults to 1D6. Optional `mode` (`"dice"` | `"coin"` | `"integer"`, default `"dice"`), integer `count` (`1`–`10`, default `1`), `sides` (`2`–`100`, default `6`), integer `min`/`max` (`-1000000`–`1000000`, default `1`–`100`, requiring `min <= max`), and optional custom `title` (string). Zones sharing a `resourceId` in one Space must agree on configuration.
 
 ```json
 {

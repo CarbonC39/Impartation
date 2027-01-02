@@ -123,7 +123,12 @@ async function buildPackage({ id, source, target, clientLicense }) {
     copyFile(manifestFile, join(targetDir, 'manifest.json')),
   ];
   if (manifest.client?.style) {
-    writes.push(copyFile(resolve(root, source, 'style.css'), join(targetDir, 'style.css')));
+    const styleFile = resolve(root, source, 'style.css');
+    const styleInfo = await lstat(styleFile);
+    if (styleInfo.isSymbolicLink() || !styleInfo.isFile()) {
+      throw new Error(`Plugin "${source}" style.css must be a regular file`);
+    }
+    writes.push(copyFile(styleFile, join(targetDir, 'style.css')));
   }
   await Promise.all(writes);
   await copyAllowedAssets(resolve(root, source, 'assets'), join(targetDir, 'assets'));

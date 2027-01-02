@@ -29,6 +29,10 @@ export function scopePluginAudio(
         if (isLive()) listener(status);
       };
       const unsubscribe = audio.onMusicStatus!(wrapped);
+      if (!isLive()) {
+        unsubscribe();
+        return () => {};
+      }
       const release = () => {
         if (statusUnsubs.delete(release)) unsubscribe();
       };

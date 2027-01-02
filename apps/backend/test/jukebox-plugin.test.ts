@@ -929,60 +929,168 @@ describe('plugins/jukebox/client.ts panel UI, local mute, blocked/error recovery
 
   test('two devices with 30s local clock skew entering 30s apart align to the same server timeline', async t => {
     const track: JukeboxTrack = { id: 't1', title: 'Sync Song', url: '/audio/t1.ogg', durationMs: 120_000 };
-    // Server time advances from 100_000 (track start) to 130_000 (latecomer enters).
-    let serverTime = 130_000;
+    let serverTime = 100_000;
+    const sharedState: JukeboxPlaybackState = {
+      collection: 'default',
+      trackCount: 1,
+      playing: true,
+      mode: 'loop',
+      loop: true,
+      track,
+      playbackId: 'pb-sync',
+      startedAt: 100_000,
+      requestedBy: 'DJ',
+      source: 'manual',
+      updatedAt: 100_000,
+    };
+
+    // Device 1 enters at t=100_000 (local clock +30s ahead does not affect serverNow).
     const f1 = createPanelAndMapFixture({
       tracks: [track],
       initialPlayingTrackId: 't1',
       serverNow: () => serverTime,
     });
+    t.after(() => f1.cleanup());
+    await flush();
+    f1.emitStateEvent(sharedState, 2);
+    assert.equal(f1.body.find(el => el.classList.contains('jukebox-time'))?.textContent, '00:00 / 02:00');
+
+    // 30s later, Device 2 enters (local clock -30s behind, still synced to serverTime=130_000).
+    serverTime = 130_000;
     const f2 = createPanelAndMapFixture({
       tracks: [track],
       initialPlayingTrackId: 't1',
       serverNow: () => serverTime,
     });
-    t.after(() => {
-      f1.cleanup();
-      f2.cleanup();
-    });
+    t.after(() => f2.cleanup());
     await flush();
+    f1.emitStateEvent(sharedState, 2);
+    f2.emitStateEvent(sharedState, 2);
 
-    // Both panels read elapsed time exclusively from ctx.serverNow() - state.startedAt (independent of local clock skew).
-    const time1 = f1.body.find(el => el.classList.contains('jukebox-time'))?.textContent;
-    const time2 = f2.body.find(el => el.classList.contains('jukebox-time'))?.textContent;
-    assert.equal(time1, time2);
-    assert.equal(time1, '02:00 / 02:00'.replace('02:00 /', '00:00 /'));
-    // Note: startedAt in fixture is 10_000, serverTime is 130_000 -> 120_000 % 120_000 = 00:00 for single-track loop!
-    serverTime = 145_000; // +15s later -> 135_000 % 120_000 = 15s (00:15 / 02:00)
-    f1.emitStateEvent({
-      collection: 'default',
-      trackCount: 1,
-      playing: true,
-      mode: 'loop',
-      loop: true,
-      track,
-      playbackId: 'pb-sync',
-      startedAt: 100_000,
-      requestedBy: 'DJ',
-      source: 'manual',
-      updatedAt: 100_000,
-    }, 2);
-    f2.emitStateEvent({
-      collection: 'default',
-      trackCount: 1,
-      playing: true,
-      mode: 'loop',
-      loop: true,
-      track,
-      playbackId: 'pb-sync',
-      startedAt: 100_000,
-      requestedBy: 'DJ',
-      source: 'manual',
-      updatedAt: 100_000,
-    }, 2);
-    const synced1 = f1.body.find(el => el.classList.contains('jukebox-time'))?.textContent;
-    const synced2 = f2.body.find(el => el.classList.contains('jukebox-time'))?.textContent;
-    assert.equal(synced1, '00:45 / 02:00');
-    assert.equal(synced2, '00:45 / 02:00');
+    assert.equal(f1.body.find(el => el.classList.contains('jukebox-time'))?.textContent, '00:30 / 02:00');
+    assert.equal(f2.body.find(el => el.classList.contains('jukebox-time'))?.textContent, '00:30 / 02:00');
+  });
+
+  test('server rejects reserved collection names like constructor and never hits Object.prototype', () => {
+    const badZone = makeZone({ id: 'jb-proto', resourceId: 'jb-proto', properties: { collection: 'constructor' } });
+    assert.throws(() => jukeboxServer.validateZone?.(badZone), /collection/);
+    const instance = jukeboxServer.create({
+      spaceId: 'main',
+      pluginId: 'jukebox',
+      config: { collections: {} },
+      kv: createNoopKv(),
+      signal: new AbortController().signal,
+      setTimeout: () => ({ clear() {} }),
+      setInterval: () => ({ clear() {} }),
+      publishResource: () => 1,
+    });
+    const res = instance.onOpen?.({
+      spaceId: 'main',
+      pluginId: 'jukebox',
+      mapId: 'lobby',
+      zone: badZone,
+      resourceId: 'jb-proto',
+      kv: createNoopKv(),
+      signal: new AbortController().signal,
+      participants: () => [],
+      actor: { sessionId: 's1', userId: 'u1', name: 'Alice', role: 'member', mapId: 'lobby', privateAreaId: '' },
+      assertStillValid: async () => true,
+      broadcast: () => {},
+      nextRevision: () => 1,
+    });
+    assert.ok(res && !(res instanceof Promise));
+    const data = res.data as { state: JukeboxPlaybackState; page: JukeboxCatalogPage };
+    assert.equal(data.state.trackCount, 0);
+    assert.deepEqual(data.page.items, []);
+    instance.dispose?.();
+  });
+
+  test('jukebox:state broadcast arriving before ctx.open() settles does not discard initial catalog page', async () => {
+    const tracks: JukeboxTrack[] = [
+      { id: 't1', title: 'Rain', url: '/audio/t1.ogg', durationMs: 60_000 },
+      { id: 't2', title: 'Sun', url: '/audio/t2.ogg', durationMs: 60_000 },
+    ];
+    const zone = makeZone({ id: 'jb-race', resourceId: 'jb-race' });
+    const doc = new FakeDocument();
+    const body = doc.createElement('div');
+    const eventListeners = new Set<(event: PluginEventMessage) => void>();
+    let resolveOpen!: (res: PluginResponse) => void;
+    const openPromise = new Promise<PluginResponse>(resolve => { resolveOpen = resolve; });
+
+    const ctx: ClientPluginContext = {
+      pluginId: 'jukebox',
+      zone,
+      assetUrl: p => p,
+      signal: new AbortController().signal,
+      open: () => openPromise,
+      resync: async () => ({ ok: true, revision: 2, data: {} }),
+      command: async () => ({ ok: true, revision: 2, data: {} }),
+      closeSession: async () => {},
+      onEvent: listener => {
+        eventListeners.add(listener);
+        return () => { eventListeners.delete(listener); };
+      },
+      serverNow: () => 10_000,
+      isConnected: () => true,
+    };
+    const controls: ClientPluginModalControls = {
+      setTitle() {},
+      setSubtitle() {},
+      setStatus() {},
+      close() {},
+    };
+    const unmount = jukeboxClient.mount(body as unknown as HTMLElement, controls, ctx);
+    try {
+      // Broadcast rev 2 arrives while ctx.open() (rev 1) is still in flight.
+      const rev2State: JukeboxPlaybackState = {
+        collection: 'default',
+        trackCount: 2,
+        playing: true,
+        mode: 'shuffle',
+        loop: false,
+        track: tracks[1]!,
+        playbackId: 'pb-2',
+        startedAt: 10_000,
+        requestedBy: 'Bob',
+        source: 'manual',
+        updatedAt: 10_000,
+      };
+      for (const fn of eventListeners) {
+        fn({
+          pluginId: 'jukebox',
+          mapId: 'lobby',
+          zoneId: zone.id,
+          resourceId: zone.resourceId,
+          revision: 2,
+          event: 'jukebox:state',
+          payload: { state: rev2State },
+        });
+      }
+
+      // Now ctx.open() settles with older rev 1 + initial catalog page.
+      resolveOpen({
+        ok: true,
+        revision: 1,
+        data: {
+          state: { ...rev2State, track: tracks[0]!, playbackId: 'pb-1', requestedBy: 'Alice' },
+          page: {
+            offset: 0,
+            limit: 20,
+            total: 2,
+            hasMore: false,
+            items: tracks.map(({ id, title, durationMs }) => ({ id, title, durationMs })),
+          },
+        },
+      });
+      await flush();
+
+      // Catalog page must be populated AND newer rev 2 state preserved.
+      const rows = body.findAll(el => el.classList.contains('jukebox-track-row'));
+      assert.equal(rows.length, 2);
+      const status = body.find(el => el.classList.contains('jukebox-status'))?.textContent;
+      assert.match(status ?? '', /Sun/);
+    } finally {
+      unmount?.();
+    }
   });
 });

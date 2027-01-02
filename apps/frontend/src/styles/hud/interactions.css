@@ -599,7 +599,7 @@
     padding: 8px 10px;
     border-radius: var(--radius-md);
     background: var(--danger-soft);
-    color: var(--danger-ink);
+    color: var(--ink);
   }
 
   .imp-timer-confirm-text {

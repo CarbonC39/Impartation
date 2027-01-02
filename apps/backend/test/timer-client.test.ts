@@ -525,13 +525,14 @@ test('exiting a private area immediately clears private timer state, pinned HUD,
     assert.equal(h.hud.hidden, false);
     assert.match(h.hud.fullText(), /^私密会议 /);
 
-    // Leave private room -> panel closes, HUD hides immediately, reminder is cleared.
+    // Leave private room -> panel closes, HUD hides immediately, DOM cleared, reminder is cleared.
     player.privateAreaId = '';
     player.x = 352;
     player.y = 384;
     h.emitState();
     assert.equal(h.openId, undefined);
     assert.equal(h.hud.hidden, true);
+    assert.equal(h.hud.fullText(), '');
 
     // Even if a stale finish packet arrives, it is ignored and never rings.
     h.emitSync({
@@ -540,6 +541,63 @@ test('exiting a private area immediately clears private timer state, pinned HUD,
     });
     assert.equal(h.notifyCount, 0);
     assert.equal(h.hud.hidden, true);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('clock sync stays monotonic across timer:sync and reconnect, mode tabs omit aria-pressed, and draftLabel clears after reset', () => {
+  const h = createHarness();
+  try {
+    h.interaction.setZone(h.publicZone);
+    h.interaction.activate();
+    const body = h.body!;
+
+    // role="tab" mode buttons must not carry aria-pressed.
+    for (const id of ['#timer-mode-countdown', '#timer-mode-stopwatch', '#timer-mode-pomodoro']) {
+      const btn = body.querySelector(id);
+      assert.equal(btn?.getAttribute('role'), 'tab');
+      assert.equal(btn?.getAttribute('aria-pressed'), null);
+    }
+
+    // Set a label, transition to running, then reset to idle -> draftLabel & input cleared.
+    const labelInput = body.querySelector('#timer-label-input')!;
+    labelInput.value = '临时会议';
+    labelInput.dispatch('input');
+    const t = h.publicTimers.get('focus-corner')!;
+    t.mode = 'countdown';
+    t.status = 'running';
+    t.label = '临时会议';
+    t.endsAt = 40_000;
+    t.runId = 1;
+    h.emitState();
+    t.status = 'idle';
+    t.label = '';
+    t.endsAt = 0;
+    h.emitState();
+    assert.equal(labelInput.value, '');
+
+    // Pin a running timer: HUD separates title and time spans.
+    t.status = 'running';
+    t.label = '超长标题测试用来验证不会被时间截断';
+    t.endsAt = 70_000;
+    h.emitState();
+    body.querySelector('#timer-pin-btn')!.click();
+    assert.ok(h.hud.querySelector('.imp-timer-pin-title'));
+    assert.ok(h.hud.querySelector('.imp-timer-pin-time'));
+
+    // Newer explicit timer:sync serverTime must NOT be rewound by an older room.state.serverTime patch.
+    h.emitSync({ timers: [], serverTime: 25_000 });
+    assert.equal(body.querySelector('#timer-time')?.textContent, '00:45');
+    h.state.serverTime = 10_000;
+    h.emitState();
+    assert.equal(body.querySelector('#timer-time')?.textContent, '00:45');
+
+    // Disconnect then reconnect before serverTime advances must not rewind backwards.
+    h.interaction.setConnected(false);
+    h.interaction.setConnected(true);
+    h.emitState();
+    assert.equal(h.hud.querySelector('.imp-timer-pin-time')?.textContent, ' 00:45');
   } finally {
     h.cleanup();
   }

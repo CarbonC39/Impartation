@@ -129,7 +129,8 @@ function statusHeadlineFor(
 export class TimerInteraction extends PanelInteraction {
   private mountedView?: MountedTimerView;
   private serverTime = 0;
-  private lastServerTime?: number;
+  private lastStateServerTime?: number;
+  private lastAppliedServerTime?: number;
   private receivedAt = 0;
   private pinned?: PinnedTimerRef;
   private pinInterval?: ReturnType<typeof setInterval>;
@@ -149,15 +150,17 @@ export class TimerInteraction extends PanelInteraction {
   private lastAnnouncedStatus = '';
   private lastObservedPanelStatus?: TimerStatus;
   private syncEpoch = 0;
+  private privateSyncInFlight = 0;
 
   private readonly offSyncMessage?: () => void;
-  private readonly onRoomState = () => {
+
+  protected override onRoomStateChange(): void {
     this.syncClockFromState();
     this.purgeUnauthorized();
     this.checkReminders();
     this.renderPinned();
     if (this.mountedView) this.render();
-  };
+  }
 
   constructor(
     room: Room<SpaceProtocol>,
@@ -170,7 +173,6 @@ export class TimerInteraction extends PanelInteraction {
       panelId: 'timer-panel',
       size: 'sm',
     });
-    this.room.onStateChange(this.onRoomState);
     if (typeof this.room.onMessage === 'function') {
       this.offSyncMessage = this.room.onMessage('timer:sync', message => {
         this.handleSyncMessage(message);
@@ -186,11 +188,10 @@ export class TimerInteraction extends PanelInteraction {
     const wasConnected = this.connected;
     if (wasConnected && !value) {
       this.serverTime += performance.now() - this.receivedAt;
+      this.receivedAt = performance.now();
+    } else if (!wasConnected && value) {
+      this.receivedAt = performance.now();
     }
-    if (wasConnected !== value) {
-      this.lastServerTime = undefined;
-    }
-    this.receivedAt = performance.now();
     super.setConnected(value);
     if (!wasConnected && value) {
       void this.requestPrivateSync();
@@ -201,7 +202,6 @@ export class TimerInteraction extends PanelInteraction {
   override dispose(): void {
     this.syncEpoch += 1;
     this.offSyncMessage?.();
-    this.room.onStateChange.remove(this.onRoomState);
     this.setPinned(undefined);
     this.privateTimers.clear();
     this.reminders.clear();
@@ -216,9 +216,23 @@ export class TimerInteraction extends PanelInteraction {
 
   private syncClockFromState(explicitServerTime?: number): void {
     if (!this.connected) return;
-    const candidate = explicitServerTime ?? this.room.state?.serverTime;
-    if (typeof candidate === 'number' && Number.isFinite(candidate) && this.lastServerTime !== candidate) {
-      this.lastServerTime = candidate;
+    let candidate: number | undefined;
+    if (explicitServerTime !== undefined) {
+      candidate = explicitServerTime;
+    } else {
+      const stateTime = this.room.state?.serverTime;
+      if (typeof stateTime === 'number' && Number.isFinite(stateTime) && stateTime > 0 && stateTime !== this.lastStateServerTime) {
+        this.lastStateServerTime = stateTime;
+        candidate = stateTime;
+      }
+    }
+    if (
+      typeof candidate === 'number'
+      && Number.isFinite(candidate)
+      && candidate > 0
+      && (this.lastAppliedServerTime === undefined || candidate > this.lastAppliedServerTime)
+    ) {
+      this.lastAppliedServerTime = candidate;
       this.serverTime = candidate;
       this.receivedAt = performance.now();
     }
@@ -337,6 +351,7 @@ export class TimerInteraction extends PanelInteraction {
   private async requestPrivateSync(): Promise<void> {
     if (!this.connected || typeof this.room.request !== 'function') return;
     const epoch = ++this.syncEpoch;
+    this.privateSyncInFlight += 1;
     try {
       const response = await this.room.request('timerSync', {});
       if (epoch !== this.syncEpoch || !this.connected) return;
@@ -357,6 +372,8 @@ export class TimerInteraction extends PanelInteraction {
       if (this.mountedView) this.render();
     } catch {
       // Disconnected or superseded; next reconnect or open will sync again.
+    } finally {
+      this.privateSyncInFlight = Math.max(0, this.privateSyncInFlight - 1);
     }
   }
 
@@ -389,9 +406,9 @@ export class TimerInteraction extends PanelInteraction {
 
   private isInsideCurrentZone(): boolean {
     if (!this.current) return false;
-    const world = this.options.world?.();
+    if (this.options.world && !this.options.world()) return false;
     const player = this.currentPlayer();
-    if (!world || !player) return true;
+    if (!player) return false;
     return contains(this.current, player.x, player.y);
   }
 
@@ -427,7 +444,6 @@ export class TimerInteraction extends PanelInteraction {
     attr: 'aria-selected' | 'aria-pressed',
   ): void {
     button.setAttribute(attr, String(selected));
-    if (attr === 'aria-selected') button.setAttribute('aria-pressed', String(selected));
     let labelSpan = button.querySelector<HTMLSpanElement>('.imp-timer-choice-label');
     const existingIcon = button.querySelector('.imp-icon');
     if (!labelSpan || (selected && !existingIcon) || (!selected && existingIcon)) {
@@ -899,36 +915,45 @@ export class TimerInteraction extends PanelInteraction {
       this.pinInterval = undefined;
     }
     hud.hidden = !this.pinned;
-    if (!this.pinned) return;
+    if (!this.pinned) {
+      hud.replaceChildren();
+      return;
+    }
 
     const snapshot = this.snapshotFor(this.pinned.resourceId);
     if (!snapshot) {
-      if (this.connected && this.pinned.isPrivate) {
+      if (this.connected && this.pinned.isPrivate && this.privateSyncInFlight === 0) {
         this.setPinned(undefined);
         return;
       }
       const initial = timerInitialValues(this.pinned.config);
-      const fallbackText = `${MODE_LABELS[initial.mode]} ${formatTimerMs(initial.remainingMs, initial.mode)}${this.connected ? '' : ' · 等待重连'}`;
-      this.writeHudText(hud, fallbackText);
+      const suffix = this.connected ? '' : ' · 等待重连';
+      this.writeHudText(hud, MODE_LABELS[initial.mode], `${formatTimerMs(initial.remainingMs, initial.mode)}${suffix}`);
       return;
     }
     const ms = timerDisplayMs(snapshot, this.estimatedServerNow());
     const formatted = formatTimerMs(ms, snapshot.mode);
     const title = hudTitleFor(snapshot);
     const suffix = this.connected ? '' : ' · 等待重连';
-    this.writeHudText(hud, `${title} ${formatted}${suffix}`);
+    this.writeHudText(hud, title, `${formatted}${suffix}`);
   }
 
-  private writeHudText(hud: HTMLElement, text: string): void {
+  private writeHudText(hud: HTMLElement, title: string, timeText: string): void {
     hud.classList.add('imp-timer-cap');
-    let textNode = hud.querySelector<HTMLSpanElement>('.imp-timer-pin-text');
-    if (!textNode || !hud.querySelector('.imp-icon')) {
+    let titleNode = hud.querySelector<HTMLSpanElement>('.imp-timer-pin-title');
+    let timeNode = hud.querySelector<HTMLSpanElement>('.imp-timer-pin-time');
+    if (!titleNode || !timeNode || !hud.querySelector('.imp-icon')) {
+      const doc = hud.ownerDocument ?? document;
       const icon = createIcon('timer', 'imp-icon-xs');
-      textNode = (hud.ownerDocument ?? document).createElement('span');
-      textNode.className = 'imp-timer-pin-text';
-      hud.replaceChildren(icon, textNode);
+      titleNode = doc.createElement('span');
+      titleNode.className = 'imp-timer-pin-title';
+      timeNode = doc.createElement('span');
+      timeNode.className = 'imp-timer-pin-time';
+      hud.replaceChildren(icon, titleNode, timeNode);
     }
-    if (textNode.textContent !== text) textNode.textContent = text;
+    if (titleNode.textContent !== title) titleNode.textContent = title;
+    const formattedTime = ` ${timeText}`;
+    if (timeNode.textContent !== formattedTime) timeNode.textContent = formattedTime;
   }
 
   private renderPersonalButton(
@@ -962,6 +987,8 @@ export class TimerInteraction extends PanelInteraction {
     if (snapshot && snapshot.status === 'idle' && this.lastObservedPanelStatus && this.lastObservedPanelStatus !== 'idle') {
       this.draftMode = snapshot.mode;
       this.draftPhase = snapshot.phase === 'break' ? 'break' : 'focus';
+      this.draftLabel = '';
+      if (view.labelInput.value !== '') view.labelInput.value = '';
     }
     if (snapshot) this.lastObservedPanelStatus = snapshot.status;
     if (!isActive) this.confirmingReset = false;
@@ -1065,7 +1092,7 @@ export class TimerInteraction extends PanelInteraction {
 
     const activeStopwatch = Boolean(snapshot && !isIdle && snapshot.mode === 'stopwatch');
     const isReminded = this.reminders.has(zone.resourceId);
-    view.remind.disabled = activeStopwatch;
+    view.remind.disabled = activeStopwatch && !isReminded;
     this.renderPersonalButton(
       view.remind,
       isReminded ? 'bell' : 'bellOff',

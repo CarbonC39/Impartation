@@ -50,8 +50,26 @@ const plugin: ServerPluginModule = {
   },
 
   prepare({ references }) {
+    const configsByResource = new Map<string, { config: RandomConfig; location: string }>();
     for (const ref of references) {
-      readConfig(ref.zone);
+      const config = readConfig(ref.zone);
+      const key = `${ref.spaceId}\0${ref.zone.resourceId}`;
+      const location = `${ref.mapId}/${ref.zone.id}`;
+      const existing = configsByResource.get(key);
+      if (
+        existing && (
+          existing.config.mode !== config.mode
+          || existing.config.count !== config.count
+          || existing.config.sides !== config.sides
+          || existing.config.min !== config.min
+          || existing.config.max !== config.max
+        )
+      ) {
+        throw new Error(
+          `Random resource "${ref.zone.resourceId}" in Space "${ref.spaceId}" has conflicting configurations at "${existing.location}" and "${location}"`,
+        );
+      }
+      configsByResource.set(key, { config, location });
     }
     return {};
   },

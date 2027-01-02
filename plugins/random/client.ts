@@ -233,6 +233,7 @@ export default {
       actionLabel.textContent = pendingRoll ? formatPendingLabel(config) : formatActionLabel(config, hasResult);
       actionBtn.disabled = loading || pendingRoll || !ctx.isConnected();
       actionBtn.setAttribute('aria-busy', pendingRoll ? 'true' : 'false');
+      retryBtn.disabled = loading || !ctx.isConnected();
     };
 
     const renderEmptyStage = () => {
@@ -248,7 +249,11 @@ export default {
     };
 
     const renderDiceStage = (result: RandomResult) => {
-      const usePips = config.mode === 'dice' && config.sides === 6 && result.values.length <= 6;
+      const usePips =
+        config.mode === 'dice'
+        && config.sides === 6
+        && result.values.length <= 6
+        && result.values.every(v => v >= 1 && v <= 6);
       const isSingle = result.values.length === 1;
       const row = doc.createElement('div');
       row.className = isSingle ? 'random-plugin-dice-row is-single' : 'random-plugin-dice-row';
@@ -429,13 +434,15 @@ export default {
         renderHistory();
         updateActionButton();
       }
-      if (update.needsResync) {
+      if (update.needsResync && !loading) {
         scheduleResync();
       }
     };
 
+    let loadGeneration = 0;
     const loadInitial = () => {
       if (disposed || signal.aborted) return;
+      const gen = ++loadGeneration;
       loading = true;
       errorBox.hidden = true;
       controls.setStatus('');
@@ -443,7 +450,7 @@ export default {
       updateActionButton();
 
       void ctx.open().then(response => {
-        if (disposed || signal.aborted) return;
+        if (disposed || signal.aborted || gen !== loadGeneration) return;
         loading = false;
         if (!response.ok) {
           errorBox.hidden = false;
@@ -458,7 +465,7 @@ export default {
           : 0;
         applySnapshotResponse(rev, response.data);
       }).catch(() => {
-        if (disposed || signal.aborted) return;
+        if (disposed || signal.aborted || gen !== loadGeneration) return;
         loading = false;
         errorBox.hidden = false;
         errorText.textContent = '连接已断开，请重试';
@@ -496,6 +503,7 @@ export default {
     });
 
     retryBtn.addEventListener('click', () => {
+      if (loading) return;
       loadInitial();
     });
 

@@ -196,9 +196,15 @@
     color: var(--sel-ink);
   }
 
-  .imp-timer-pin-text {
+  .imp-timer-pin-title {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .imp-timer-pin-time {
+    flex: none;
     white-space: nowrap;
   }
 

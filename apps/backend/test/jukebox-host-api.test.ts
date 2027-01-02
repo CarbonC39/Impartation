@@ -767,9 +767,14 @@ describe('PluginRoomHost publishResource', () => {
     assert.equal(sent.get('room-b-lobby')!.filter(e => e.resourceId === 'vip-deck').length, 0);
     assert.equal(sent.get('pub-studio')!.filter(e => e.resourceId === 'vip-deck').length, 0);
 
-    // 3. Rejects nonexistent resource or another plugin's resource.
+    // 3. Rejects nonexistent resource, another plugin's resource, or oversized payload without advancing revision.
     assert.throws(() => initCtx.publishResource('unknown-deck', 'jukebox:state', {}), /资源不在当前操作范围内/);
     assert.throws(() => initCtx.publishResource('dice-table', 'jukebox:state', {}), /资源不在当前操作范围内/);
+    assert.throws(
+      () => initCtx.publishResource('shared-pub', 'jukebox:state', { huge: 'x'.repeat(20_000) }),
+      /within 16384 bytes/,
+    );
+    assert.equal(sent.get('pub-lobby')!.length, 1);
 
     // 4. Server-scheduled auto-advance works with ZERO active subscriptions (even after requester left).
     let scheduledRev = 0;

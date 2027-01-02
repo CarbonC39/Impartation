@@ -29,7 +29,7 @@ nix-shell -p chromium --run 'PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromi
 
 Node tests cover shared protocol and input validation, client configuration parsing, Tiled parsing and square `tileSize` (8–64) scaling rules, world asset resolution and the `validate:world` CLI, plugin runtime/host and `plugin_kv` isolation, emote catalog and frontend rendering logic, presence/away status and audio mixer/jukebox library, authoritative movement and interaction permissions (including `timer` privacy domains), account and admin actions, SQLite migrations, Space/Portal isolation, WebRTC signaling, and external web tool configuration.
 
-Browser tests cover account flows, map and character rendering, movement and actions, chat and built-in interactions, Space navigation, reconnects, external tool entries, and proximity voice. Tests use temporary databases and maps and do not modify product maps. Test files are in `apps/backend/test/` and `apps/frontend/e2e/`.
+Browser tests cover account flows, map and character rendering, movement and actions, chat and built-in interactions, official plugins (`random` and `jukebox`), Space navigation, reconnects, external tool entries, and proximity voice. Tests use temporary databases and maps and do not modify product maps. Test files are in `apps/backend/test/` and `apps/frontend/e2e/`.
 
 Automated checks are not acceptance testing in the target environment. Real external service login, drawing, collaboration persistence, and YouTube/Bilibili playback require separate verification. Browser tests currently cover Chromium only, not Firefox, WebKit, real touch devices, or poor-network stress.
 

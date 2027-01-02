@@ -1,4 +1,19 @@
-export type RandomMode = 'dice' | 'coin' | 'integer';
+import {
+  RANDOM_DEFAULT_COUNT,
+  RANDOM_DEFAULT_MAX,
+  RANDOM_DEFAULT_MIN,
+  RANDOM_DEFAULT_MODE,
+  RANDOM_DEFAULT_SIDES,
+  RANDOM_MAX_COUNT,
+  RANDOM_MAX_INTEGER,
+  RANDOM_MAX_SIDES,
+  RANDOM_MIN_COUNT,
+  RANDOM_MIN_INTEGER,
+  RANDOM_MIN_SIDES,
+  type RandomMode,
+} from '../../packages/shared/src/official-plugins.js';
+
+export type { RandomMode };
 
 export interface RandomConfig {
   mode: RandomMode;
@@ -33,19 +48,19 @@ export const RANDOM_COMMAND_ROLL = 'roll';
 export const RANDOM_EVENT_ROLLED = 'rolled';
 
 export const RANDOM_DEFAULT_CONFIG: RandomConfig = {
-  mode: 'dice',
-  count: 1,
-  sides: 6,
-  min: 1,
-  max: 100,
+  mode: RANDOM_DEFAULT_MODE,
+  count: RANDOM_DEFAULT_COUNT,
+  sides: RANDOM_DEFAULT_SIDES,
+  min: RANDOM_DEFAULT_MIN,
+  max: RANDOM_DEFAULT_MAX,
 };
 
-const DICE_COUNT_MIN = 1;
-const DICE_COUNT_MAX = 10;
-const DICE_SIDES_MIN = 2;
-const DICE_SIDES_MAX = 100;
-const INTEGER_BOUND_MIN = -1_000_000;
-const INTEGER_BOUND_MAX = 1_000_000;
+const DICE_COUNT_MIN = RANDOM_MIN_COUNT;
+const DICE_COUNT_MAX = RANDOM_MAX_COUNT;
+const DICE_SIDES_MIN = RANDOM_MIN_SIDES;
+const DICE_SIDES_MAX = RANDOM_MAX_SIDES;
+const INTEGER_BOUND_MIN = RANDOM_MIN_INTEGER;
+const INTEGER_BOUND_MAX = RANDOM_MAX_INTEGER;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -136,7 +151,12 @@ export function parseRandomRollPayload(value: unknown): RandomRollPayload | null
     return null;
   }
   if (value.prevRevision >= result.revision) return null;
-  const config = value.config !== undefined ? parseRandomConfig(value.config) ?? undefined : undefined;
+  let config: RandomConfig | undefined;
+  if (value.config !== undefined) {
+    const parsedConfig = parseRandomConfig(value.config);
+    if (!parsedConfig) return null;
+    config = parsedConfig;
+  }
   return {
     result,
     prevRevision: value.prevRevision,

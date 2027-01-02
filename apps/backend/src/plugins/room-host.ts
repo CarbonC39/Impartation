@@ -324,17 +324,27 @@ export class PluginRoomHost {
     if (!eventName) throw new PluginKvError('INVALID_KEY', 'Event name is required');
     const targets = this.resourceTargets(pluginId, id);
     if (targets.length === 0) throw wrongResource();
-    const revision = this.revision(pluginId, id, true);
+    const nextRevision = this.revision(pluginId, id, false) + 1;
+    const messages: Array<{ privateAreaId: string; message: PluginEventMessage }> = [];
     for (const target of targets) {
-      this.broadcastMap(target.privateAreaId, {
+      const message: PluginEventMessage = {
         pluginId,
         mapId: target.mapId,
         zoneId: target.zoneId,
         resourceId: id,
-        revision,
+        revision: nextRevision,
         event: eventName,
         payload,
-      });
+      };
+      if (!jsonWithinLimit(message, PLUGIN_MAX_EVENT_BYTES)) {
+        throw new PluginKvError('INVALID_VALUE', `Plugin event payload must be JSON-serializable and within ${PLUGIN_MAX_EVENT_BYTES} bytes`);
+      }
+      messages.push({ privateAreaId: target.privateAreaId, message });
+    }
+    const revision = this.revision(pluginId, id, true);
+    for (const entry of messages) {
+      entry.message.revision = revision;
+      this.broadcastMap(entry.privateAreaId, entry.message);
     }
     return revision;
   }

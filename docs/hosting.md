@@ -32,7 +32,7 @@ docker run -d --name impartation --restart unless-stopped \
 | 插件 | `/app/plugins/dist/{web,random,jukebox}`（随镜像内置） | 无需官方开关。外置插件挂载至 `<WORLD_DIR>/plugins/<id>/` 并显式设置 `ENABLED_PLUGINS` |
 | 外部工具内容 | 各工具自己的存储 | 按对应服务单独维护 |
 
-留言按 `(Space ID, resourceId)` 保存。保持现有留言数据时不要更改 Space ID；改 ID 会建立新的数据范围，不会自动迁移留言。Space room 内的玩家、计时器、私密区域和家具选择属于运行状态，房间销毁或后端重启后不恢复。
+留言按 `(Space ID, resourceId)` 保存。保持现有留言数据时不要更改 Space ID；改 ID 会建立新的数据范围，不会自动迁移留言。Space room 内的玩家、计时器、随机结果历史、点唱机播放状态、私密区域和家具选择属于运行状态，房间销毁或后端重启后不恢复。
 
 ## 统一世界目录与 Space 配置
 

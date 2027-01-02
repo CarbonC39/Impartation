@@ -32,7 +32,7 @@ The current deployment uses one backend process and local SQLite. Each Space has
 | Plugins | `/app/plugins/dist/{web,random,jukebox}` (bundled in image) | No official toggle needed. Mount external plugins under `<WORLD_DIR>/plugins/<id>/` and set `ENABLED_PLUGINS` |
 | External tool content | Each tool's own storage | Maintain each service separately |
 
-Board posts are stored by `(Space ID, resourceId)`. Keep Space IDs unchanged to retain existing posts; changing an ID creates a new data scope and does not migrate posts. Players, timers, private areas, and furniture selection in a Space room are runtime state and are lost when the room is destroyed or the backend restarts.
+Board posts are stored by `(Space ID, resourceId)`. Keep Space IDs unchanged to retain existing posts; changing an ID creates a new data scope and does not migrate posts. Players, timers, random roll history, jukebox playback state, private areas, and furniture selection in a Space room are runtime state and are lost when the room is destroyed or the backend restarts.
 
 ## Configure Spaces and maps
 

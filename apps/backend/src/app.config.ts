@@ -74,14 +74,17 @@ export const server = defineServer({
       res.sendFile(
         entry.filePath,
         { dotfiles: 'allow', etag: false, lastModified: false, cacheControl: false },
-        (error: (Error & { status?: number; statusCode?: number; headers?: Record<string, string> }) | undefined) => {
-          if (!error || res.headersSent) return;
+        (error: (NodeJS.ErrnoException & { status?: number; statusCode?: number; headers?: Record<string, string> }) | undefined) => {
+          if (!error || res.headersSent || res.destroyed || error.code === 'ECONNABORTED') return;
+          res.setHeader('Cache-Control', 'no-store');
+          res.removeHeader('ETag');
+          res.removeHeader('Accept-Ranges');
           if (error.headers) {
             for (const [key, value] of Object.entries(error.headers)) {
               res.setHeader(key, value);
             }
           }
-          res.sendStatus(error.statusCode ?? error.status ?? 500);
+          res.status(error.statusCode ?? error.status ?? 500).end();
         },
       );
     });

@@ -5,6 +5,7 @@ import type {
   ServerPluginModule,
   Zone,
 } from '@impartation/shared';
+import { isValidJukeboxCollectionName } from '../../packages/shared/src/official-plugins.js';
 
 export interface JukeboxTrack {
   id: string;
@@ -64,7 +65,6 @@ const DEFAULT_COLLECTION = 'default';
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
 const MAX_PAGE_BYTES = 32_768;
-const MAX_COLLECTION_NAME_LENGTH = 64;
 const MAX_CATCHUP_ROUNDS = 100;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -82,19 +82,10 @@ function validateCollectionName(raw: unknown, contextLabel: string): string {
   if (typeof raw !== 'string') {
     throw fieldError('collection', `${contextLabel}: collection must be a string`);
   }
-  const trimmed = raw.trim();
-  if (
-    !trimmed
-    || trimmed !== raw
-    || trimmed.length > MAX_COLLECTION_NAME_LENGTH
-    || trimmed === '.'
-    || trimmed === '..'
-    || trimmed.startsWith('.')
-    || /[/\\:?#%*"<>|\x00-\x1f\x7f]/.test(trimmed)
-  ) {
+  if (!isValidJukeboxCollectionName(raw)) {
     throw fieldError('collection', `${contextLabel}: collection must be a single valid directory name`);
   }
-  return trimmed;
+  return raw;
 }
 
 function readZoneCollection(zone: Readonly<Zone>): string {
@@ -246,9 +237,11 @@ export default {
   },
 
   create(init) {
-    const collections = normalizeCollections(init.config.collections);
+    const normalized = normalizeCollections(init.config.collections);
+    const collections = new Map<string, JukeboxTrack[]>();
     const trackMaps = new Map<string, Map<string, JukeboxTrack>>();
-    for (const [name, list] of Object.entries(collections)) {
+    for (const [name, list] of Object.entries(normalized)) {
+      collections.set(name, list);
       trackMaps.set(name, new Map(list.map(track => [track.id, track])));
     }
 
@@ -257,7 +250,7 @@ export default {
     let activeTimer: PluginTimerHandle | null = null;
     let disposed = false;
 
-    const getTracks = (collection: string): readonly JukeboxTrack[] => collections[collection] ?? [];
+    const getTracks = (collection: string): readonly JukeboxTrack[] => collections.get(collection) ?? [];
     const getTrack = (collection: string, trackId: string | null): JukeboxTrack | null => {
       if (!trackId) return null;
       return trackMaps.get(collection)?.get(trackId) ?? null;
@@ -391,8 +384,8 @@ export default {
       }
 
       const totalCollectionMs = tracks.reduce((sum, item) => sum + item.durationMs, 0);
-      const maxAdvanceSteps = Math.max(tracks.length * MAX_CATCHUP_ROUNDS, 100);
-      if (totalCollectionMs > 0 && now - resource.startedAt > totalCollectionMs * MAX_CATCHUP_ROUNDS) {
+      const maxAdvanceSteps = Math.min(Math.max(tracks.length * 3, 100), tracks.length * MAX_CATCHUP_ROUNDS);
+      if (totalCollectionMs > 0 && now - resource.startedAt >= totalCollectionMs * 2) {
         const skipped = Math.floor((now - resource.startedAt) / totalCollectionMs) - 1;
         resource.startedAt += skipped * totalCollectionMs;
       }
@@ -431,18 +424,25 @@ export default {
     const flushExpired = () => {
       if (disposed || init.signal.aborted) return;
       const now = Date.now();
-      for (const [resourceId, dueAt] of [...scheduledDeadlines.entries()]) {
-        if (dueAt > now) continue;
-        const resource = resources.get(resourceId);
-        if (!resource) {
-          scheduledDeadlines.delete(resourceId);
-          continue;
+      try {
+        for (const [resourceId, dueAt] of [...scheduledDeadlines.entries()]) {
+          if (dueAt > now) continue;
+          const resource = resources.get(resourceId);
+          if (!resource) {
+            scheduledDeadlines.delete(resourceId);
+            continue;
+          }
+          if (advanceResourceIfExpired(resource, now)) {
+            try {
+              publishState(resource);
+            } catch {
+              // Isolate single-resource publish failures so other jukeboxes continue advancing.
+            }
+          }
         }
-        if (advanceResourceIfExpired(resource, now)) {
-          publishState(resource);
-        }
+      } finally {
+        rescheduleTimer();
       }
-      rescheduleTimer();
     };
 
     const catchUpBeforeRead = (resource: ResourceRuntime) => {
@@ -623,8 +623,8 @@ export default {
             if (resource.playing) {
               const currentTrack = getTrack(resource.collection, resource.trackId);
               if (currentTrack && nextMode === 'shuffle' && tracks.length > 1) {
-                const elapsed = ((now - resource.startedAt) % currentTrack.durationMs + currentTrack.durationMs)
-                  % currentTrack.durationMs;
+                const rawElapsed = Math.max(0, now - resource.startedAt);
+                const elapsed = rawElapsed % currentTrack.durationMs;
                 resource.startedAt = now - elapsed;
                 if (resource.shuffleOrder[resource.shuffleIndex] !== currentTrack.id) {
                   resetShuffleFromTrack(resource, tracks, currentTrack.id);

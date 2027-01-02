@@ -319,14 +319,17 @@ describe('jukebox HTTP serving (Range, cache, hidden world path, symlink swap)',
       res.sendFile(
         resolved.filePath,
         { dotfiles: 'allow', etag: false, lastModified: false, cacheControl: false },
-        (error: (Error & { status?: number; statusCode?: number; headers?: Record<string, string> }) | undefined) => {
-          if (!error || res.headersSent) return;
+        (error: (NodeJS.ErrnoException & { status?: number; statusCode?: number; headers?: Record<string, string> }) | undefined) => {
+          if (!error || res.headersSent || res.destroyed || error.code === 'ECONNABORTED') return;
+          res.setHeader('Cache-Control', 'no-store');
+          res.removeHeader('ETag');
+          res.removeHeader('Accept-Ranges');
           if (error.headers) {
             for (const [key, value] of Object.entries(error.headers)) {
               res.setHeader(key, value);
             }
           }
-          res.sendStatus(error.statusCode ?? error.status ?? 500);
+          res.status(error.statusCode ?? error.status ?? 500).end();
         },
       );
     });
@@ -383,11 +386,18 @@ describe('jukebox HTTP serving (Range, cache, hidden world path, symlink swap)',
     const invalidRange = await fetch(`${base}${track.url}`, { headers: { Range: 'bytes=9999999-' } });
     assert.equal(invalidRange.status, 416);
     assert.equal(invalidRange.headers.get('content-range'), `bytes */${wavBytes.length}`);
+    assert.equal(invalidRange.headers.get('cache-control'), 'no-store');
+    assert.equal(invalidRange.headers.get('etag'), null);
 
     // Missing / traversal paths
     for (const badPath of ['default/missing', 'default/%2E%2E%2Fregistry.json', '%2E%2E/secret', 'unused/song', 'default/assets/extra']) {
       assert.equal((await fetch(`${base}/api/jukebox/${badPath}`)).status, 404, badPath);
     }
+
+    // In-place overwrite must invalidate stale immutable ETag entry
+    writeFileSync(trackPath, createWavBuffer(1500));
+    assert.equal(resolveJukeboxFile(library.files, '咖啡厅', track.id), undefined);
+    assert.equal((await fetch(`${base}${track.url}`)).status, 404);
 
     // Runtime symlink swap must be refused
     const outsideDir = makeTempDir();

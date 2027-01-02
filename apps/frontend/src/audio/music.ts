@@ -70,7 +70,7 @@ function playbackKey(track: NormalizedMusicTrack): string {
     track.pluginId,
     track.url,
     track.playbackId ?? null,
-    track.startedAt ?? null,
+    track.playbackId ? null : (track.startedAt ?? null),
   ]);
 }
 
@@ -110,7 +110,11 @@ export function computeTrackSeekSeconds(
   serverNowMs: number,
   mediaDurationSec?: number,
 ): number | undefined {
-  if (typeof track.startedAt !== 'number' || !Number.isFinite(track.startedAt)) {
+  if (
+    typeof track.startedAt !== 'number'
+    || !Number.isFinite(track.startedAt)
+    || !Number.isFinite(serverNowMs)
+  ) {
     return undefined;
   }
   const elapsedMs = Math.max(0, serverNowMs - track.startedAt);
@@ -463,6 +467,7 @@ export class MusicController {
     }
 
     if (this.fgStatus === 'blocked' || this.fgPendingRetry || this.fgEl.paused) {
+      this.lastPluginStatus.delete(pluginId);
       this.armOrApplySeek(this.fgEl, track, this.fgGeneration, false);
       this.tryPlay('fg', this.fgGeneration);
       return;
@@ -647,6 +652,7 @@ export class MusicController {
     this.fgPendingRetry = false;
     this.fgFailed = false;
     this.fgStatus = 'idle';
+    this.lastPluginStatus.delete(track.pluginId);
     this.fgSeekPending = true;
     this.fgResetSeekIfUnscheduled = isSameUrl;
 
@@ -863,7 +869,7 @@ export class MusicController {
         }
         return;
       }
-      if (this.fgEl !== element || this.fgGeneration !== expectedGen) return;
+      if (this.fgEl !== element || this.fgGeneration !== expectedGen || this.fgFailed) return;
       const kind = classifyPlayError(error);
       if (kind === 'ignore') return;
       if (kind === 'error') {

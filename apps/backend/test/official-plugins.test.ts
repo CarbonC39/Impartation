@@ -133,12 +133,17 @@ test('parseJukeboxProperties applies defaults and validates collection name and 
     { collection: 'cafe_lofi-2', radiusTiles: 0 },
   );
 
-  assert.deepEqual(parseJukeboxProperties({ radiusTiles: 64 }), {
-    collection: 'default',
+  assert.deepEqual(parseJukeboxProperties({ collection: '咖啡厅', radiusTiles: 64 }), {
+    collection: '咖啡厅',
     radiusTiles: 64,
   });
 
-  for (const bad of ['', ' ', '.', '..', '.hidden', '../outside', 'a/b', 'a\\b', '-bad', 'cafe music', 'a'.repeat(65), 123]) {
+  assert.deepEqual(parseJukeboxProperties({ collection: 'vol.1' }), {
+    collection: 'vol.1',
+    radiusTiles: 10,
+  });
+
+  for (const bad of ['', ' ', 'cafe ', '.', '..', '.hidden', '../outside', 'a/b', 'a\\b', 'a?b', '__proto__', 'constructor', 'prototype', 'a'.repeat(65), 123]) {
     assert.throws(() => parseJukeboxProperties({ collection: bad }), /"collection"/, `Expected invalid collection: ${String(bad)}`);
   }
 
@@ -322,5 +327,26 @@ test('startup preparePlugins rejects unregistered zone kinds and invalid officia
   await assert.rejects(
     preparePlugins(createPluginRegistry(scanned), loadedBad.registry, 'http://localhost:5173'),
     /Map "lobby", object "bad-dice" \(random\).*"sides"/,
+  );
+
+  // Conflicting random configs on same resourceId in one Space fail statically.
+  const mapConflictRandom = buildMap(
+    [
+      {
+        id: 90, name: 'dice-a', class: 'random', x: 320, y: 360, width: 32, height: 32,
+        properties: [{ name: 'resourceId', type: 'string', value: 'shared-rng' }, { name: 'sides', type: 'float', value: 6 }, visualObjectProperty(190)],
+      },
+      {
+        id: 91, name: 'dice-b', class: 'random', x: 360, y: 360, width: 32, height: 32,
+        properties: [{ name: 'resourceId', type: 'string', value: 'shared-rng' }, { name: 'sides', type: 'float', value: 20 }, visualObjectProperty(191)],
+      },
+    ],
+    [createTestVisual(190, { x: 336, y: 376 }), createTestVisual(191, { x: 376, y: 376 })],
+  );
+  writeFileSync(join(world, 'lobby.tmj'), JSON.stringify(mapConflictRandom));
+  const loadedConflictRandom = loadWorldRegistry(join(world, 'registry.json'), buildInteractionDefinitions(scanned), { worldRoot: world });
+  await assert.rejects(
+    preparePlugins(createPluginRegistry(scanned), loadedConflictRandom.registry, 'http://localhost:5173'),
+    /Plugin "random" resource "shared-rng" in Space "main" has conflicting configurations/,
   );
 });

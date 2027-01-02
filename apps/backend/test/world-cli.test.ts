@@ -524,25 +524,51 @@ test('world CLI validates official random/jukebox Tiled properties statically an
   assert.equal(badRadiusRes.exitCode, 1);
   assert.match(badRadiusRes.stderr, /Map "lobby", object "cafe-jukebox" \(jukebox\).*"radiusTiles"/);
 
-  // Valid jukebox zone scans world audio/jukebox/<collection>/ and reports skipped files on stderr.
+  // Conflicting jukebox collections on same resourceId in one Space fail statically in CLI.
+  const conflictJukebox = createTempWorld(join(scratch, 'conflict-jukebox'), {
+    extraInteractionObjects: [
+      {
+        id: 98, name: 'jb-a', class: 'jukebox', x: 320, y: 360, width: 32, height: 32,
+        properties: [
+          { name: 'resourceId', type: 'string', value: 'shared-jb' },
+          { name: 'collection', type: 'string', value: 'cafe' },
+          visualObjectProperty(199),
+        ],
+      },
+      {
+        id: 99, name: 'jb-b', class: 'jukebox', x: 360, y: 360, width: 32, height: 32,
+        properties: [
+          { name: 'resourceId', type: 'string', value: 'shared-jb' },
+          { name: 'collection', type: 'string', value: 'lofi' },
+          visualObjectProperty(200),
+        ],
+      },
+    ],
+    extraVisuals: [...visuals, createTestVisual(200, { x: 376, y: 376 })],
+  });
+  const conflictJukeboxRes = await runWorldCli([conflictJukebox.worldDir], env);
+  assert.equal(conflictJukeboxRes.exitCode, 1);
+  assert.match(conflictJukeboxRes.stderr, /conflicting collections "cafe".*"lofi"/);
+
+  // Valid jukebox zone with Unicode collection scans world audio/jukebox/<collection>/ and reports skipped files on stderr.
   const validJukebox = createTempWorld(join(scratch, 'valid-jukebox'), {
     extraInteractionObjects: [{
       id: 99, name: 'cafe-jukebox', class: 'jukebox', x: 320, y: 360, width: 32, height: 32,
       properties: [
         { name: 'resourceId', type: 'string', value: 'jb-1' },
-        { name: 'collection', type: 'string', value: 'cafe' },
+        { name: 'collection', type: 'string', value: '咖啡厅' },
         { name: 'radiusTiles', type: 'float', value: 8 },
         visualObjectProperty(199),
       ],
     }],
     extraVisuals: visuals,
   });
-  const cafeDir = join(validJukebox.worldDir, 'audio', 'jukebox', 'cafe');
+  const cafeDir = join(validJukebox.worldDir, 'audio', 'jukebox', '咖啡厅');
   mkdirSync(cafeDir, { recursive: true });
   writeFileSync(join(cafeDir, 'notes.txt'), 'not audio');
   const validRes = await runWorldCli([validJukebox.worldDir], env);
   assert.equal(validRes.exitCode, 0, validRes.stderr);
   assert.match(validRes.stdout, /Plugins \(2\): jukebox, web/);
-  assert.match(validRes.stdout, /Jukebox: 1 collection\(s\), 0 track\(s\): cafe \(0 track\(s\)\)/);
+  assert.match(validRes.stdout, /Jukebox: 1 collection\(s\), 0 track\(s\): 咖啡厅 \(0 track\(s\)\)/);
   assert.match(validRes.stderr, /notes\.txt/);
 });

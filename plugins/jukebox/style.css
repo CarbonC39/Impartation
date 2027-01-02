@@ -1,4 +1,8 @@
 @layer components {
+  [hidden] {
+    display: none !important;
+  }
+
   .jukebox-root {
     display: flex;
     flex-direction: column;
@@ -74,12 +78,12 @@
     padding: 10px 12px;
     border-radius: var(--radius-md);
     background: var(--warn-soft, var(--soft));
-    color: var(--warn-ink, var(--ink));
+    color: var(--ink);
   }
 
   .jukebox-banner[data-kind="error"] {
     background: var(--danger-soft, var(--soft));
-    color: var(--danger-ink, var(--ink));
+    color: var(--ink);
   }
 
   .jukebox-banner-text {
@@ -137,7 +141,7 @@
 
   .jukebox-btn-danger {
     background: var(--danger-soft, var(--field));
-    color: var(--danger-ink, var(--ink));
+    color: var(--ink);
   }
 
   .jukebox-btn-ghost {
@@ -163,7 +167,7 @@
 
   .jukebox-controls .jukebox-btn[aria-pressed="true"] {
     background: var(--secondary-soft, var(--sel));
-    color: var(--secondary-ink, var(--sel-ink));
+    color: var(--sel-ink, var(--ink));
   }
 
   .jukebox-local-bar {
@@ -192,7 +196,7 @@
   .jukebox-local-mute[aria-pressed="true"] {
     border-color: var(--line);
     background: var(--secondary-soft, var(--sel));
-    color: var(--secondary-ink, var(--sel-ink));
+    color: var(--sel-ink, var(--ink));
   }
 
   .jukebox-catalog {
@@ -243,7 +247,7 @@
 
   .jukebox-track-row[data-current="true"] {
     background: var(--secondary-soft, var(--sel));
-    color: var(--secondary-ink, var(--sel-ink));
+    color: var(--sel-ink, var(--ink));
   }
 
   .jukebox-track-info {
@@ -268,7 +272,7 @@
   }
 
   .jukebox-track-row[data-current="true"] .jukebox-track-duration {
-    color: var(--secondary-ink, var(--sel-ink));
+    color: var(--sel-ink, var(--ink));
   }
 
   .jukebox-track-action {
@@ -280,7 +284,7 @@
 
   .jukebox-track-action[aria-pressed="true"] {
     background: var(--field);
-    color: var(--secondary-ink, var(--sel-ink));
+    color: var(--sel-ink, var(--ink));
     opacity: 0.85;
   }
 

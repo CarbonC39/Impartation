@@ -22,7 +22,9 @@ export interface RandomProperties {
 }
 
 export const JUKEBOX_DEFAULT_COLLECTION = 'default';
-export const JUKEBOX_COLLECTION_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+export const JUKEBOX_MAX_COLLECTION_NAME_LENGTH = 64;
+const JUKEBOX_INVALID_COLLECTION_CHARS = /[/\\:?#%*"<>|\x00-\x1f\x7f]/;
+const JUKEBOX_RESERVED_COLLECTION_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 export const JUKEBOX_DEFAULT_RADIUS_TILES = 10;
 export const JUKEBOX_MIN_RADIUS_TILES = 0;
 export const JUKEBOX_MAX_RADIUS_TILES = 64;
@@ -30,6 +32,21 @@ export const JUKEBOX_MAX_RADIUS_TILES = 64;
 export interface JukeboxProperties {
   collection: string;
   radiusTiles: number;
+}
+
+export function isValidJukeboxCollectionName(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return (
+    Boolean(trimmed)
+    && trimmed === value
+    && trimmed.length <= JUKEBOX_MAX_COLLECTION_NAME_LENGTH
+    && trimmed !== '.'
+    && trimmed !== '..'
+    && !trimmed.startsWith('.')
+    && !JUKEBOX_RESERVED_COLLECTION_NAMES.has(trimmed)
+    && !JUKEBOX_INVALID_COLLECTION_CHARS.test(trimmed)
+  );
 }
 
 function parseIntProperty(
@@ -73,9 +90,9 @@ export function parseJukeboxProperties(properties: Record<string, unknown>): Juk
   const rawCollection = properties.collection;
   let collection = JUKEBOX_DEFAULT_COLLECTION;
   if (rawCollection !== undefined) {
-    if (typeof rawCollection !== 'string' || !JUKEBOX_COLLECTION_PATTERN.test(rawCollection)) {
+    if (!isValidJukeboxCollectionName(rawCollection)) {
       throw new Error(
-        `Invalid jukebox property "collection": must be a single directory name matching ${JUKEBOX_COLLECTION_PATTERN.source}`,
+        `Invalid jukebox property "collection": must be a single valid directory name up to ${JUKEBOX_MAX_COLLECTION_NAME_LENGTH} characters`,
       );
     }
     collection = rawCollection;

@@ -5,7 +5,7 @@ import { SpaceState, Player, spaceJoinSchema, spaceIdSchema, inputSchema, chatSc
   CHAT_COOLDOWN_MS, TILE_SIZE, TICK_MS, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, canReceive, movementFacing, facingSchema, voiceEnabledSchema, voiceOfferSchema, voiceAnswerSchema,
   voiceIceCandidateSchema, voiceEndSchema, type VoiceOffer, type VoiceAnswer, type VoiceIceCandidate, type VoiceEnd,
   type Occupancy, type SpaceJoinOptions, type WorldMap, type RegisteredMap, type MovementInput, type ChatMessage, type Zone,
-  type PlayerStatusInput, type PluginRequest, type PluginResponse, type InteractionResult } from '@impartation/shared';
+  type PlayerStatusInput, type PluginRequest, type PluginResponse, type InteractionResult, type TimerSyncResponse } from '@impartation/shared';
 import { worldRegistry, worlds as allMaps } from '../world.js';
 import { createInteractions } from '../interactions/index.js';
 import type { PlayfulInteraction, SpaceClient } from '../interactions/context.js';
@@ -293,6 +293,8 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     'plugin:request': async (client: SpaceClient, raw: PluginRequest): Promise<PluginResponse> =>
       this.pluginHost ? this.pluginHost.handleRequest(client, raw) : { ok: false, code: 'ROOM_NOT_READY', message: '房间尚未就绪' },
     ...this.interactions.messages,
+    timer: this.guardIngress(this.interactions.messages.timer),
+    timerSync: this.guardTimerSync(this.interactions.messages.timerSync),
     activateAction: this.guardIngress(this.interactions.messages.activateAction),
     takeAttachment: this.guardIngress(this.interactions.messages.takeAttachment),
     selectVariant: this.guardIngress(this.interactions.messages.selectVariant),
@@ -309,6 +311,21 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       handler: async (client: SpaceClient, input: Input): Promise<InteractionResult> => {
         if (!this.takeRateToken(this.ingressRates, client.sessionId, INGRESS_BURST, INGRESS_REFILL_MS)) {
           return { ok: false, message: INTERACTION_RATE_MESSAGE };
+        }
+        return message.handler(client, input);
+      },
+    };
+  }
+
+  private guardTimerSync<Format, Input>(message: {
+    format: Format;
+    handler(client: SpaceClient, input: Input): Promise<TimerSyncResponse>;
+  }) {
+    return {
+      format: message.format,
+      handler: async (client: SpaceClient, input: Input): Promise<TimerSyncResponse> => {
+        if (!this.takeRateToken(this.ingressRates, client.sessionId, INGRESS_BURST, INGRESS_REFILL_MS)) {
+          return { timers: [], serverTime: Date.now() };
         }
         return message.handler(client, input);
       },

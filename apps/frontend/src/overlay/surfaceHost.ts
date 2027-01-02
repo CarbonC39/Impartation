@@ -20,9 +20,11 @@ type ProjectBox = (anchor: Rect) => {
 interface ActiveSurface {
   options: SurfaceOpenOptions;
   element: HTMLElement;
+  body: HTMLElement;
   detached?: Point;
   placement?: 'above' | 'below' | 'bottom';
   unclampedHeight?: number;
+  keepBottomWhileOccluded?: boolean;
   drag: AbortController;
   cleanup?: () => void;
 }
@@ -86,10 +88,12 @@ export class SurfaceHost {
     if (compact) element.append(grip, body, close, status);
     else element.append(header, body, status);
 
-    const record: ActiveSurface = { options, element, drag: new AbortController() };
+    const record: ActiveSurface = { options, element, body, drag: new AbortController() };
     if (sameZone) {
       record.placement = previous.placement;
       record.detached = previous.detached;
+      record.unclampedHeight = previous.unclampedHeight;
+      record.keepBottomWhileOccluded = previous.keepBottomWhileOccluded;
       if (record.detached) element.dataset.detached = 'true';
     }
     const controls: SurfaceControls = {
@@ -134,7 +138,18 @@ export class SurfaceHost {
     const safeLeft = vp.left + VIEWPORT_MARGIN;
     const safeRight = vp.left + vp.width - VIEWPORT_MARGIN;
     const { offsetWidth: width, offsetHeight: height } = record.element;
-    const compareHeight = record.placement === 'bottom' ? (record.unclampedHeight ?? height) : height;
+    const bodyScrollOverflow = Math.max(0, (record.body.scrollHeight || 0) - (record.body.clientHeight || 0));
+    const appliedMaxHeight = Number.parseFloat(record.element.style.maxHeight);
+    const clampedAtBottom =
+      record.placement === 'bottom'
+      && Number.isFinite(appliedMaxHeight)
+      && height >= appliedMaxHeight - 1;
+    const compareHeight =
+      bodyScrollOverflow > 0
+        ? height + bodyScrollOverflow
+        : clampedAtBottom && record.unclampedHeight !== undefined
+          ? Math.max(height, record.unclampedHeight)
+          : height;
     const spaceAbove = anchor.top - CARET_GAP - safeTop;
     const preferredSpaceBelow = preferredSafeBottom - anchor.bottom - CARET_GAP;
     const fallbackSpaceBelow = fallbackSafeBottom - anchor.bottom - CARET_GAP;
@@ -152,7 +167,17 @@ export class SurfaceHost {
       anchor.centerX <= doc.documentElement.clientWidth &&
       anchor.bottom >= 0 &&
       anchor.top <= doc.documentElement.clientHeight;
-    const keepForFocusedInput = !inVisibleViewport && inLayoutViewport && this.hasFocusedEditable(record.element);
+    const keyboardOccluded = vp.height < doc.documentElement.clientHeight;
+    const focusedEditable = this.hasFocusedEditable(record.element);
+    if (inVisibleViewport || !keyboardOccluded) {
+      record.keepBottomWhileOccluded = false;
+    } else if (inLayoutViewport && focusedEditable) {
+      record.keepBottomWhileOccluded = true;
+    }
+    const keepForFocusedInput =
+      !inVisibleViewport
+      && inLayoutViewport
+      && (focusedEditable || Boolean(record.keepBottomWhileOccluded && keyboardOccluded));
 
     if (!inVisibleViewport && !keepForFocusedInput) {
       this.close();
@@ -163,8 +188,8 @@ export class SurfaceHost {
     const left = Math.round(clamp(anchor.centerX - width / 2, safeLeft, maxLeft));
 
     if (keepForFocusedInput || (spaceAbove < compareHeight && spaceBelow < compareHeight)) {
-      if (record.placement !== 'bottom') {
-        record.unclampedHeight = height;
+      if (record.placement !== 'bottom' || bodyScrollOverflow > 0) {
+        record.unclampedHeight = compareHeight;
       }
       const fallbackTop = Math.min(safeTop, Math.max(vp.top + 8, fallbackSafeBottom - 120));
       const maxHeight = Math.max(0, Math.floor(fallbackSafeBottom - fallbackTop));
@@ -256,6 +281,10 @@ export class SurfaceHost {
       press.y = event.clientY;
       element.dataset.detached = 'true';
       delete element.dataset.placement;
+      element.style.removeProperty('max-height');
+      record.placement = undefined;
+      record.unclampedHeight = undefined;
+      record.keepBottomWhileOccluded = false;
       handle.classList.add('is-dragging');
       this.placeDetached(record, { x: origin.x + dx, y: origin.y + dy });
     }, options);

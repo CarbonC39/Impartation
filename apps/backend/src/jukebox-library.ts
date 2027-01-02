@@ -2,17 +2,16 @@ import { createHash } from 'node:crypto';
 import { constants, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { parseFile } from 'music-metadata';
+import { parseStream } from 'music-metadata';
 import type { WorldRegistry } from '@impartation/shared';
+import { isValidJukeboxCollectionName } from '@impartation/shared/official-plugins';
 import { DEFAULT_MAX_ASSET_BYTES, isStrictlyInsideRoot, resolveWorldRoot } from './world-assets.js';
 
+export { isValidJukeboxCollectionName };
 export const DEFAULT_JUKEBOX_COLLECTION = 'default';
 export const MAX_JUKEBOX_TRACKS_PER_COLLECTION = 200;
 export const MAX_JUKEBOX_TOTAL_TRACKS = 1000;
 const MAX_TITLE_LENGTH = 128;
-const MAX_COLLECTION_NAME_LENGTH = 64;
-const INVALID_COLLECTION_CHARS = /[/\\:?#%*"<>|\x00-\x1f\x7f]/;
-const RESERVED_COLLECTION_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 const TRACK_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
 const AUDIO_MIME_TYPES: Readonly<Record<string, string>> = {
@@ -39,6 +38,9 @@ export interface JukeboxFileEntry {
   contentHash: string;
   mimeType: string;
   size: number;
+  dev: number;
+  ino: number;
+  mtimeMs: number;
   etag: string;
 }
 
@@ -46,21 +48,6 @@ export interface JukeboxLibrary {
   collections: Record<string, JukeboxTrack[]>;
   files: ReadonlyMap<string, JukeboxFileEntry>;
   warnings: string[];
-}
-
-export function isValidJukeboxCollectionName(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const trimmed = value.trim();
-  return (
-    Boolean(trimmed)
-    && trimmed === value
-    && trimmed.length <= MAX_COLLECTION_NAME_LENGTH
-    && trimmed !== '.'
-    && trimmed !== '..'
-    && !trimmed.startsWith('.')
-    && !RESERVED_COLLECTION_NAMES.has(trimmed)
-    && !INVALID_COLLECTION_CHARS.test(trimmed)
-  );
 }
 
 function naturalCompare(a: string, b: string): number {
@@ -161,11 +148,12 @@ function resolveConfinedSubdir(
   return { kind: 'ok', realPath };
 }
 
-async function hashAudioFile(
+async function inspectAudioFile(
   filePath: string,
   expectedDev: number,
   expectedIno: number,
-): Promise<{ contentHash: string; size: number }> {
+  mimeType: string,
+): Promise<{ contentHash: string; size: number; dev: number; ino: number; mtimeMs: number; durationSeconds: number | undefined }> {
   const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
@@ -182,9 +170,9 @@ async function hashAudioFile(
       throw new Error(`file exceeds maximum allowed size (${stat.size} > ${DEFAULT_MAX_ASSET_BYTES} bytes)`);
     }
     const hash = createHash('sha256');
-    const stream = handle.createReadStream({ autoClose: false });
+    const hashStream = handle.createReadStream({ start: 0, autoClose: false });
     let bytesRead = 0;
-    for await (const chunk of stream) {
+    for await (const chunk of hashStream) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytesRead += buffer.length;
       if (bytesRead > DEFAULT_MAX_ASSET_BYTES) {
@@ -195,7 +183,17 @@ async function hashAudioFile(
     if (bytesRead !== stat.size) {
       throw new Error('file changed during scan');
     }
-    return { contentHash: hash.digest('hex').slice(0, 12), size: stat.size };
+    const metaStream = handle.createReadStream({ start: 0, autoClose: false });
+    const metadata = await parseStream(metaStream, { mimeType, size: stat.size }, { duration: true, skipCovers: true });
+    metaStream.destroy();
+    return {
+      contentHash: hash.digest('hex').slice(0, 12),
+      size: stat.size,
+      dev: stat.dev,
+      ino: stat.ino,
+      mtimeMs: stat.mtimeMs,
+      durationSeconds: metadata.format.duration,
+    };
   } finally {
     await handle.close();
   }
@@ -316,9 +314,12 @@ export async function loadJukeboxLibrary(worldRoot: string, registry: WorldRegis
           continue;
         }
 
-        const { contentHash, size } = await hashAudioFile(realFile, info.dev, info.ino);
-        const metadata = await parseFile(realFile, { duration: true, skipCovers: true });
-        const durationSeconds = metadata.format.duration;
+        const { contentHash, size, dev, ino, mtimeMs, durationSeconds } = await inspectAudioFile(
+          realFile,
+          info.dev,
+          info.ino,
+          mimeType,
+        );
         if (typeof durationSeconds !== 'number' || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
           warnings.push(`Jukebox collection "${collection}": skipping "${rawName}" (unable to determine audio duration)`);
           continue;
@@ -345,6 +346,9 @@ export async function loadJukeboxLibrary(worldRoot: string, registry: WorldRegis
           contentHash,
           mimeType,
           size,
+          dev,
+          ino,
+          mtimeMs,
           etag: `"${contentHash}"`,
         });
         totalTracks += 1;
@@ -371,9 +375,17 @@ export function resolveJukeboxFile(
   if (!entry || entry.collection !== collection || entry.trackId !== trackId) {
     return undefined;
   }
-  // Runtime file swaps cannot turn a published audio track into a symlink or directory.
+  // Runtime file swaps or in-place overwrites cannot serve modified bytes under a stale immutable ETag.
   try {
-    if (realpathSync(entry.filePath) === entry.filePath && lstatSync(entry.filePath).isFile()) {
+    if (realpathSync(entry.filePath) !== entry.filePath) return undefined;
+    const info = lstatSync(entry.filePath);
+    if (
+      info.isFile()
+      && info.dev === entry.dev
+      && info.ino === entry.ino
+      && info.size === entry.size
+      && info.mtimeMs === entry.mtimeMs
+    ) {
       return entry;
     }
   } catch {

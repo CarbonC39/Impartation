@@ -145,13 +145,26 @@ export function readPluginConfig(worldRoot: string, id: string) {
   }
 }
 
+function resolveOfficialPluginsDir(dir: string): string {
+  try {
+    const resolved = realpathSync(dir);
+    if (!statSync(resolved).isDirectory()) {
+      throw new Error('path is not a directory');
+    }
+    return resolved;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Unable to resolve official plugins directory "${dir}" (run "npm run build:plugins" first): ${detail}`);
+  }
+}
+
 export function scanPluginsStatic(
   worldRoot: string,
   enabledPluginIds: readonly string[] = [],
   { officialPluginsDir = DEFAULT_OFFICIAL_PLUGINS_DIR }: PluginScanOptions = {},
 ): ScannedPlugin[] {
   const root = resolveWorldRoot(worldRoot);
-  const officialRoot = resolveWorldRoot(officialPluginsDir);
+  const officialRoot = resolveOfficialPluginsDir(officialPluginsDir);
   const officialDirIds = readdirSync(officialRoot, { withFileTypes: true })
     .filter(entry => !entry.name.startsWith('.'))
     .map(entry => entry.name)

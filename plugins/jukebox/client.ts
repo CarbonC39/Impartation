@@ -332,11 +332,21 @@ function closestButton(target: EventTarget | null): HTMLButtonElement | null {
   return found && typeof found === 'object' ? (found as HTMLButtonElement) : null;
 }
 
+const buttonContentCache = new WeakMap<HTMLButtonElement, { iconKey: string; labelEl: HTMLSpanElement }>();
+
 function setButtonContent(doc: Document, button: HTMLButtonElement, iconPaths: readonly string[], label: string): void {
+  const iconKey = iconPaths.join('|');
+  const cached = buttonContentCache.get(button);
+  if (cached && cached.iconKey === iconKey) {
+    if (cached.labelEl.textContent !== label) cached.labelEl.textContent = label;
+    return;
+  }
   const icon = createIcon(doc, iconPaths);
   const text = doc.createElement('span');
+  text.className = 'jukebox-btn-label';
   text.textContent = label;
   button.replaceChildren(icon, text);
+  buttonContentCache.set(button, { iconKey, labelEl: text });
 }
 
 function pointOnSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): boolean {
@@ -629,6 +639,7 @@ const plugin: ClientPluginModule = {
 
     let disposed = false;
     let loaded = false;
+    let catalogLoaded = false;
     let openError: string | null = null;
     let pending = false;
     let pageLoading = false;
@@ -815,6 +826,9 @@ const plugin: ClientPluginModule = {
     };
 
     const resolveEffectiveAudioStatus = (): ClientPluginMusicStatus => {
+      if (activeMapHosts.size > 0) {
+        return getResourceAudioStatus(resourceId, state.playbackId);
+      }
       if (panelAudioStatus !== 'idle') return panelAudioStatus;
       return getResourceAudioStatus(resourceId, state.playbackId);
     };
@@ -1008,7 +1022,7 @@ const plugin: ClientPluginModule = {
       const pageSize = Math.max(1, page.limit);
       const totalPages = Math.max(1, Math.ceil(totalTracks / pageSize));
       const currentPage = Math.min(totalPages, Math.floor(page.offset / pageSize) + 1);
-      const showPagination = totalTracks > pageSize || page.offset > 0;
+      const showPagination = totalTracks > pageSize || page.offset > 0 || page.hasMore;
       paginationBar.hidden = !showPagination;
       if (showPagination) {
         pageInfo.textContent = `第 ${currentPage} / ${totalPages} 页`;
@@ -1019,18 +1033,23 @@ const plugin: ClientPluginModule = {
 
     const applySnapshot = (rawData: unknown, revision?: number) => {
       if (!isRecord(rawData)) return;
-      if (typeof revision === 'number' && revision < lastRevision) return;
-      const nextState = parsePlaybackState(rawData.state);
-      if (nextState) {
-        if (!nextState.playing || nextState.playbackId !== state.playbackId) {
-          panelAudioStatus = 'idle';
+      const isStaleRevision = typeof revision === 'number' && revision < lastRevision;
+      if (!isStaleRevision) {
+        const nextState = parsePlaybackState(rawData.state);
+        if (nextState) {
+          if (!nextState.playing || nextState.playbackId !== state.playbackId) {
+            panelAudioStatus = 'idle';
+          }
+          state = nextState;
         }
-        state = nextState;
+        if (typeof revision === 'number') {
+          lastRevision = revision;
+        }
       }
-      if ('page' in rawData) {
+      if ('page' in rawData && (!isStaleRevision || !catalogLoaded)) {
         const parsedPage = parseCatalogPage(rawData.page);
         if (parsedPage) {
-          const keepCurrentPage = loaded && page.offset > 0 && page.offset < parsedPage.total;
+          const keepCurrentPage = catalogLoaded && page.offset > 0 && page.offset < parsedPage.total;
           if (!keepCurrentPage) {
             page = parsedPage;
           } else {
@@ -1040,14 +1059,14 @@ const plugin: ClientPluginModule = {
               hasMore: page.offset + page.items.length < parsedPage.total,
             };
           }
+          catalogLoaded = true;
         }
       }
-      if (typeof revision === 'number') {
-        lastRevision = revision;
+      if (!isStaleRevision || !loaded) {
+        loaded = true;
+        openError = null;
+        render();
       }
-      loaded = true;
-      openError = null;
-      render();
     };
 
     const triggerResync = async () => {
@@ -1140,7 +1159,7 @@ const plugin: ClientPluginModule = {
         return;
       }
       if (action === 'nextPage') {
-        fetchTrackPage(page.offset + page.limit);
+        fetchTrackPage(page.offset + Math.max(1, page.items.length));
         return;
       }
 
@@ -1187,10 +1206,11 @@ const plugin: ClientPluginModule = {
       }
       lastRevision = event.revision;
       state = nextState;
-      loaded = true;
-      render();
-      if (previousRevision >= 0 && event.revision > previousRevision + 1) {
-        void triggerResync();
+      if (loaded) {
+        render();
+        if (previousRevision >= 0 && event.revision > previousRevision + 1) {
+          void triggerResync();
+        }
       }
     });
 

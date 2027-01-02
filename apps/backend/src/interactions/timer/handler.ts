@@ -212,8 +212,7 @@ export function createTimerInteraction(context: TimerContext) {
     visiblePrivateBySession.delete(sessionId);
   }
 
-  function updateTimers() {
-    const now = Date.now();
+  function updateTimers(now = Date.now()) {
     context.state.serverTime = now;
     for (const timer of context.state.timers.values()) {
       if (timer.status === 'running' && timer.mode !== 'stopwatch' && now >= timer.endsAt) {
@@ -305,8 +304,8 @@ export function createTimerInteraction(context: TimerContext) {
             return { ok: false, message: '只有当前私密房成员可以操作该计时器' };
           }
 
-          updateTimers();
           const now = Date.now();
+          updateTimers(now);
           const privateEntry = domain.privateAreaId !== '' ? privateTimers.get(input.resourceId) : undefined;
           const target: MutableTimer | undefined = privateEntry ?? context.state.timers.get(input.resourceId);
           if (!target) return { ok: false, message: '计时器不可用' };
@@ -325,14 +324,21 @@ export function createTimerInteraction(context: TimerContext) {
           const profile = await context.authorize(client);
           const now = Date.now();
           if (!profile) return { timers: [], serverTime: now };
-          updateTimers();
           const visible = visiblePrivateTimersFor(client.sessionId);
+          for (const entry of visible) {
+            if (entry.status === 'running' && entry.mode !== 'stopwatch' && now >= entry.endsAt) {
+              entry.status = 'finished';
+              entry.endsAt = 0;
+              entry.remainingMs = 0;
+              broadcastPrivateTimer(entry, now);
+            }
+          }
           if (visible.length > 0) {
             visiblePrivateBySession.set(client.sessionId, new Set(visible.map(entry => entry.resourceId)));
           } else {
             visiblePrivateBySession.delete(client.sessionId);
           }
-          return { timers: visible.map(toSnapshot), serverTime: Date.now() };
+          return { timers: visible.map(toSnapshot), serverTime: now };
         },
       },
     },

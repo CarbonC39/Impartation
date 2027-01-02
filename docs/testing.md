@@ -29,7 +29,7 @@ nix-shell -p chromium --run 'PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromi
 
 Node 测试覆盖 shared 协议与输入校验、客户端配置解析、Tiled 解析与正方形 `tileSize`（8–64）缩放规则、世界资源解析与 `validate:world` CLI、插件运行时/宿主与 `plugin_kv` 隔离、表情目录与前端渲染逻辑、在线/暂离状态与音频混音/点唱机曲库、权威移动与交互权限（含 `timer` 公私域隔离）、账号和管理员操作、SQLite 迁移、Space/Portal 隔离、WebRTC 信令及外部网页工具配置。
 
-浏览器测试覆盖账号流程、地图和角色渲染、移动与动作、聊天和内置交互、Space 导航、断线恢复、外部工具入口及近距离语音。测试采用临时数据库和地图，不修改产品地图。详细测试文件位于 `apps/backend/test/` 和 `apps/frontend/e2e/`。
+浏览器测试覆盖账号流程、地图和角色渲染、移动与动作、聊天和内置交互、官方插件（`random` 与 `jukebox`）、Space 导航、断线恢复、外部工具入口及近距离语音。测试采用临时数据库和地图，不修改产品地图。详细测试文件位于 `apps/backend/test/` 和 `apps/frontend/e2e/`。
 
 自动化验证不等于目标环境验收。真实外部服务的登录、绘画、协作持久化和 YouTube/Bilibili 播放需单独验证；浏览器测试目前只覆盖 Chromium，未覆盖 Firefox、WebKit、真实触屏设备或弱网络压力。
 

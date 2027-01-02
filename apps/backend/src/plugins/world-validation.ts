@@ -2,7 +2,12 @@ import {
   areaCovers, areasOverlap, createBaseInteractionDefinitions, type PluginManifest, type ServerPluginPrepareInput,
   type ServerPluginZoneReference, type WorldMap, type WorldRegistry, type Zone,
 } from '@impartation/shared';
-import { validateOfficialPluginZoneProperties } from '@impartation/shared/official-plugins';
+import {
+  parseJukeboxProperties,
+  parseRandomProperties,
+  validateOfficialPluginZoneProperties,
+  type RandomProperties,
+} from '@impartation/shared/official-plugins';
 import { normalizeWebToolsConfig, validateWebTools } from '../interactions/web/config.js';
 import { loadScannedPlugin, type LoadedPlugin, type LoadedPluginRegistry, type PluginSource } from './loader.js';
 
@@ -82,9 +87,11 @@ export function validatePluginWorld(
   const spacePlugins = new Map<string, Set<string>>(registry.spaces.map(space => [space.id, new Set<string>()]));
   const referencedPluginIds = new Set<string>();
 
-  for (const { manifest, config } of pluginList) {
+  for (const { source, manifest, config } of pluginList) {
     const { id, zoneKinds, server } = manifest;
     const references: ServerPluginZoneReference[] = [];
+    const jukeboxCollections = new Map<string, { collection: string; location: string }>();
+    const randomConfigs = new Map<string, { config: RandomProperties; location: string }>();
     for (const space of registry.spaces) {
       const spaceSet = spacePlugins.get(space.id)!;
       const resourceDomains = new Map<string, { mapId: string; zoneId: string; privateAreaId: string }>();
@@ -102,6 +109,37 @@ export function validatePluginWorld(
             throw new Error(`Plugin "${id}" resource "${zone.resourceId}" in Space "${space.id}" is shared across privacy domains at "${previous.mapId}/${previous.zoneId}" and "${mapId}/${zone.id}"`);
           }
           resourceDomains.set(zone.resourceId, { mapId, zoneId: zone.id, privateAreaId });
+          if (source !== 'external') {
+            const scopeKey = `${space.id}\0${zone.resourceId}`;
+            const location = `${mapId}/${zone.id}`;
+            if (id === 'jukebox') {
+              const { collection } = parseJukeboxProperties(zone.properties);
+              const existing = jukeboxCollections.get(scopeKey);
+              if (existing && existing.collection !== collection) {
+                throw new Error(
+                  `Plugin "jukebox" resource "${zone.resourceId}" in Space "${space.id}" has conflicting collections "${existing.collection}" (${existing.location}) and "${collection}" (${location})`,
+                );
+              }
+              jukeboxCollections.set(scopeKey, { collection, location });
+            } else if (id === 'random') {
+              const parsed = parseRandomProperties(zone.properties);
+              const existing = randomConfigs.get(scopeKey);
+              if (
+                existing && (
+                  existing.config.mode !== parsed.mode
+                  || existing.config.count !== parsed.count
+                  || existing.config.sides !== parsed.sides
+                  || existing.config.min !== parsed.min
+                  || existing.config.max !== parsed.max
+                )
+              ) {
+                throw new Error(
+                  `Plugin "random" resource "${zone.resourceId}" in Space "${space.id}" has conflicting configurations at "${existing.location}" and "${location}"`,
+                );
+              }
+              randomConfigs.set(scopeKey, { config: parsed, location });
+            }
+          }
           spaceSet.add(id);
           references.push({ spaceId: space.id, mapId, privateAreaId, zone });
         }

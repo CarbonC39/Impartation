@@ -290,6 +290,12 @@ test('SurfaceHost keeps focused input open behind soft keyboard, including insid
   assert.equal(surface.style.maxHeight, '282px');
   assert.equal(shadowInput!.value, '夜曲');
 
+  // Tapping submit blurs input while soft keyboard is still up -> stays docked so tap is not swallowed
+  doc.activeElement = null;
+  host.syncPosition(() => coveredAnchor);
+  assert.equal(host.isOpen('plugin:jukebox'), true);
+  assert.equal(surface.dataset.placement, 'bottom');
+
   // Explicit zone leave always closes immediately even when input is focused
   assert.equal(host.close('plugin:jukebox'), true);
   assert.equal(host.isOpen('plugin:jukebox'), false);

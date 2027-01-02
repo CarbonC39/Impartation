@@ -6,7 +6,7 @@ Click or tap the prop itself to interact. Empty floor inside its area does nothi
 
 When several targets overlap, press `Tab` on the map or use the cycle button to select one. Press `E` or click the caption to activate it. In chat, `Tab` returns focus to the map. Selecting a specific chair turns the character to its authored direction after the server checks reach, occupancy and the path to the seat. Generic sit actions still require matching the chair's direction to claim it.
 
-Built-in area panels can stay visible for 1.5 tiles after exit. The server still checks the exact interaction area on each request. Plugin sessions close immediately on exit. Entering Zen mode closes the active panel and disables interaction prompts.
+Built-in area panels and plugin sessions open as non-modal bubbles anchored to the map object (preferring above, falling back below, or docking to the bottom of the visible viewport with clamped height on short/narrow screens while the anchor remains in view). Built-in area panels can stay visible for 1.5 tiles after exit; the server still checks the exact interaction area on each request. Plugin sessions close immediately on exit. Entering Zen mode closes the active panel and disables interaction prompts.
 
 ## Built-in interactions
 

@@ -24,8 +24,12 @@ export abstract class PanelInteraction implements InteractionHandler {
   private disposed = false;
   private controls?: ModalControls;
   private readonly renderState = () => {
-    if (this.controls) this.render();
+    this.onRoomStateChange();
   };
+
+  protected onRoomStateChange(): void {
+    if (this.controls) this.render();
+  }
 
   constructor(
     protected room: Room<SpaceProtocol>,
@@ -77,7 +81,9 @@ export abstract class PanelInteraction implements InteractionHandler {
         if (result.ok) onSuccess?.();
       }
     } catch {
-      controls?.setStatus('操作失败，请检查连接后重试');
+      if (!this.disposed && this.controls === controls) {
+        controls?.setStatus('操作失败，请检查连接后重试');
+      }
     } finally {
       this.pending = false;
       this.renderState();
