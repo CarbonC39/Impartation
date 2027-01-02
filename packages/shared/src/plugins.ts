@@ -5,7 +5,7 @@ export const PLUGIN_API_VERSION = 2 as const;
 export const PLUGIN_MAX_REQUEST_BYTES = 2048;
 export const PLUGIN_MAX_EVENT_BYTES = 16_384;
 export const CORE_RESERVED_ZONE_KINDS = [
-  'board', 'pomodoro', 'Portal', 'wardrobe', 'privateArea', 'privateAreaControl', 'attachment', 'action', 'variantSelector',
+  'board', 'timer', 'Portal', 'wardrobe', 'privateArea', 'privateAreaControl', 'attachment', 'action', 'variantSelector',
 ] as const;
 
 export const pluginIdSchema = z.string().max(128).regex(/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?:[.][a-z](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/);

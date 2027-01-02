@@ -14,7 +14,7 @@ import { Client, type Room } from '@colyseus/sdk';
 import '@colyseus/testing';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import {
-  Player, pluginIdSchema, pluginManifestResponseSchema, pluginManifestSchema, SPACE_REPLACED_CLOSE_CODE,
+  CORE_RESERVED_ZONE_KINDS, Player, pluginIdSchema, pluginManifestResponseSchema, pluginManifestSchema, SPACE_REPLACED_CLOSE_CODE,
   SpaceState,
   type PluginEventMessage, type PluginManifest, type PluginRequest, type PluginResponse, type PluginStageParticipant,
   type RegisteredMap, type ServerPluginModule,
@@ -241,6 +241,34 @@ test('plugin scanning confines files, caps input, and ignores disabled plugins',
   await assert.rejects(loadEnabledPlugins(world, ['poll'], opts), /requires a default object export with create/);
   writeFileSync(join(plugin, 'server.js'), 'export default { create() { return {}; }, validateZone: true };');
   await assert.rejects(loadEnabledPlugins(world, ['poll'], opts), /validateZone/);
+});
+
+test('CORE_RESERVED_ZONE_KINDS reserves timer and blocks official and external plugins from claiming it', t => {
+  const reservedKinds: readonly string[] = CORE_RESERVED_ZONE_KINDS;
+  assert.ok(reservedKinds.includes('timer'));
+  assert.equal(reservedKinds.includes('pomodoro'), false);
+
+  const world = scratch(t);
+  const emptyOfficial = scratch(t);
+  const externalPlugin = writePlugin(world, 'poll', { zoneKinds: ['timer'] });
+  writeFileSync(join(externalPlugin, 'server.js'), 'export default { create() { return {}; } };');
+  assert.throws(
+    () => scanPluginsStatic(world, ['poll'], { officialPluginsDir: emptyOfficial }),
+    /Plugin "poll" declares reserved core zone kind "timer"/,
+  );
+
+  const officialDir = scratch(t);
+  const officialTimerDir = join(officialDir, 'custom-timer');
+  mkdirSync(officialTimerDir, { recursive: true });
+  writeFileSync(
+    join(officialTimerDir, 'manifest.json'),
+    JSON.stringify({ ...manifestBase, id: 'custom-timer', zoneKinds: ['timer'] }),
+  );
+  writeFileSync(join(officialTimerDir, 'server.js'), 'export default { create() { return {}; } };');
+  assert.throws(
+    () => scanPluginsStatic(world, [], { officialPluginsDir: officialDir }),
+    /Plugin "custom-timer" declares reserved core zone kind "timer"/,
+  );
 });
 
 test('plugin scanning enforces client/style, per-package, and aggregate disk byte budgets', t => {
