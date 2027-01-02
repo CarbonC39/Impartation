@@ -5,6 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { createTestMap, createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world';
 
+const LOCAL_FIXTURE_PLUGIN_IDS = ['fixture.editor', 'fixture.map'] as const;
+
+/** External plugins bundled in {@link createWorldFixture} and required via ENABLED_PLUGINS. */
+export const WORLD_FIXTURE_ENABLED_PLUGINS = ['club-poll', ...LOCAL_FIXTURE_PLUGIN_IDS].join(',');
+
 /** Test-only maps exercise the registry without adding destinations to the product map. */
 export function createWorldFixture(): string {
   const directory = mkdtempSync(join(tmpdir(), 'workspace-browser-world-'));
@@ -89,7 +94,7 @@ export function createWorldFixture(): string {
   }));
   const plugins = join(directory, 'plugins');
   cpSync(fileURLToPath(new URL('../../../examples/plugins/dist/club-poll', import.meta.url)), join(plugins, 'club-poll'), { recursive: true });
-  for (const id of ['fixture.editor', 'fixture.map']) {
+  for (const id of LOCAL_FIXTURE_PLUGIN_IDS) {
     cpSync(fileURLToPath(new URL(`./fixtures/${id}`, import.meta.url)), join(plugins, id), { recursive: true });
   }
   const editorAssets = join(plugins, 'fixture.editor', 'assets', 'nested');

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
-import { createWorldFixture } from './world-fixture';
+import { createWorldFixture, WORLD_FIXTURE_ENABLED_PLUGINS } from './world-fixture';
 
 test('a production backend can stop and restart without leaving the browser looking online', async ({ page }) => {
   test.setTimeout(60_000);
@@ -18,6 +18,7 @@ test('a production backend can stop and restart without leaving the browser look
       cwd: fileURLToPath(new URL('../../../', import.meta.url)),
       env: { ...process.env, NODE_ENV: 'production', PORT: '2571',
         DATABASE_PATH: join(directory, 'restart.sqlite'), WORLD_DIR: dirname(registry),
+        ENABLED_PLUGINS: WORLD_FIXTURE_ENABLED_PLUGINS,
         FRONTEND_DIST_PATH: fileURLToPath(new URL('../dist/', import.meta.url)),
         IDENTITY_SECRET: 'restart-test-secret-with-more-than-thirty-two-characters',
         IDENTITY_BASE_URL: origin, IDENTITY_TRUSTED_ORIGINS: origin, REGISTRATION_MODE: 'open' },
