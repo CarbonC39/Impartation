@@ -1,8 +1,8 @@
 import type { Room } from '@colyseus/sdk';
 import type { InteractionResult, SpaceProtocol, Zone } from '@impartation/shared';
-import type { ModalControls, ModalSize } from '../overlay/modalHost';
-import type { SurfaceHost } from '../overlay/surfaceHost';
-import type { InteractionHandler } from './dispatcher';
+import type { ModalControls, ModalSize } from '../overlay/modalHost.js';
+import type { SurfaceHost } from '../overlay/surfaceHost.js';
+import type { InteractionHandler } from './dispatcher.js';
 
 export function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
