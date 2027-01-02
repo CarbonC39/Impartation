@@ -1,6 +1,7 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 import { z } from 'zod';
-import { POMODORO_DURATIONS, spaceIdSchema } from './world.js';
+import { spaceIdSchema } from './world.js';
+import { TIMER_DEFAULT_COUNTDOWN_MS, TIMER_DEFAULT_MODE } from './timer.js';
 
 export const ROOM_NAME = 'space';
 /** Terminal close: the account connection was closed by moderation or suspension. */
@@ -71,27 +72,28 @@ export type PresenceEvent = { id: string; kind: PresenceEventKind; userId: strin
 const resourceIdSchema = z.string().trim().min(1).max(128);
 export const boardPostSchema = z.object({ resourceId: resourceIdSchema, text: chatSchema.shape.text });
 export const boardDeleteSchema = z.object({ resourceId: resourceIdSchema, id: z.uuid() });
-export const pomodoroModeSchema = z.enum(['focus', 'break']);
-export const pomodoroActionSchema = z.discriminatedUnion('action', [
-  z.object({ resourceId: resourceIdSchema, action: z.literal('start'), mode: pomodoroModeSchema }),
-  z.object({ resourceId: resourceIdSchema, action: z.literal('pause') }),
-  z.object({ resourceId: resourceIdSchema, action: z.literal('resume') }),
-  z.object({ resourceId: resourceIdSchema, action: z.literal('reset'), mode: pomodoroModeSchema }),
-]);
 export type BoardPostInput = z.infer<typeof boardPostSchema>;
 export type BoardDeleteInput = z.infer<typeof boardDeleteSchema>;
-export type PomodoroActionInput = z.infer<typeof pomodoroActionSchema>;
 export type InteractionResult = { ok: boolean; message: string };
 export const BOARD_LIMIT = 100;
 export const BoardNote = schema({
   resourceId: t.string(), authorSessionId: t.string(), authorUserId: t.string(), name: t.string(), text: t.string(), createdAt: t.number(),
 }, 'BoardNote');
 export type BoardNote = SchemaType<typeof BoardNote>;
-export const Pomodoro = schema({
-  mode: t.string().default('focus'), status: t.string().default('idle'),
-  remainingMs: t.number().default(POMODORO_DURATIONS.focus), endsAt: t.number().default(0),
-}, 'Pomodoro');
-export type Pomodoro = SchemaType<typeof Pomodoro>;
+export const Timer = schema({
+  mode: t.string().default(TIMER_DEFAULT_MODE),
+  phase: t.string().default(''),
+  status: t.string().default('idle'),
+  label: t.string().default(''),
+  startedBy: t.string().default(''),
+  durationMs: t.number().default(TIMER_DEFAULT_COUNTDOWN_MS),
+  remainingMs: t.number().default(TIMER_DEFAULT_COUNTDOWN_MS),
+  endsAt: t.number().default(0),
+  elapsedMs: t.number().default(0),
+  startedAt: t.number().default(0),
+  runId: t.number().default(0),
+}, 'Timer');
+export type Timer = SchemaType<typeof Timer>;
 
 export const Player = schema({
   name: t.string(), avatar: t.string(), appearance: t.string().default('{}'), x: t.number(), y: t.number(),
@@ -128,7 +130,7 @@ export const privateAreaOperationSchema = z.discriminatedUnion('operation', [
 export type PrivateAreaOperationInput = z.infer<typeof privateAreaOperationSchema>;
 export const SpaceState = schema({
   spaceId: t.string(),
-  players: t.map(Player), notes: t.map(BoardNote), pomodoros: t.map(Pomodoro), serverTime: t.number(),
+  players: t.map(Player), notes: t.map(BoardNote), timers: t.map(Timer), serverTime: t.number(),
   worldObjects: t.map(MapObjectState), privateAreas: t.map(MapPrivateAreaState),
   attachmentSources: t.map(AttachmentSourceState),
 }, 'SpaceState');
@@ -153,6 +155,7 @@ export const webToolsSchema = z.array(webToolSchema);
 export type WebTool = z.infer<typeof webToolSchema>;
 
 export * from './world.js';
+export * from './timer.js';
 export * from './interactions.js';
 export * from './character.js';
 export * from './attachments.js';

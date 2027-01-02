@@ -3,7 +3,8 @@ import { InteractionRegistry } from './interactions.js';
 import type { MovementInput } from './index.js';
 import { actionNameSchema, characterActionSchema, facingSchema, isCharacterAction, type Facing } from './character.js';
 import { attachmentSourcePropertiesSchema } from './attachments.js';
-import { contains, polygonArea, overlapArea, areasOverlap, type Point, type Rect, type Area } from './geometry.js';
+import { contains, polygonArea, overlapArea, areasOverlap, areaCovers, type Point, type Rect, type Area } from './geometry.js';
+import { resolveTimerDomains, timerPropertiesSchema, timerZonePrivateArea } from './timer.js';
 export { contains, polygonArea, overlapArea, areasOverlap, areaCovers } from './geometry.js';
 export type { Point, Rect, Area } from './geometry.js';
 
@@ -98,42 +99,13 @@ const actionPropertiesSchema = z.object({
 export type InteractionDefinition = { validate(zone: Zone): void };
 const attachmentVisualFields = ['visualGid', 'visualX', 'visualY', 'visualWidth', 'visualHeight'] as const;
 export const portalPropertiesSchema = z.object({ targetMap: identifier, targetSpawn: identifier });
-export const POMODORO_DURATIONS = { focus: 25 * 60_000, break: 5 * 60_000 } as const;
-export const pomodoroPropertiesSchema = z.strictObject({
-  visualObjectId: tiledIdSchema.optional(),
-  resourceId: identifier.optional(),
-  focusMinutes: z.number().int().min(1).max(180).optional(),
-  breakMinutes: z.number().int().min(1).max(180).optional(),
-});
-export function pomodoroDurationsFor(zone?: Pick<Zone, 'properties'>): { focus: number; break: number } {
-  const { focusMinutes, breakMinutes } = pomodoroPropertiesSchema.parse(zone?.properties ?? {});
-  return {
-    focus: focusMinutes === undefined ? POMODORO_DURATIONS.focus : focusMinutes * 60_000,
-    break: breakMinutes === undefined ? POMODORO_DURATIONS.break : breakMinutes * 60_000,
-  };
-}
-
-/** The first authored value per mode wins in Space map order, then Tiled object order. */
-export function pomodoroDurationsByResource(worlds: readonly WorldMap[]) {
-  const properties = new Map<string, z.infer<typeof pomodoroPropertiesSchema>>();
-  for (const world of worlds) for (const zone of world.zones) {
-    if (zone.kind !== 'pomodoro') continue;
-    const authored = pomodoroPropertiesSchema.parse(zone.properties);
-    const existing = properties.get(zone.resourceId);
-    properties.set(zone.resourceId, {
-      focusMinutes: existing?.focusMinutes ?? authored.focusMinutes,
-      breakMinutes: existing?.breakMinutes ?? authored.breakMinutes,
-    });
-  }
-  return new Map([...properties].map(([id, values]) => [id, pomodoroDurationsFor({ properties: values })]));
-}
 
 export function createBaseInteractionDefinitions(): InteractionRegistry<InteractionDefinition> {
   const definitions = new InteractionRegistry<InteractionDefinition>();
   definitions.register('board', { validate: zone => { identifier.parse(zone.resourceId); } });
-  definitions.register('pomodoro', { validate: zone => {
+  definitions.register('timer', { validate: zone => {
     identifier.parse(zone.resourceId);
-    pomodoroPropertiesSchema.parse(zone.properties);
+    timerPropertiesSchema.parse(zone.properties);
   } });
   definitions.register('wardrobe', { validate: zone => { z.object({}).parse(zone.properties); } });
   definitions.register('privateArea', { validate: zone => { z.object({}).parse(zone.properties); } });
@@ -317,6 +289,13 @@ export function parseWorldMap(raw: unknown, definitions = interactionDefinitions
     width: map.width * tileSize, height: map.height * tileSize, tileSize,
     spawns, collisions, zones, actions, selectors, variantTargets,
   };
+  for (const zone of zones) {
+    if (zone.kind !== 'timer') continue;
+    const area = timerZonePrivateArea(world, zone);
+    if (area && !areaCovers(area, zone)) {
+      throw new Error(`Timer resource "${zone.resourceId}" at "${zone.id}" crosses private area "${area.id}"`);
+    }
+  }
   for (const { visual } of zones) {
     if (visual && (visual.x < 0 || visual.y < 0 || visual.x + visual.width > world.width || visual.y + visual.height > world.height))
       throw new Error('Zone visual must stay inside map bounds');
@@ -373,6 +352,7 @@ export function validateMapRegistry(registry: MapCollection): MapCollection {
       if (!destination || !Object.hasOwn(destination.world.spawns, target.targetSpawn)) throw new Error(`Invalid Portal destination: ${map.id}/${zone.id}`);
     }
   }
+  resolveTimerDomains(registry.maps);
   return registry;
 }
 

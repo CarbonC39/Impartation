@@ -388,7 +388,7 @@ test('only the bound prop accepts clicks inside a large zone at 1280x720', async
   await enter(page, true);
   await walkUntil(page, 'a', 'x', 150);
   await expect(page.locator('#world-caption-cycle')).toBeHidden();
-  const timer = page.locator('#pomodoro-panel');
+  const timer = page.locator('#timer-panel');
   const floor = await screenPoint(page, 144, 368);
   await page.mouse.click(floor.x, floor.y);
   await expect(page.locator('#game canvas')).not.toHaveCSS('cursor', 'pointer');

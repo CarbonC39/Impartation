@@ -11,26 +11,30 @@ import type { SpaceRoom } from '../src/rooms/SpaceRoom.js';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRoomWorldFixture } from './world-fixture.js';
 import { createTestVisual, visualObjectProperty } from '../../../packages/shared/test-fixtures/world.js';
-import { CHARACTER_ACTION_NAMES, CHAT_COOLDOWN_MS, DEFAULT_APPEARANCE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, occupancySchema, type PluginEventMessage } from '@impartation/shared';
+import { CHARACTER_ACTION_NAMES, CHAT_COOLDOWN_MS, DEFAULT_APPEARANCE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, occupancySchema, type PluginEventMessage, type TimerSyncMessage } from '@impartation/shared';
 
 process.env.DATABASE_PATH = ':memory:';
 const fixture = createRoomWorldFixture({
   otherMaxClients: 1,
   extraZones: [
-    { id: 12, name: 'timer-default-reference', class: 'pomodoro', x: 580, y: 330, width: 40, height: 40,
-      properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' }, visualObjectProperty(112)] },
-    { id: 13, name: 'timer-focus', class: 'pomodoro', x: 624, y: 330, width: 40, height: 40,
+    { id: 12, name: 'timer-default-reference', class: 'timer', x: 580, y: 330, width: 40, height: 40,
+      properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' },
+        { name: 'mode', type: 'string', value: 'pomodoro' }, visualObjectProperty(112)] },
+    { id: 13, name: 'timer-focus', class: 'timer', x: 624, y: 330, width: 40, height: 40,
       properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' },
         { name: 'focusMinutes', type: 'float', value: 12 }, visualObjectProperty(113)] },
-    { id: 14, name: 'timer-break', class: 'pomodoro', x: 668, y: 330, width: 40, height: 40,
+    { id: 14, name: 'timer-break', class: 'timer', x: 668, y: 330, width: 40, height: 40,
       properties: [{ name: 'resourceId', type: 'string', value: 'custom-timer' },
         { name: 'focusMinutes', type: 'float', value: 15 }, { name: 'breakMinutes', type: 'float', value: 3 }, visualObjectProperty(114)] },
     { id: 15, name: 'private-room', class: 'privateArea', x: 580, y: 410, width: 80, height: 60 },
     { id: 16, name: 'private-room-control', class: 'privateAreaControl', x: 604, y: 434, width: 32, height: 32,
       properties: [{ name: 'areaObjectId', type: 'object', value: 15 }, visualObjectProperty(115)] },
+    { id: 17, name: 'private-timer', class: 'timer', x: 584, y: 414, width: 20, height: 20,
+      properties: [{ name: 'resourceId', type: 'string', value: 'private-timer' }, visualObjectProperty(116)] },
   ],
   extraVisuals: [createTestVisual(112, { x: 600, y: 350 }), createTestVisual(113, { x: 644, y: 350 }),
-    createTestVisual(114, { x: 688, y: 350 }), createTestVisual(115, { x: 620, y: 450 })],
+    createTestVisual(114, { x: 688, y: 350 }), createTestVisual(115, { x: 620, y: 450 }),
+    createTestVisual(116, { x: 594, y: 424 })],
 });
 process.env.WORLD_DIR = fixture.directory;
 process.env.SPACE_MAX_CLIENTS = '32';
@@ -575,67 +579,167 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     assert.equal([...carol.state.notes.values()][0]?.text, 'retained');
   });
 
-  test('pomodoro validates location and transitions, uses server durations and restores late-join state', async () => {
+  test('timer validates location and transitions across pomodoro, countdown and stopwatch modes', async () => {
     const alice = await join('Alice');
-    assert.equal((await alice.request('pomodoro', { resourceId: 'focus-corner', action: 'start', mode: 'focus' })).ok, false);
+    assert.equal((await alice.request('timer', { resourceId: 'focus-corner', action: 'start', mode: 'pomodoro', phase: 'focus' })).ok, false);
     place(alice, 100, 350);
-    const forged = { resourceId: 'focus-corner', action: 'start' as const, mode: 'break' as const, endsAt: 1, remainingMs: 1 };
-    assert.equal((await alice.request('pomodoro', forged)).ok, true);
+    const forged = {
+      resourceId: 'focus-corner', action: 'start' as const, mode: 'pomodoro' as const, phase: 'break' as const,
+      label: '休息一下', endsAt: 1, remainingMs: 1, startedBy: 'Forged',
+    };
+    assert.equal((await alice.request('timer', forged)).ok, true);
     const authoritative = harness.getRoomById<SpaceRoom>(alice.roomId);
-    const timer = authoritative.state.pomodoros.get('focus-corner')!;
+    const timer = authoritative.state.timers.get('focus-corner')!;
+    assert.equal(timer.mode, 'pomodoro');
+    assert.equal(timer.phase, 'break');
+    assert.equal(timer.label, '休息一下');
+    assert.equal(timer.startedBy, 'Alice');
     assert.equal(timer.remainingMs, 300_000);
     assert.ok(timer.endsAt > Date.now() + 299_000);
     const bob = await join('Bob');
-    assert.equal(bob.state.pomodoros.get('focus-corner')?.endsAt, timer.endsAt);
+    assert.equal(bob.state.timers.get('focus-corner')?.endsAt, timer.endsAt);
+    assert.equal(bob.state.timers.get('focus-corner')?.startedBy, 'Alice');
     place(bob, 100, 350);
-    assert.equal((await bob.request('pomodoro', { resourceId: 'focus-corner', action: 'start', mode: 'focus' })).ok, false);
+    assert.equal((await bob.request('timer', { resourceId: 'focus-corner', action: 'start', mode: 'pomodoro', phase: 'focus' })).ok, false);
     await delay(550);
-    assert.equal((await alice.request('pomodoro', { resourceId: 'focus-corner', action: 'pause' })).ok, true);
+    assert.equal((await bob.request('timer', { resourceId: 'focus-corner', action: 'pause' })).ok, true);
     const remaining = timer.remainingMs;
     assert.equal(timer.endsAt, 0);
     await delay(550);
     assert.equal(timer.remainingMs, remaining);
-    assert.equal((await alice.request('pomodoro', { resourceId: 'focus-corner', action: 'resume' })).ok, true);
+    assert.equal((await alice.request('timer', { resourceId: 'focus-corner', action: 'resume' })).ok, true);
     assert.ok(Math.abs(timer.endsAt - Date.now() - remaining) < 100);
     await delay(550);
-    assert.equal((await alice.request('pomodoro', { resourceId: 'focus-corner', action: 'reset', mode: 'focus' })).ok, true);
+    assert.equal((await alice.request('timer', { resourceId: 'focus-corner', action: 'reset', mode: 'pomodoro', phase: 'focus' })).ok, true);
     assert.equal(timer.status, 'idle');
     assert.equal(timer.remainingMs, 1_500_000);
     assert.equal(timer.endsAt, 0);
+    assert.equal(timer.label, '');
+    assert.equal(timer.startedBy, '');
+
+    // Stopwatch accumulates only while running, never during pause.
+    await delay(550);
+    assert.equal((await alice.request('timer', { resourceId: 'focus-corner', action: 'start', mode: 'stopwatch', label: '站会' })).ok, true);
+    assert.equal(timer.mode, 'stopwatch');
+    assert.equal(timer.status, 'running');
+    assert.equal(timer.label, '站会');
+    assert.equal(timer.startedBy, 'Alice');
+    assert.ok(timer.startedAt > 0);
+    await delay(550);
+    assert.equal((await bob.request('timer', { resourceId: 'focus-corner', action: 'pause' })).ok, true);
+    const pausedElapsed = timer.elapsedMs;
+    assert.ok(pausedElapsed >= 450);
+    assert.equal(timer.startedAt, 0);
+    await delay(550);
+    assert.equal(timer.elapsedMs, pausedElapsed);
+    assert.equal((await bob.request('timer', { resourceId: 'focus-corner', action: 'resume' })).ok, true);
+    assert.ok(timer.startedAt > 0);
+    await delay(550);
+    assert.equal((await alice.request('timer', { resourceId: 'focus-corner', action: 'reset', mode: 'countdown' })).ok, true);
+    assert.equal(timer.mode, 'countdown');
+    assert.equal(timer.status, 'idle');
+    assert.equal(timer.elapsedMs, 0);
+    assert.equal(timer.remainingMs, 300_000);
   });
 
-  test('pomodoro completes on the server clock, recovers after reconnect, and is isolated per Space', async () => {
+  test('timer completes on the server clock, recovers after reconnect, resets on room recreate, and is isolated per Space', async () => {
     const alice = await join('Alice');
     place(alice, 100, 350);
-    await alice.request('pomodoro', { resourceId: 'focus-corner', action: 'start', mode: 'focus' });
+    assert.equal((await alice.request('timer', {
+      resourceId: 'focus-corner', action: 'start', mode: 'countdown', durationMs: 90_000, label: '等人',
+    })).ok, true);
     const authoritative = harness.getRoomById<SpaceRoom>(alice.roomId);
-    const timer = authoritative.state.pomodoros.get('focus-corner')!;
+    const timer = authoritative.state.timers.get('focus-corner')!;
+    assert.equal(timer.durationMs, 90_000);
     const bob = await join('Bob', 'mint', undefined, 'other');
-    assert.equal(bob.state.pomodoros.get('focus-corner')?.status, 'idle');
+    assert.equal(bob.state.timers.get('focus-corner')?.status, 'idle');
     const endsAt = timer.endsAt;
     const reconnected = new Promise<void>(resolve => alice.onReconnect.once(resolve));
     authoritative.clients.find(client => client.sessionId === alice.sessionId)!.leave(1001);
     await reconnected;
-    await until(() => alice.state.pomodoros.get('focus-corner')?.endsAt === endsAt);
+    await until(() => alice.state.timers.get('focus-corner')?.endsAt === endsAt);
     timer.endsAt = Date.now() - 1;
     await until(() => timer.status === 'finished');
-    await until(() => alice.state.pomodoros.get('focus-corner')?.remainingMs === 0);
+    await until(() => alice.state.timers.get('focus-corner')?.remainingMs === 0);
     assert.equal(timer.endsAt, 0);
-    assert.equal(bob.state.pomodoros.get('focus-corner')?.status, 'idle');
+    assert.equal(bob.state.timers.get('focus-corner')?.status, 'idle');
+
+    // Leaving the Space disposes the room; recreating it starts with a clean idle timer.
+    await alice.leave();
+    const recreated = await join('Alice');
+    assert.equal(recreated.state.timers.get('focus-corner')?.status, 'idle');
+    assert.equal(recreated.state.timers.get('focus-corner')?.label, '');
   });
 
-  test('pomodoro shares configured minutes across zones with the first explicit override per mode', async () => {
+  test('timer shares configured minutes across zones with the first explicit override per setting', async () => {
     const alice = await join('CustomTimer');
     const authoritative = harness.getRoomById<SpaceRoom>(alice.roomId);
-    const timer = authoritative.state.pomodoros.get('custom-timer')!;
+    const timer = authoritative.state.timers.get('custom-timer')!;
+    assert.equal(timer.mode, 'pomodoro');
     assert.equal(timer.remainingMs, 12 * 60_000);
     place(alice, 600, 350);
-    assert.equal((await alice.request('pomodoro', { resourceId: 'custom-timer', action: 'start', mode: 'break' })).ok, true);
+    assert.equal((await alice.request('timer', { resourceId: 'custom-timer', action: 'start', mode: 'pomodoro', phase: 'break' })).ok, true);
     assert.equal(timer.remainingMs, 3 * 60_000);
     await delay(550);
     place(alice, 688, 350);
-    assert.equal((await alice.request('pomodoro', { resourceId: 'custom-timer', action: 'reset', mode: 'focus' })).ok, true);
+    assert.equal((await alice.request('timer', { resourceId: 'custom-timer', action: 'reset', mode: 'pomodoro', phase: 'focus' })).ok, true);
     assert.equal(timer.remainingMs, 12 * 60_000);
+  });
+
+  test('private timer stays out of room schema and syncs only to active private area members', async () => {
+    const alice = await join('PrivateAlice');
+    const bob = await join('PrivateBob');
+    const carol = await join('PublicCarol');
+    const authoritative = harness.getRoomById<SpaceRoom>(alice.roomId);
+    const access = authoritative['interactions'].access;
+
+    const aliceEvents: TimerSyncMessage[] = [];
+    const bobEvents: TimerSyncMessage[] = [];
+    const carolEvents: TimerSyncMessage[] = [];
+    alice.onMessage('timer:sync', msg => aliceEvents.push(msg));
+    bob.onMessage('timer:sync', msg => bobEvents.push(msg));
+    carol.onMessage('timer:sync', msg => carolEvents.push(msg));
+
+    // Private timer is never inserted into room-wide synced schema.
+    assert.equal(authoritative.state.timers.has('private-timer'), false);
+    assert.equal(alice.state.timers.has('private-timer'), false);
+    assert.equal(carol.state.timers.has('private-timer'), false);
+    assert.deepEqual((await carol.request('timerSync', {})).timers, []);
+
+    // Enter private room (id 15) and stand on private-timer (584..604, 414..434).
+    const alicePlayer = place(alice, 594, 424);
+    access.syncPlayer(alice.sessionId, alicePlayer);
+    const bobPlayer = place(bob, 620, 450);
+    access.syncPlayer(bob.sessionId, bobPlayer);
+    await until(() => aliceEvents.some(e => e.timers.some(t => t.resourceId === 'private-timer')));
+    await until(() => bobEvents.some(e => e.timers.some(t => t.resourceId === 'private-timer')));
+
+    // Start a 1-second private countdown with a secret name.
+    assert.equal((await alice.request('timer', {
+      resourceId: 'private-timer', action: 'start', mode: 'countdown', durationMs: 1_000, label: '私密复盘',
+    })).ok, true);
+    await until(() => bobEvents.some(e => e.timers.some(t => t.resourceId === 'private-timer' && t.status === 'running' && t.label === '私密复盘' && t.startedBy === 'PrivateAlice')));
+
+    // Outsider Carol sees zero schema entries, zero sync pushes, and empty timerSync snapshot.
+    assert.equal(carol.state.timers.has('private-timer'), false);
+    assert.equal(JSON.stringify([...carol.state.timers.entries()]).includes('私密复盘'), false);
+    assert.equal(carolEvents.length, 0);
+    assert.deepEqual((await carol.request('timerSync', {})).timers, []);
+    assert.equal((await carol.request('timer', { resourceId: 'private-timer', action: 'pause' })).ok, false);
+
+    // Bob leaves the private room before the countdown finishes: immediately receives clear, never gets finish push.
+    const bobCountBeforeExit = bobEvents.length;
+    place(bob, 352, 384);
+    access.syncPlayer(bob.sessionId, bobPlayer);
+    await until(() => bobEvents.slice(bobCountBeforeExit).some(e => e.cleared?.includes('private-timer')));
+    const bobCountAfterClear = bobEvents.length;
+
+    // Wait for server clock completion; only Alice (still inside) receives the finished snapshot.
+    await until(() => aliceEvents.some(e => e.timers.some(t => t.resourceId === 'private-timer' && t.status === 'finished')));
+    await delay(150);
+    assert.equal(bobEvents.length, bobCountAfterClear);
+    assert.equal(carolEvents.length, 0);
+    assert.deepEqual((await bob.request('timerSync', {})).timers, []);
   });
 
   test('private area invitations expire at the configured timeout after the last player leaves', async () => {
@@ -664,11 +768,11 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     await assert.rejects(alice.request('boardPost', { resourceId: 'message-wall', text: ' ' }));
     await assert.rejects(alice.request('boardDelete', { resourceId: 'message-wall', id: 'invalid' }));
     place(alice, 100, 350);
-    const invalid = { resourceId: 'focus-corner', action: 'start' as const, mode: 'invalid' as 'focus' };
-    await assert.rejects(alice.request('pomodoro', invalid));
+    const invalid = { resourceId: 'focus-corner', action: 'start' as const, mode: 'invalid' as 'countdown' };
+    await assert.rejects(alice.request('timer', invalid));
     assert.equal(alice.connection.isOpen, true);
     assert.equal(alice.state.notes.size, 0);
-    assert.equal(alice.state.pomodoros.get('focus-corner')?.status, 'idle');
+    assert.equal(alice.state.timers.get('focus-corner')?.status, 'idle');
   });
   test('missing, unsigned and forged identity claims cannot authorize room joins', async () => {
     await assert.rejects(harness.sdk.joinOrCreate('space', { name: 'Forged', avatar: 'mint', userId: 'owner', role: 'admin', spaceId: 'main' }));
@@ -931,9 +1035,9 @@ describe('space room over real WebSocket connections', { timeout: 120_000 }, () 
     assert.deepEqual([...first.state.notes.values()].map(note => note.text), ['Main board']);
     assert.deepEqual([...other.state.notes.values()].map(note => note.text), ['Other board']);
     place(alice, 100, 350); await delay(550);
-    assert.equal((await alice.request('pomodoro', { resourceId: 'focus-corner', action: 'start', mode: 'focus' })).ok, true);
-    assert.equal(first.state.pomodoros.get('focus-corner')?.status, 'running');
-    assert.equal(other.state.pomodoros.get('focus-corner')?.status, 'idle');
+    assert.equal((await alice.request('timer', { resourceId: 'focus-corner', action: 'start', mode: 'pomodoro', phase: 'focus' })).ok, true);
+    assert.equal(first.state.timers.get('focus-corner')?.status, 'running');
+    assert.equal(other.state.timers.get('focus-corner')?.status, 'idle');
   });
 
   test('unknown or mismatched Space IDs cannot join and explicit create cannot duplicate an active Space', async () => {

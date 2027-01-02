@@ -186,13 +186,20 @@
     color: var(--sel-ink);
   }
 
-  .imp-pomodoro-cap {
+  .imp-timer-cap {
+    max-width: min(240px, 52vw);
     font-family: var(--pixel), var(--sans);
     font-variant-numeric: tabular-nums;
     font-size: 13px;
     letter-spacing: 0.03em;
     background: var(--secondary-soft);
     color: var(--sel-ink);
+  }
+
+  .imp-timer-pin-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .map-info {

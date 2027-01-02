@@ -1,12 +1,12 @@
 import type { Room } from '@colyseus/sdk';
-import { InteractionRegistry, type ClientPluginAudioControls, type SpaceProtocol, type WorldMap, type pomodoroDurationsByResource } from '@impartation/shared';
+import { InteractionRegistry, type ClientPluginAudioControls, type SpaceProtocol, type WorldMap, type timerConfigsByResource } from '@impartation/shared';
 import type { SurfaceHost } from '../overlay/surfaceHost';
 import type { ToolStage } from '../overlay/toolStage';
 import type { ToolWindow } from '../overlay/toolWindow';
 import type { ClientPlugin } from '../plugins/loader';
 import { InteractionDispatcher, type InteractionHandler } from './dispatcher';
 import { BoardInteraction } from './board/handler';
-import { PomodoroInteraction } from './pomodoro/handler';
+import { TimerInteraction, type TimerAudioBridge } from './timer/handler';
 import { PortalInteraction } from './portal/handler';
 import { VariantSelectorInteraction } from './variantSelector/handler';
 import { PrivateAreaInteraction } from './privateArea/handler';
@@ -18,14 +18,15 @@ export interface InteractionHostDeps {
   surfaceHost: SurfaceHost;
   attachmentClear: HTMLButtonElement;
   attachmentFeedback?: AttachmentFeedback;
-  pomodoroHud?: HTMLElement;
+  timerHud?: HTMLElement;
+  timerAudio?: TimerAudioBridge;
   pulsePlaced?: (targetId: string, variant: string) => void;
   audio?: ClientPluginAudioControls;
   pluginAudio?: (pluginId: string) => ClientPluginAudioControls;
   toolStage?: ToolStage;
   toolWindow?: ToolWindow;
   world(): WorldMap | undefined;
-  pomodoroDurations?: ReturnType<typeof pomodoroDurationsByResource>;
+  timerConfigs?: ReturnType<typeof timerConfigsByResource>;
   openWardrobe(): void;
   plugins?: readonly ClientPlugin[];
   retryPluginMapMount?: (pluginId: string) => void;
@@ -40,7 +41,12 @@ export function createInteractions(
   if (deps) {
     registry
       .register('board', new BoardInteraction(room, deps.surfaceHost))
-      .register('pomodoro', new PomodoroInteraction(room, deps.surfaceHost, deps.pomodoroDurations, deps.pomodoroHud))
+      .register('timer', new TimerInteraction(room, deps.surfaceHost, {
+        configsByResource: deps.timerConfigs,
+        hud: deps.timerHud,
+        world: deps.world,
+        audio: deps.timerAudio,
+      }))
       .register('Portal', new PortalInteraction(room))
       .register('attachment', new AttachmentInteraction(room, deps.attachmentClear, deps.attachmentFeedback))
       .register('privateAreaControl', new PrivateAreaInteraction(room, deps.surfaceHost))

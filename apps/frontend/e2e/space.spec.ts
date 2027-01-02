@@ -982,7 +982,7 @@ async function observe(spaceId = 'main'): Promise<Room<SpaceProtocol>> {
   return room;
 }
 
-async function walkTo(page: Page, observer: Room<SpaceProtocol>, name: string, kind: 'board' | 'pomodoro') {
+async function walkTo(page: Page, observer: Room<SpaceProtocol>, name: string, kind: 'board' | 'timer') {
   const zoneId = kind === 'board' ? 'message-wall' : 'focus-corner';
   const direction = kind === 'board' ? 'd' : 'a';
   const sessionId = await sessionOf(page);
@@ -996,7 +996,7 @@ async function walkTo(page: Page, observer: Room<SpaceProtocol>, name: string, k
     await expect.poll(() => observer.state.players.get(sessionId)?.zoneId, { intervals: [20] }).toBe(zoneId);
   } finally { await page.keyboard.up(direction); }
   await expect(page.locator(`#${kind}-panel`)).toBeHidden();
-  const entry = caption(page, kind === 'board' ? '留言板' : '番茄钟');
+  const entry = caption(page, kind === 'board' ? '留言板' : '计时器');
   await expect(entry).toBeVisible();
   await entry.click();
   await expect(page.locator(`#${kind}-panel`)).toBeVisible();
@@ -1169,40 +1169,62 @@ test('board caption follows a quick zone exit and re-entry', async ({ page }) =>
   } finally { if (observer.connection.isOpen) await observer.leave(); }
 });
 
-test('shared pomodoro starts, pauses, resumes and resets from its map panel', async ({ page, browser }, testInfo) => {
+test('shared timer supports pomodoro, countdown, stopwatch, HUD pinning and narrow viewport', async ({ page, browser }, testInfo) => {
   test.setTimeout(30000);
   const bob = await browser.newPage();
   await enter(page, 'E2ETimerAlice');
   const observer = await observe();
   try {
-    await walkTo(page, observer, 'E2ETimerAlice', 'pomodoro');
-    await expect(page.locator('#pomodoro-mode option[value="focus"]')).toHaveText('专注 · 25 分钟');
-    await expect(page.locator('#pomodoro-mode option[value="break"]')).toHaveText('休息 · 5 分钟');
-    await page.locator('#pomodoro-mode').selectOption('break');
-    await page.locator('#pomodoro-start').click();
-    await expect(page.locator('#pomodoro-status')).toHaveText('休息 · 进行中');
-    await expect(page.locator('#pomodoro-time')).toHaveText(/0[45]:\d{2}/);
-    await expect(page.locator('#pomodoro-start')).toBeDisabled();
+    await walkTo(page, observer, 'E2ETimerAlice', 'timer');
+    await expect(page.locator('#timer-mode-pomodoro')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#timer-phase-focus')).toContainText('专注 · 25 分钟');
+    await expect(page.locator('#timer-phase-break')).toContainText('休息 · 5 分钟');
+    await page.locator('#timer-phase-break').click();
+    await page.locator('#timer-label-input').fill('茶歇');
+    await page.locator('#timer-primary').click();
+    await expect(page.locator('#timer-status')).toHaveText('番茄钟 · 休息 · 进行中');
+    await expect(page.locator('#timer-name-display')).toHaveText('茶歇');
+    await expect(page.locator('#timer-initiator')).toContainText('E2ETimerAlice');
+    await expect(page.locator('#timer-time')).toHaveText(/0[45]:\d{2}/);
+    await expect(page.locator('#timer-primary')).toHaveText('暂停');
+    await page.locator('#timer-pin-btn').click();
+    await expect(page.locator('#timer-pinned-hud')).toBeVisible();
+    await expect(page.locator('#timer-pinned-hud')).toContainText('茶歇');
+
     await enter(bob, 'E2ETimerBob');
-    await walkTo(bob, observer, 'E2ETimerBob', 'pomodoro');
-    await expect(bob.locator('#pomodoro-status')).toHaveText('休息 · 进行中');
-    await expect(bob.locator('#pomodoro-mode')).toHaveValue('break');
-    await expect(bob.locator('#pomodoro-mode')).toBeDisabled();
-    await bob.locator('#pomodoro-pause').click();
-    await expect(page.locator('#pomodoro-status')).toHaveText('休息 · 已暂停');
-    const paused = await bob.locator('#pomodoro-time').textContent();
+    await walkTo(bob, observer, 'E2ETimerBob', 'timer');
+    await expect(bob.locator('#timer-status')).toHaveText('番茄钟 · 休息 · 进行中');
+    await expect(bob.locator('#timer-name-display')).toHaveText('茶歇');
+    await bob.locator('#timer-primary').click();
+    await expect(page.locator('#timer-status')).toHaveText('番茄钟 · 休息 · 已暂停');
+    const paused = await bob.locator('#timer-time').textContent();
     await bob.waitForTimeout(600);
-    await expect(bob.locator('#pomodoro-time')).toHaveText(paused!);
-    await bob.locator('#pomodoro-resume').click();
-    await expect(page.locator('#pomodoro-status')).toHaveText('休息 · 进行中');
+    await expect(bob.locator('#timer-time')).toHaveText(paused!);
+    await expect(bob.locator('#timer-primary')).toHaveText('继续');
+    await bob.locator('#timer-primary').click();
+    await expect(page.locator('#timer-status')).toHaveText('番茄钟 · 休息 · 进行中');
     await bob.waitForTimeout(550);
-    await bob.locator('#pomodoro-reset').click();
-    await expect(page.locator('#pomodoro-status')).toHaveText('休息 · 准备开始');
-    await expect(bob.locator('#pomodoro-time')).toHaveText('05:00');
-    await detachBubble(bob, 'pomodoro-panel');
-    await bob.setViewportSize({ width: 390, height: 844 });
+
+    // Active timer reset requires two-step confirmation.
+    await bob.locator('#timer-reset').click();
+    await expect(bob.locator('#timer-reset-confirm')).toBeVisible();
+    await bob.locator('#timer-reset-cancel').click();
+    await expect(bob.locator('#timer-status')).toHaveText('番茄钟 · 休息 · 进行中');
+    await bob.locator('#timer-reset').click();
+    await bob.locator('#timer-reset-confirm').click();
+    await expect(page.locator('#timer-status')).toHaveText('番茄钟 · 专注 · 准备开始');
+    await expect(bob.locator('#timer-time')).toHaveText('25:00');
+
+    // Switch to custom countdown and verify narrow mobile viewport.
+    await bob.locator('#timer-mode-countdown').click();
+    await bob.locator('#timer-preset-custom').click();
+    await bob.locator('#timer-custom-minutes').fill('2');
+    await bob.locator('#timer-custom-seconds').fill('30');
+    await expect(bob.locator('#timer-time')).toHaveText('02:30');
+    await detachBubble(bob, 'timer-panel');
+    await bob.setViewportSize({ width: 375, height: 667 });
     await expect.poll(() => bob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await bob.screenshot({ path: testInfo.outputPath('pomodoro-mobile.png'), fullPage: true });
+    await bob.screenshot({ path: testInfo.outputPath('timer-mobile.png'), fullPage: true });
   } finally { if (observer.connection.isOpen) await observer.leave(); await bob.close(); }
 });
 

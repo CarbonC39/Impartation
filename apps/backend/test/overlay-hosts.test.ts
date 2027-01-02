@@ -479,7 +479,7 @@ test('ModalHost manages modal lifecycle, re-entrant cleanup, stale controls, and
   let secondCleanups = 0;
   let secondOnCloses = 0;
   host.open({
-    id: 'pomodoro',
+    id: 'timer',
     title: '共享计时',
     size: 'sm',
     mount: (body, controls) => {
@@ -487,21 +487,21 @@ test('ModalHost manages modal lifecycle, re-entrant cleanup, stale controls, and
       body.append(asHtmlElement(content));
       return () => {
         secondCleanups++;
-        events.push('cleanup:pomodoro');
+        events.push('cleanup:timer');
         // Re-entrant close inside cleanup must remain idempotent
         controls.close();
-        host.close('pomodoro');
+        host.close('timer');
       };
     },
     onClose: () => {
       secondOnCloses++;
-      events.push('onClose:pomodoro');
+      events.push('onClose:timer');
     },
   });
 
   assert.equal(firstCleanups, 1);
   assert.equal(firstOnCloses, 1);
-  assert.equal(host.activeId(), 'pomodoro');
+  assert.equal(host.activeId(), 'timer');
   assert.equal(dialog.id, '');
   assert.equal(dialog.getAttribute('data-modal-size'), 'sm');
   assert.equal(titleEl.textContent, '共享计时');
@@ -513,11 +513,11 @@ test('ModalHost manages modal lifecycle, re-entrant cleanup, stale controls, and
   firstControls!.close();
   assert.equal(titleEl.textContent, '共享计时');
   assert.equal(statusEl.hidden, true);
-  assert.equal(host.activeId(), 'pomodoro');
+  assert.equal(host.activeId(), 'timer');
 
   // Closing active modal runs cleanup + onClose once even with re-entrant close()
-  assert.equal(host.close('pomodoro'), true);
-  assert.equal(host.close('pomodoro'), false);
+  assert.equal(host.close('timer'), true);
+  assert.equal(host.close('timer'), false);
   assert.equal(secondCleanups, 1);
   assert.equal(secondOnCloses, 1);
   assert.equal(root.hidden, true);
@@ -530,12 +530,12 @@ test('ModalHost manages modal lifecycle, re-entrant cleanup, stale controls, and
     'cleanup:board',
     'onClose:board',
     'hook:close:board',
-    'hook:open:pomodoro',
-    'cleanup:pomodoro',
-    'onClose:pomodoro',
-    'hook:close:pomodoro',
+    'hook:open:timer',
+    'cleanup:timer',
+    'onClose:timer',
+    'hook:close:timer',
   ]);
-  assert.deepEqual(stateChanges, ['board', undefined, 'pomodoro', undefined]);
+  assert.deepEqual(stateChanges, ['board', undefined, 'timer', undefined]);
 
   // Backdrop click and close button click close active modals
   host.open({ id: 'via-backdrop', title: 'Backdrop', mount: () => {} });

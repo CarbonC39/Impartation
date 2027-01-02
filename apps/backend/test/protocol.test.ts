@@ -1,21 +1,46 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AVATARS, DEFAULT_APPEARANCE, joinSchema, spaceJoinSchema, inputSchema, chatSchema, typingSchema, playerStatusSchema, boardPostSchema,
-  boardDeleteSchema, pomodoroActionSchema, activateActionSchema, CHARACTER_ACTION_NAMES,
+  boardDeleteSchema, timerActionSchema, timerSyncSchema, activateActionSchema, CHARACTER_ACTION_NAMES,
   selectVariantSchema, canHear, canConnectVoice, voiceOfferSchema, voiceIceCandidateSchema, voiceConfigSchema, voiceCredentialsSchema,
-  createBaseInteractionDefinitions, pomodoroDurationsFor, pomodoroPropertiesSchema, spaceDefinitionSchema, type Zone } from '@impartation/shared';
+  createBaseInteractionDefinitions, timerConfigFor, timerPropertiesSchema, timerDisplayMs, formatTimerMs, resolveTimerDomains, spaceDefinitionSchema, type Zone } from '@impartation/shared';
 
-test('authored Pomodoro zones validate resource IDs and bounded integer durations', () => {
-  const definition = createBaseInteractionDefinitions().get('pomodoro')!;
-  const zone: Zone = { id: 'desk', kind: 'pomodoro', resourceId: 'timer', properties: { focusMinutes: 1, breakMinutes: 180 },
+test('authored Timer zones validate resource IDs, modes and bounded integer durations', () => {
+  const definition = createBaseInteractionDefinitions().get('timer')!;
+  const zone: Zone = { id: 'desk', kind: 'timer', resourceId: 'timer',
+    properties: { mode: 'pomodoro', durationMinutes: 10, focusMinutes: 1, breakMinutes: 180 },
     x: 0, y: 0, width: 16, height: 16 };
   definition.validate(zone);
-  assert.deepEqual(pomodoroDurationsFor(zone), { focus: 60_000, break: 10_800_000 });
-  assert.deepEqual(pomodoroDurationsFor(), { focus: 1_500_000, break: 300_000 });
-  assert.deepEqual(pomodoroDurationsFor({ properties: { focusMinutes: 8 } }), { focus: 480_000, break: 300_000 });
+  assert.deepEqual(timerConfigFor(zone), {
+    defaultMode: 'pomodoro',
+    countdownMs: 600_000,
+    focusMs: 60_000,
+    breakMs: 10_800_000,
+  });
+  assert.deepEqual(timerConfigFor(), {
+    defaultMode: 'countdown',
+    countdownMs: 300_000,
+    focusMs: 1_500_000,
+    breakMs: 300_000,
+  });
+  assert.deepEqual(timerConfigFor({ properties: { mode: 'stopwatch', focusMinutes: 8 } }), {
+    defaultMode: 'stopwatch',
+    countdownMs: 300_000,
+    focusMs: 480_000,
+    breakMs: 300_000,
+  });
   assert.throws(() => definition.validate({ ...zone, resourceId: '' }));
-  for (const value of [{ focusMinutes: 0 }, { breakMinutes: 181 }, { focusMinutes: 1.5 }, { breakMinutes: '5' }]) {
-    assert.equal(pomodoroPropertiesSchema.safeParse(value).success, false);
+  for (const value of [
+    { mode: 'invalid' },
+    { durationMinutes: 0 },
+    { durationMinutes: 181 },
+    { focusMinutes: 0 },
+    { breakMinutes: 181 },
+    { focusMinutes: 1.5 },
+    { breakMinutes: '5' },
+    { extraProp: true },
+  ]) {
+    assert.equal(timerPropertiesSchema.safeParse(value).success, false);
     assert.throws(() => definition.validate({ ...zone, properties: value }));
   }
 });
@@ -176,36 +201,72 @@ for (const [name, value] of [
   ['null', null],
 ] as const) test(`board delete validation rejects ${name}`, () => assert.equal(boardDeleteSchema.safeParse(value).success, false));
 
-test('pomodoro accepts every supported action and strips forged timer state', () => {
+test('timer accepts every supported action and strips forged timer state', () => {
   const cases = [
-    { resourceId: 'timer-1', action: 'start', mode: 'focus' },
-    { resourceId: 'timer-1', action: 'start', mode: 'break' },
+    { resourceId: 'timer-1', action: 'start', mode: 'countdown' },
+    { resourceId: 'timer-1', action: 'start', mode: 'countdown', durationMs: 90_000, label: '等人' },
+    { resourceId: 'timer-1', action: 'start', mode: 'stopwatch', label: '讨论' },
+    { resourceId: 'timer-1', action: 'start', mode: 'pomodoro', phase: 'focus' },
+    { resourceId: 'timer-1', action: 'start', mode: 'pomodoro', phase: 'break', label: '茶歇' },
     { resourceId: 'timer-1', action: 'pause' },
     { resourceId: 'timer-1', action: 'resume' },
-    { resourceId: 'timer-1', action: 'reset', mode: 'focus' },
-    { resourceId: 'timer-1', action: 'reset', mode: 'break' },
+    { resourceId: 'timer-1', action: 'reset' },
+    { resourceId: 'timer-1', action: 'reset', mode: 'countdown' },
+    { resourceId: 'timer-1', action: 'reset', mode: 'pomodoro', phase: 'break' },
   ] as const;
   for (const value of cases) {
-    assert.deepEqual(pomodoroActionSchema.parse({
-      ...value, endsAt: 123, status: 'completed', name: 'Forged name',
+    assert.deepEqual(timerActionSchema.parse({
+      ...value, endsAt: 123, status: 'completed', startedBy: 'Forged', elapsedMs: 999,
     }), value);
   }
-  assert.deepEqual(pomodoroActionSchema.parse({ resourceId: 'timer-1', action: 'pause', mode: 'focus' }),
+  assert.deepEqual(timerActionSchema.parse({ resourceId: 'timer-1', action: 'pause', mode: 'countdown' }),
     { resourceId: 'timer-1', action: 'pause' });
-  assert.deepEqual(pomodoroActionSchema.parse({ resourceId: 'timer-1', action: 'resume', mode: 'break' }),
+  assert.deepEqual(timerActionSchema.parse({ resourceId: 'timer-1', action: 'resume', mode: 'stopwatch' }),
     { resourceId: 'timer-1', action: 'resume' });
+  assert.deepEqual(timerSyncSchema.parse({}), {});
+  assert.equal(timerSyncSchema.safeParse({ extra: 1 }).success, false);
 });
 for (const [name, value] of [
   ['unknown action', { resourceId: 'timer-1', action: 'skip' }],
   ['unknown mode', { resourceId: 'timer-1', action: 'start', mode: 'long-break' }],
   ['start without mode', { resourceId: 'timer-1', action: 'start' }],
-  ['reset without mode', { resourceId: 'timer-1', action: 'reset' }],
+  ['phase on countdown', { resourceId: 'timer-1', action: 'start', mode: 'countdown', phase: 'focus' }],
+  ['phase on stopwatch', { resourceId: 'timer-1', action: 'start', mode: 'stopwatch', phase: 'break' }],
+  ['durationMs on stopwatch', { resourceId: 'timer-1', action: 'start', mode: 'stopwatch', durationMs: 60_000 }],
+  ['durationMs on pomodoro', { resourceId: 'timer-1', action: 'start', mode: 'pomodoro', durationMs: 60_000 }],
+  ['too short durationMs', { resourceId: 'timer-1', action: 'start', mode: 'countdown', durationMs: 999 }],
+  ['too long durationMs', { resourceId: 'timer-1', action: 'start', mode: 'countdown', durationMs: 180 * 60_000 + 1 }],
+  ['fractional durationMs', { resourceId: 'timer-1', action: 'start', mode: 'countdown', durationMs: 1500.5 }],
+  ['oversized label', { resourceId: 'timer-1', action: 'start', mode: 'countdown', label: 'a'.repeat(41) }],
+  ['multiline label', { resourceId: 'timer-1', action: 'start', mode: 'countdown', label: 'a\nb' }],
+  ['reset phase with non-pomodoro mode', { resourceId: 'timer-1', action: 'reset', mode: 'countdown', phase: 'focus' }],
   ['missing action', { resourceId: 'timer-1' }],
   ['missing resource ID', { action: 'pause' }],
   ['empty resource ID', { resourceId: '', action: 'pause' }],
   ['oversized resource ID', { resourceId: 'r'.repeat(129), action: 'pause' }],
   ['null', null],
-] as const) test(`pomodoro validation rejects ${name}`, () => assert.equal(pomodoroActionSchema.safeParse(value).success, false));
+] as const) test(`timer validation rejects ${name}`, () => assert.equal(timerActionSchema.safeParse(value).success, false));
+
+test('timer display helpers calculate stopwatch, countdown and formatting accurately', () => {
+  assert.equal(timerDisplayMs({ mode: 'countdown', status: 'running', remainingMs: 60_000, endsAt: 10_500, elapsedMs: 0, startedAt: 0 }, 10_000), 500);
+  assert.equal(formatTimerMs(500, 'countdown'), '00:01');
+  assert.equal(formatTimerMs(0, 'countdown'), '00:00');
+  assert.equal(timerDisplayMs({ mode: 'stopwatch', status: 'running', remainingMs: 0, endsAt: 0, elapsedMs: 5_000, startedAt: 10_000 }, 12_900), 7_900);
+  assert.equal(formatTimerMs(7_900, 'stopwatch'), '00:07');
+  assert.equal(timerDisplayMs({ mode: 'stopwatch', status: 'paused', remainingMs: 0, endsAt: 0, elapsedMs: 3_661_000, startedAt: 0 }, 99_999), 3_661_000);
+  assert.equal(formatTimerMs(3_661_000, 'stopwatch'), '01:01:01');
+  const roomA: Zone = { id: '15', kind: 'privateArea', resourceId: '', properties: {}, x: 0, y: 0, width: 64, height: 64 };
+  const roomB: Zone = { id: '16', kind: 'privateArea', resourceId: '', properties: {}, x: 64, y: 0, width: 64, height: 64 };
+  const pubTimer: Zone = { id: 'pub', kind: 'timer', resourceId: 'shared', properties: {}, x: 128, y: 0, width: 16, height: 16 };
+  const privTimerA: Zone = { id: 'priv-a', kind: 'timer', resourceId: 'shared', properties: {}, x: 8, y: 8, width: 16, height: 16 };
+  const privTimerB: Zone = { id: 'priv-b', kind: 'timer', resourceId: 'priv', properties: {}, x: 72, y: 8, width: 16, height: 16 };
+  assert.throws(() => resolveTimerDomains([{ id: 'm1', world: { zones: [roomA, pubTimer, privTimerA] } }]), /privacy domains/);
+  assert.throws(() => resolveTimerDomains([{ id: 'm1', world: { zones: [roomA, roomB, { ...privTimerA, resourceId: 'priv' }, privTimerB] } }]), /privacy domains/);
+  assert.equal(resolveTimerDomains([
+    { id: 'm1', world: { zones: [pubTimer] } },
+    { id: 'm2', world: { zones: [pubTimer] } },
+  ]).get('shared')?.privateAreaId, '');
+});
 
 
 test('Space join requires a stable spaceId while profile editing keeps its original contract', () => {

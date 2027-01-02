@@ -424,15 +424,15 @@
     padding: 6px 18px;
   }
 
-  /* Shared Pomodoro timer content */
-  .imp-pomodoro-body,
+  /* Shared Timer content */
+  .imp-timer-body,
   .interaction-surface-body > div:has(> output) {
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
 
-  .imp-pomodoro-status,
+  .imp-timer-status,
   .interaction-surface-body > div:has(> output) > p[role="status"] {
     font-size: 12px;
     font-weight: 700;
@@ -441,7 +441,55 @@
     text-align: center;
   }
 
-  .imp-pomodoro-time,
+  .imp-timer-modes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .imp-timer-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 32px;
+    padding: 5px 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+    box-shadow: none;
+  }
+
+  .imp-timer-tab[aria-selected="true"],
+  .imp-timer-chip[aria-pressed="true"] {
+    background: var(--secondary);
+    color: var(--secondary-ink);
+  }
+
+  .imp-timer-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    text-align: center;
+  }
+
+  .imp-timer-name {
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  .imp-timer-initiator {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--ink-2);
+    overflow-wrap: anywhere;
+  }
+
+  .imp-timer-time,
   .interaction-surface-body output {
     display: block;
     padding: 10px 14px;
@@ -455,6 +503,140 @@
     letter-spacing: 0.06em;
     text-align: center;
     color: var(--ink);
+  }
+
+  .imp-timer-countdown-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .imp-timer-presets,
+  .imp-timer-phases {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .imp-timer-chip {
+    flex: 1 1 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 32px;
+    padding: 5px 10px;
+    font-size: 12.5px;
+    box-shadow: none;
+  }
+
+  .imp-timer-custom {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    background: var(--tint);
+  }
+
+  .imp-timer-custom-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+
+  .imp-timer-custom-field input {
+    width: 68px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .imp-timer-label-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+
+  .imp-timer-hint {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--ink-2);
+    text-align: center;
+  }
+
+  .imp-timer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .imp-timer-primary {
+    flex: 1 1 140px;
+  }
+
+  .imp-timer-reset {
+    flex: 0 1 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+
+  .imp-timer-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    background: var(--danger-soft);
+    color: var(--danger-ink);
+  }
+
+  .imp-timer-confirm-text {
+    font-size: 12.5px;
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .imp-timer-confirm-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-2);
+  }
+
+  .imp-timer-personal {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: var(--border-control) dashed var(--line-soft);
+  }
+
+  .imp-timer-personal-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: 12.5px;
+  }
+
+  .imp-timer-personal-btn[aria-pressed="true"] {
+    background: var(--secondary-soft);
+    color: var(--sel-ink);
   }
 
   .timer-controls {
@@ -583,7 +765,7 @@
       padding: 10px 12px 12px;
     }
 
-    .imp-pomodoro-time,
+    .imp-timer-time,
     .interaction-surface-body output {
       font-size: 30px;
     }

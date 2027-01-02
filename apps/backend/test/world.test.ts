@@ -47,7 +47,7 @@ test('deterministic fixture supplies named spawns, collision geometry and intera
   assert.deepEqual(spawn, { x: 352, y: 384 });
   assert.deepEqual([world.width, world.height], [768, 512]);
   assert.equal(world.collisions.length, 1);
-  assert.deepEqual(world.zones.map(zone => zone.kind), ['web', 'web', 'board', 'pomodoro', 'web', 'web']);
+  assert.deepEqual(world.zones.map(zone => zone.kind), ['web', 'web', 'board', 'timer', 'web', 'web']);
   assert.equal(world.zones[0].resourceId, 'lounge-screen');
   assert.equal(contains(world.zones[0], 64, 64), true);
   assert.equal(contains(world.zones[0], 224, 64), false);
@@ -598,11 +598,11 @@ test('voiceRadiusForTileSize, canHear, and canConnectVoice preserve logical-tile
   assert.equal(canConnectVoice(a, privBeyond, 320, 32), false);
 });
 
-test('board and pomodoro visuals resolve decorative tile objects and survive the registry response', () => {
+test('board and timer visuals resolve decorative tile objects and survive the registry response', () => {
   const definition = mutate((_map, layers) => {
     const zones = objects(layers[3]);
     setProperty(zones.find(zone => zone.class === 'board')!, 'visualObjectId', 90);
-    setProperty(zones.find(zone => zone.class === 'pomodoro')!, 'visualObjectId', 91);
+    setProperty(zones.find(zone => zone.class === 'timer')!, 'visualObjectId', 91);
     layers[3].objects = zones;
     layers.push({ name: 'props', type: 'objectgroup', offsetx: 2, offsety: 4, objects: [
       { id: 90, gid: 156, x: 64, y: 75, width: 16, height: 16 },
@@ -612,7 +612,7 @@ test('board and pomodoro visuals resolve decorative tile objects and survive the
   const world = parseWorldMap(definition);
   const clipboard = { gid: 156, x: 66, y: 63, width: 16, height: 16 };
   assert.deepEqual(world.zones.find(zone => zone.kind === 'board')?.visual, clipboard);
-  assert.deepEqual(world.zones.find(zone => zone.kind === 'pomodoro')?.visual, { gid: 15, x: 74, y: 84, width: 16, height: 20 });
+  assert.deepEqual(world.zones.find(zone => zone.kind === 'timer')?.visual, { gid: 15, x: 74, y: 84, width: 16, height: 20 });
   const registry = worldRegistryResponseSchema.parse({
     spaces: [{ id: 'main', name: 'Test', cover: '/cover.png', initialMap: 'lobby', maps: ['lobby'] }],
     maps: [{ id: 'lobby', url: '/lobby.json', defaultSpawn: 'default', world }],
@@ -621,7 +621,7 @@ test('board and pomodoro visuals resolve decorative tile objects and survive the
 
   const layers = array(definition.layers).map(record);
   const zones = objects(layers[3]);
-  const timer = zones.find(zone => zone.class === 'pomodoro')!;
+  const timer = zones.find(zone => zone.class === 'timer')!;
   setProperty(timer, 'visualObjectId', 90);
   layers[3].objects = zones;
   assert.throws(() => parseWorldMap({ ...definition, layers }), /own decorative tile object/);
@@ -630,6 +630,40 @@ test('board and pomodoro visuals resolve decorative tile objects and survive the
   board.id = 92;
   setProperty(timer, 'visualObjectId', 92);
   assert.throws(() => parseWorldMap({ ...definition, layers }), /own decorative tile object/);
+});
+
+test('timer zones reject private area border crossings and cross-domain resource reuse', () => {
+  const crossing = mutate((_map, layers) => {
+    const zones = objects(layers[3]);
+    zones.push(
+      { id: 91, name: 'quiet-room', class: 'privateArea', x: 32, y: 32, width: 48, height: 48 },
+      { id: 92, name: 'bad-timer', class: 'timer', x: 64, y: 40, width: 32, height: 24,
+        properties: [{ name: 'resourceId', type: 'string', value: 'bad-timer' }, { name: 'visualObjectId', type: 'object', value: 192 }] },
+    );
+    layers[3].objects = zones;
+    layers.push({ name: 'timer-props', type: 'objectgroup', objects: [
+      { id: 192, gid: 15, x: 64, y: 64, width: 16, height: 16 },
+    ] });
+  });
+  assert.throws(() => parseWorldMap(crossing), /crosses private area/);
+
+  const sharedAcrossDomains = mutate((_map, layers) => {
+    const zones = objects(layers[3]);
+    zones.push(
+      { id: 91, name: 'quiet-room', class: 'privateArea', x: 32, y: 32, width: 48, height: 48 },
+      { id: 92, name: 'private-copy', class: 'timer', x: 40, y: 40, width: 24, height: 24,
+        properties: [{ name: 'resourceId', type: 'string', value: 'focus-corner' }, { name: 'visualObjectId', type: 'object', value: 192 }] },
+    );
+    layers[3].objects = zones;
+    layers.push({ name: 'timer-props', type: 'objectgroup', objects: [
+      { id: 192, gid: 15, x: 44, y: 60, width: 16, height: 16 },
+    ] });
+  });
+  const badWorld = parseWorldMap(sharedAcrossDomains);
+  assert.throws(() => validateWorldRegistry({
+    spaces: [{ id: 'main', name: 'Test', cover: '/cover.png', initialMap: 'lobby', maps: ['lobby'] }],
+    maps: [{ id: 'lobby', url: '/lobby.json', defaultSpawn: 'default', world: badWorld }],
+  }), /privacy domains/);
 });
 
 function mapWithPrivateControl(x: number, width: number, areaObjectId?: number) {

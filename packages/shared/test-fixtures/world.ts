@@ -64,9 +64,9 @@ export function createTestVisual(id: number, center: { x: number; y: number }, t
     width: tileSize, height: tileSize };
 }
 
-const zone = (id: number, name: string, kind: string, x: number, y: number, resourceId: string, scale: number): TiledObject => ({
+const zone = (id: number, name: string, kind: string, x: number, y: number, resourceId: string, scale: number, extraProperties: TiledProperty[] = []): TiledObject => ({
   id, name, class: kind, x: x * scale, y: y * scale, width: 160 * scale, height: 96 * scale,
-  properties: [property('resourceId', resourceId), visualObjectProperty(1000 + id)],
+  properties: [property('resourceId', resourceId), visualObjectProperty(1000 + id), ...extraProperties],
 });
 
 /** Return fresh, deterministic Tiled test data independent of assets/maps/lobby.tmj. */
@@ -78,7 +78,7 @@ export function createTestMap(tileSize = 16): TestMap {
     zone(3, 'lounge-screen', 'web', 64, 64, 'lounge-screen', scale),
     zone(4, 'shared-canvas', 'web', 480, 64, 'shared-canvas', scale),
     zone(5, 'message-wall', 'board', 480, 320, 'message-wall', scale),
-    zone(6, 'focus-corner', 'pomodoro', 64, 320, 'focus-corner', scale),
+    zone(6, 'focus-corner', 'timer', 64, 320, 'focus-corner', scale, [property('mode', 'pomodoro')]),
     zone(7, 'shared-drawing', 'web', 64, 192, 'shared-drawing', scale),
     zone(8, 'shared-document', 'web', 480, 192, 'shared-document', scale),
   ];

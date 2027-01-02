@@ -82,14 +82,19 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private interactions = createInteractions({
     state: this.state, maps: this.maps, worlds: this.worldMaps,
     privateAreaIdleMs: config.PRIVATE_AREA_IDLE_SECONDS * 1000,
+    getClient: sessionId => this.clients.find(client => client.sessionId === sessionId),
     authorize: client => this.authorize(client), check: (client, kind, resource) => this.checkInteraction(client, kind, resource),
     resetMovement: client => this.movementInputs.delete(client.sessionId),
     onMapChanged: client => {
       this.setTyping(client.sessionId, false);
+      this.interactions.timer.syncPlayer(client.sessionId);
       this.pluginHost?.syncPlayerSubscriptions(client.sessionId);
       this.voice.tick();
     },
-    onPositionChanged: sessionId => this.pluginHost?.syncPlayerSubscriptions(sessionId),
+    onPositionChanged: sessionId => {
+      this.interactions.timer.syncPlayer(sessionId);
+      this.pluginHost?.syncPlayerSubscriptions(sessionId);
+    },
     throttle: client => this.throttleInteraction(client),
     throttlePlayful: (client, interaction) =>
       this.takeRateToken(this.playfulRates[interaction], client.sessionId, PLAYFUL_BURST, PLAYFUL_REFILL_MS)
@@ -462,6 +467,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
     this.connectionGenerations.set(client.sessionId, ++this.connectionGeneration);
     this.state.players.set(client.sessionId, player);
     this.interactions.access.syncPlayer(client.sessionId, player);
+    this.interactions.timer.syncPlayer(client.sessionId, true);
     spaceQueue.joined(this.state.spaceId, options.queueTicket, auth.userId, SpaceRoom.isAvailable(this.state.spaceId));
   }
   onDrop(client: SpaceClient, code: number) {
@@ -476,6 +482,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
         cancelAction({ state: this.state, maps: this.maps }, player, client.sessionId);
     }
     this.interactions.access.release(client.sessionId);
+    this.interactions.timer.releasePlayer(client.sessionId);
     this.movementInputs.delete(client.sessionId);
     this.statusRates.delete(client.sessionId);
     // Match SDK retryable close codes. Validation failures must release their seats.
@@ -512,6 +519,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
       player.connected = true;
       player.zoneId = currentZone(this.maps.get(player.mapId)!.world, player)?.id ?? '';
       this.interactions.access.syncPlayer(client.sessionId, player);
+      this.interactions.timer.syncPlayer(client.sessionId, true);
       this.pluginHost?.syncPlayerSubscriptions(client.sessionId);
     }
     this.presenceTracker.onReconnect(identity.userId, client.sessionId, player?.name);
@@ -527,6 +535,7 @@ export class SpaceRoom extends Room<{ state: SpaceState; client: SpaceClient; me
   private removeConnection(sessionId: string) {
     this.releasePluginConnection(sessionId);
     this.interactions.access.release(sessionId);
+    this.interactions.timer.releasePlayer(sessionId);
     this.voice.clear(sessionId);
     const player = this.state.players.get(sessionId);
     const userId = this.identities.get(sessionId)?.userId ?? player?.userId;

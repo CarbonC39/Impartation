@@ -1,6 +1,6 @@
 import { currentZones, type RegisteredMap, type Player } from '@impartation/shared';
 import { Client, CloseCode, type Room } from '@colyseus/sdk';
-import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, DEFAULT_CLIENT_CONFIG, appearanceSchema, joinSchema, chatSchema, clientConfigSchema, parseChatEmotes, pomodoroDurationsByResource, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
+import { ROOM_NAME, TILE_SIZE, SPACE_ACCOUNT_CLOSED_CLOSE_CODE, SPACE_REPLACED_CLOSE_CODE, SPACE_IDENTITY_EXPIRED_CLOSE_CODE, SPACE_NO_SPAWN_CLOSE_CODE, DEFAULT_APPEARANCE, APPEARANCE_LAYERS, DEFAULT_CLIENT_CONFIG, appearanceSchema, joinSchema, chatSchema, clientConfigSchema, parseChatEmotes, timerConfigsByResource, worldRegistryResponseSchema, validateWorldRegistry, spaceJoinSchema, type WorldRegistry, type MapCollection, type SpaceProtocol, type JoinOptions, type Occupancy, type InteractionResult } from '@impartation/shared';
 import '@fontsource/pixelify-sans/500.css';
 import '@fontsource/pixelify-sans/700.css';
 import { drawAppearancePreview } from './appearancePreview';
@@ -1517,7 +1517,11 @@ async function enterWorld(plan: VoicePlan, retry = false) {
     interactions = createInteractions(room, {
       surfaceHost,
       attachmentClear: element<HTMLButtonElement>('attachment-clear'),
-      pomodoroHud: element('pomodoro-pinned-hud'),
+      timerHud: element('timer-pinned-hud'),
+      timerAudio: {
+        notify: () => { audioMixer.playSfx('notify', { social: true, allowBackground: true }); },
+        unlock: () => { audioMixer.unlock(); },
+      },
       pulsePlaced: (id, variant) => sceneHost.activeScene?.pulsePlacedItem(id, variant),
       attachmentFeedback: {
         confirm: zone => {
@@ -1537,7 +1541,7 @@ async function enterWorld(plan: VoicePlan, retry = false) {
         const mapId = nativeRoom.state.players.get(nativeRoom.sessionId)?.mapId;
         return !zenMode && isMapOpen() && sceneHost.currentMapId === mapId ? worldRegistry?.maps.find(map => map.id === mapId)?.world : undefined;
       },
-      pomodoroDurations: pomodoroDurationsByResource(worldRegistry.maps.map(map => map.world)),
+      timerConfigs: timerConfigsByResource(worldRegistry.maps.map(map => map.world)),
       openWardrobe: () => {
         toolWindow.close();
         toolStage.hide();

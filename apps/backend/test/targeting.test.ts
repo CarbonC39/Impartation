@@ -16,7 +16,7 @@ const compact: Zone = {
   ...rect, id: 'clipboard', kind: 'board', resourceId: 'notes', properties: {}, visual: { ...rect, gid: 1 },
 };
 const large: Zone = {
-  ...compact, id: 'focus-corner', kind: 'pomodoro', x: 0, y: 0, width: 120, height: 120,
+  ...compact, id: 'focus-corner', kind: 'timer', x: 0, y: 0, width: 120, height: 120,
   visual: { ...rect, x: 72, y: 50, gid: 2 },
 };
 const player: TargetPlayer = { x: 20, y: 25, facing: 'right', action: 'none', privateAreaId: '' };

@@ -12,7 +12,10 @@ import type {
   PluginEventMessage,
   PluginRequest,
   PluginResponse,
-  PomodoroActionInput,
+  TimerActionInput,
+  TimerSyncInput,
+  TimerSyncMessage,
+  TimerSyncResponse,
   PlayerStatusInput,
   PresenceEvent,
   SpaceState,
@@ -33,6 +36,7 @@ export type SpaceProtocol = {
       voiceIceCandidate: VoiceSignal<VoiceIceCandidate>;
       voiceEnd: VoiceSignal<VoiceEnd>;
       'plugin:event': PluginEventMessage;
+      'timer:sync': TimerSyncMessage;
     };
   };
   messages: {
@@ -43,7 +47,8 @@ export type SpaceProtocol = {
     status: (client: unknown, input: PlayerStatusInput) => void;
     boardPost: (client: unknown, input: BoardPostInput) => InteractionResult;
     boardDelete: (client: unknown, input: BoardDeleteInput) => InteractionResult;
-    pomodoro: (client: unknown, input: PomodoroActionInput) => InteractionResult;
+    timer: (client: unknown, input: TimerActionInput) => InteractionResult;
+    timerSync: (client: unknown, input: TimerSyncInput) => TimerSyncResponse;
     portal: (client: unknown, input: { zoneId: string }) => InteractionResult;
     quickTravel: (client: unknown, input: QuickTravelInput) => InteractionResult;
     selectVariant: (client: unknown, input: SelectVariantInput) => InteractionResult;

@@ -86,7 +86,7 @@ test('each active zone requires visualObjectId, including a zone with no registe
   const room = { id: 30, name: 'quiet-room', class: 'privateArea', x: 32, y: 64, width: 32, height: 32 };
   for (const [kind, config] of Object.entries({
     board: { resourceId: 'notes' },
-    pomodoro: { resourceId: 'timer' },
+    timer: { resourceId: 'timer' },
     wardrobe: {},
     privateAreaControl: { areaObjectId: 30 },
     web: { resourceId: 'site' },
