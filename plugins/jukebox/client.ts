@@ -1,8 +1,7 @@
 import type {
   ClientPluginAudioControls,
-  ClientPluginContext,
-  ClientPluginMapContext,
   ClientPluginModule,
+  ClientPluginMusicStatus,
   ClientPluginMusicTrack,
   ClientPluginPlayerState,
   PluginEventMessage,
@@ -11,7 +10,6 @@ import type {
 
 type JukeboxPlayMode = 'shuffle' | 'loop';
 type JukeboxTrackSource = 'manual' | 'auto' | 'none';
-type MusicStatus = 'playing' | 'blocked' | 'error' | 'idle';
 
 interface JukeboxTrack {
   id: string;
@@ -55,29 +53,8 @@ interface JukeboxMapZoneSnapshot {
   state: JukeboxPlaybackState;
 }
 
-type ExtendedMusicTrack = ClientPluginMusicTrack & {
-  playbackId?: string;
-  startedAt?: number;
-  durationMs?: number;
-};
-
-type ExtendedAudioControls = ClientPluginAudioControls & {
-  onMusicStatus?: (listener: (status: MusicStatus) => void) => () => void;
-  retryPlayback?: () => void;
-};
-
-type ExtendedMapContext = ClientPluginMapContext & {
-  serverNow?: () => number;
-  audio?: ExtendedAudioControls;
-};
-
-type ExtendedPanelContext = ClientPluginContext & {
-  serverNow?: () => number;
-  audio?: ExtendedAudioControls;
-};
-
 interface ResourceAudioStatusEntry {
-  status: MusicStatus;
+  status: ClientPluginMusicStatus;
   playbackId: string | null;
 }
 
@@ -134,14 +111,14 @@ function setResourceMuted(resourceId: string, muted: boolean): void {
   notifyPanelsForResource(resourceId);
 }
 
-function getResourceAudioStatus(resourceId: string, playbackId: string | null): MusicStatus {
+function getResourceAudioStatus(resourceId: string, playbackId: string | null): ClientPluginMusicStatus {
   const entry = resourceAudioStatuses.get(resourceId);
   if (!entry) return 'idle';
   if (entry.playbackId && playbackId && entry.playbackId !== playbackId) return 'idle';
   return entry.status;
 }
 
-function setResourceAudioStatus(resourceId: string, status: MusicStatus, playbackId: string | null): void {
+function setResourceAudioStatus(resourceId: string, status: ClientPluginMusicStatus, playbackId: string | null): void {
   const current = resourceAudioStatuses.get(resourceId);
   if (status === 'idle') {
     if (!current) return;
@@ -179,8 +156,8 @@ function pruneSharedStateIfIdle(): void {
   }
 }
 
-function retryMapPlayback(panelAudio?: ExtendedAudioControls): void {
-  if (typeof panelAudio?.retryPlayback === 'function') {
+function retryMapPlayback(panelAudio?: ClientPluginAudioControls): void {
+  if (panelAudio?.retryPlayback) {
     panelAudio.retryPlayback();
     return;
   }
@@ -442,8 +419,7 @@ const plugin: ClientPluginModule = {
     };
   },
 
-  mountMap(rawCtx) {
-    const ctx = rawCtx as ExtendedMapContext;
+  mountMap(ctx) {
     const { signal } = ctx;
     const audio = ctx.audio;
     let disposed = false;
@@ -525,7 +501,7 @@ const plugin: ClientPluginModule = {
       if (nextKey === lastActiveKey) return;
       lastActiveKey = nextKey;
 
-      const trackPayload: ExtendedMusicTrack = {
+      const trackPayload: ClientPluginMusicTrack = {
         url: winner.url,
         loop: winner.loop,
         weight: winner.weight,
@@ -643,15 +619,13 @@ const plugin: ClientPluginModule = {
     return cleanup;
   },
 
-  mount(body, controls, rawCtx) {
-    const ctx = rawCtx as ExtendedPanelContext;
+  mount(body, controls, ctx) {
     const doc = body.ownerDocument ?? document;
     const { signal } = ctx;
     const resourceId = ctx.zone.resourceId;
     const zoneCollection = typeof ctx.zone.properties.collection === 'string' && ctx.zone.properties.collection.trim()
       ? ctx.zone.properties.collection.trim()
       : DEFAULT_COLLECTION;
-    const getServerNow = (): number => (typeof ctx.serverNow === 'function' ? ctx.serverNow() : Date.now());
 
     let disposed = false;
     let loaded = false;
@@ -681,7 +655,7 @@ const plugin: ClientPluginModule = {
       items: [],
     };
     let renderedPageKey = '';
-    let panelAudioStatus: MusicStatus = 'idle';
+    let panelAudioStatus: ClientPluginMusicStatus = 'idle';
     let progressTimer: ReturnType<typeof setInterval> | null = null;
 
     const trackRowMap = new Map<string, { row: HTMLDivElement; actionBtn: HTMLButtonElement }>();
@@ -824,7 +798,7 @@ const plugin: ClientPluginModule = {
         stopProgressTimer();
         return;
       }
-      const elapsed = computeElapsedMs(state, getServerNow());
+      const elapsed = computeElapsedMs(state, ctx.serverNow());
       timeEl.hidden = false;
       timeEl.textContent = `${formatDuration(elapsed)} / ${formatDuration(state.track.durationMs)}`;
     };
@@ -840,7 +814,7 @@ const plugin: ClientPluginModule = {
       }
     };
 
-    const resolveEffectiveAudioStatus = (): MusicStatus => {
+    const resolveEffectiveAudioStatus = (): ClientPluginMusicStatus => {
       if (panelAudioStatus !== 'idle') return panelAudioStatus;
       return getResourceAudioStatus(resourceId, state.playbackId);
     };

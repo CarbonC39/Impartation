@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type {
   ClientPluginMapContext,
+  ClientPluginMusicStatus,
   ClientPluginMusicTrack,
   ClientPluginPlayerState,
   PluginEventMessage,
@@ -367,22 +368,15 @@ describe('MusicController', () => {
 });
 
 describe('plugins/jukebox/client.ts mountMap', () => {
-  type ExtendedTrackCall = ClientPluginMusicTrack & {
-    playbackId?: string;
-    startedAt?: number;
-    durationMs?: number;
-  };
-  type MusicStatus = 'playing' | 'blocked' | 'error' | 'idle';
-
   interface TestMapHarness {
     readonly ctx: ClientPluginMapContext;
-    readonly trackCalls: Array<ExtendedTrackCall | null>;
+    readonly trackCalls: Array<ClientPluginMusicTrack | null>;
     getFetchCount(): number;
     getRetryCount(): number;
     setNextMapState(data: unknown): void;
     emitPlayer(state: ClientPluginPlayerState): void;
     emitEvent(event: PluginEventMessage): void;
-    emitMusicStatus(status: MusicStatus): void;
+    emitMusicStatus(status: ClientPluginMusicStatus): void;
   }
 
   function makeState(overrides: {
@@ -425,21 +419,15 @@ describe('plugins/jukebox/client.ts mountMap', () => {
   }): TestMapHarness {
     const tileSize = options.tileSize ?? 16;
     const zoneAreas = options.zoneAreas ?? {};
-    const trackCalls: Array<ExtendedTrackCall | null> = [];
+    const trackCalls: Array<ClientPluginMusicTrack | null> = [];
     const playerListeners = new Set<(state: ClientPluginPlayerState) => void>();
     const eventListeners = new Set<(event: PluginEventMessage) => void>();
-    const statusListeners = new Set<(status: MusicStatus) => void>();
+    const statusListeners = new Set<(status: ClientPluginMusicStatus) => void>();
     let fetchCount = 0;
     let retryCount = 0;
     let mapStateData = options.initialMapState;
 
-    const ctx: ClientPluginMapContext & {
-      serverNow: () => number;
-      audio: NonNullable<ClientPluginMapContext['audio']> & {
-        onMusicStatus: (listener: (status: MusicStatus) => void) => () => void;
-        retryPlayback: () => void;
-      };
-    } = {
+    const ctx: ClientPluginMapContext = {
       pluginId: 'jukebox',
       mapId: 'lobby',
       signal: new AbortController().signal,
@@ -466,7 +454,7 @@ describe('plugins/jukebox/client.ts mountMap', () => {
         isSfxAudible: () => true,
         duckMusic: () => () => {},
         setMusicTrack(_sourceId, track) {
-          trackCalls.push(track as ExtendedTrackCall | null);
+          trackCalls.push(track);
         },
         onMusicStatus(listener) {
           statusListeners.add(listener);

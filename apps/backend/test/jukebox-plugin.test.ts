@@ -4,6 +4,7 @@ import type {
   ClientPluginContext,
   ClientPluginMapContext,
   ClientPluginModalControls,
+  ClientPluginMusicStatus,
   ClientPluginMusicTrack,
   ClientPluginPlayerState,
   PluginEventMessage,
@@ -20,14 +21,6 @@ import jukeboxServer, {
   type JukeboxTrack,
 } from '../../../plugins/jukebox/server.js';
 import jukeboxClient from '../../../plugins/jukebox/client.js';
-
-type MusicStatus = 'playing' | 'blocked' | 'error' | 'idle';
-
-type ExtendedTrackCall = ClientPluginMusicTrack & {
-  playbackId?: string;
-  startedAt?: number;
-  durationMs?: number;
-};
 
 type PublishedEvent = {
   resourceId: string;
@@ -74,9 +67,7 @@ function createServerHarness(collections: Record<string, JukeboxTrack[]>, initia
   const published: PublishedEvent[] = [];
   const controller = new AbortController();
 
-  const init: ServerPluginInitContext & {
-    publishResource: (resourceId: string, event: string, payload: unknown) => number;
-  } = {
+  const init: ServerPluginInitContext = {
     spaceId: 'main',
     pluginId: 'jukebox',
     signal: controller.signal,
@@ -139,7 +130,7 @@ function createServerHarness(collections: Record<string, JukeboxTrack[]>, initia
       participants: () => [],
       assertStillValid: async () => true,
       broadcast() {
-        throw new Error('should prefer init.publishResource when available');
+        throw new Error('jukebox must use init.publishResource');
       },
       nextRevision(resourceId) {
         const nextRev = (revisions.get(resourceId) ?? 0) + 1;
@@ -614,10 +605,10 @@ describe('plugins/jukebox/client.ts panel UI, local mute, blocked/error recovery
       properties: { collection: options.collection ?? 'default', radiusTiles: 10 },
     });
 
-    const trackCalls: Array<ExtendedTrackCall | null> = [];
+    const trackCalls: Array<ClientPluginMusicTrack | null> = [];
     const mapPlayerListeners = new Set<(state: ClientPluginPlayerState) => void>();
     const mapEventListeners = new Set<(event: PluginEventMessage) => void>();
-    const mapStatusListeners = new Set<(status: MusicStatus) => void>();
+    const mapStatusListeners = new Set<(status: ClientPluginMusicStatus) => void>();
     const panelEventListeners = new Set<(event: PluginEventMessage) => void>();
     const sentCommands: Array<{ command: string; payload: unknown }> = [];
     let mapRetryCalls = 0;
@@ -657,13 +648,7 @@ describe('plugins/jukebox/client.ts panel UI, local mute, blocked/error recovery
     };
 
     const mapAbort = new AbortController();
-    const mapCtx: ClientPluginMapContext & {
-      serverNow: () => number;
-      audio: NonNullable<ClientPluginMapContext['audio']> & {
-        onMusicStatus: (listener: (status: MusicStatus) => void) => () => void;
-        retryPlayback: () => void;
-      };
-    } = {
+    const mapCtx: ClientPluginMapContext = {
       pluginId: 'jukebox',
       mapId: 'lobby',
       signal: mapAbort.signal,
@@ -693,7 +678,7 @@ describe('plugins/jukebox/client.ts panel UI, local mute, blocked/error recovery
         isSfxAudible: () => true,
         duckMusic: () => () => {},
         setMusicTrack(_sourceId, track) {
-          trackCalls.push(track as ExtendedTrackCall | null);
+          trackCalls.push(track);
         },
         onMusicStatus(listener) {
           mapStatusListeners.add(listener);
@@ -706,7 +691,7 @@ describe('plugins/jukebox/client.ts panel UI, local mute, blocked/error recovery
     };
 
     const panelAbort = new AbortController();
-    const panelCtx: ClientPluginContext & { serverNow: () => number } = {
+    const panelCtx: ClientPluginContext = {
       pluginId: 'jukebox',
       signal: panelAbort.signal,
       zone,
@@ -763,7 +748,7 @@ describe('plugins/jukebox/client.ts panel UI, local mute, blocked/error recovery
       emitPlayer(player: ClientPluginPlayerState) {
         for (const fn of [...mapPlayerListeners]) fn(player);
       },
-      emitMusicStatus(status: MusicStatus) {
+      emitMusicStatus(status: ClientPluginMusicStatus) {
         for (const fn of [...mapStatusListeners]) fn(status);
       },
       emitStateEvent(state: JukeboxPlaybackState, revision: number) {

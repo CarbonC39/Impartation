@@ -2,7 +2,6 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type {
   PluginRequestContext,
   PluginTimerHandle,
-  ServerPluginInitContext,
   ServerPluginModule,
   Zone,
 } from '@impartation/shared';
@@ -44,12 +43,6 @@ export interface JukeboxPlaybackState {
   source: JukeboxTrackSource;
   updatedAt: number;
 }
-
-type PublishResourceFn = (resourceId: string, event: string, payload: unknown) => number;
-
-type ServerInitWithPublish = ServerPluginInitContext & {
-  publishResource?: PublishResourceFn;
-};
 
 interface ResourceRuntime {
   readonly resourceId: string;
@@ -221,11 +214,6 @@ function parsePageRequest(payload: unknown): { offset: number; limit: number } |
   return { offset: rawOffset, limit: rawLimit };
 }
 
-function getPublishResource(init: ServerPluginInitContext): PublishResourceFn | undefined {
-  const candidate = (init as ServerInitWithPublish).publishResource;
-  return typeof candidate === 'function' ? candidate.bind(init) : undefined;
-}
-
 export default {
   validateZone(zone) {
     const radius = zone.properties.radiusTiles;
@@ -264,7 +252,6 @@ export default {
       trackMaps.set(name, new Map(list.map(track => [track.id, track])));
     }
 
-    const publishResource = getPublishResource(init);
     const resources = new Map<string, ResourceRuntime>();
     const scheduledDeadlines = new Map<string, number>();
     let activeTimer: PluginTimerHandle | null = null;
@@ -433,22 +420,12 @@ export default {
       return advanced;
     };
 
-    const publishState = (resource: ResourceRuntime, ctx?: PluginRequestContext): number => {
-      const data = { state: toPublicState(resource) };
-      if (publishResource) {
-        const revision = publishResource(resource.resourceId, 'jukebox:state', data);
-        resource.revision = revision;
-        return revision;
-      }
-      if (ctx) {
-        const revision = ctx.nextRevision(resource.resourceId);
-        resource.revision = revision;
-        ctx.broadcast('jukebox:state', data, revision);
-        ctx.broadcastMap?.('jukebox:state', data, revision);
-        return revision;
-      }
-      resource.revision += 1;
-      return resource.revision;
+    const publishState = (resource: ResourceRuntime): number => {
+      const revision = init.publishResource(resource.resourceId, 'jukebox:state', {
+        state: toPublicState(resource),
+      });
+      resource.revision = revision;
+      return revision;
     };
 
     const flushExpired = () => {
@@ -468,10 +445,10 @@ export default {
       rescheduleTimer();
     };
 
-    const catchUpBeforeRead = (resource: ResourceRuntime, ctx?: PluginRequestContext) => {
+    const catchUpBeforeRead = (resource: ResourceRuntime) => {
       const now = Date.now();
       if (advanceResourceIfExpired(resource, now)) {
-        publishState(resource, ctx);
+        publishState(resource);
         rescheduleTimer();
       }
     };
@@ -494,7 +471,7 @@ export default {
     const openSnapshot = (ctx: PluginRequestContext) => {
       const collection = readZoneCollection(ctx.zone);
       const resource = ensureResource(ctx.resourceId, collection);
-      catchUpBeforeRead(resource, ctx);
+      catchUpBeforeRead(resource);
       const tracks = getTracks(resource.collection);
       return {
         revision: resource.revision,
@@ -529,7 +506,7 @@ export default {
         const collection = readZoneCollection(ctx.zone);
         const resource = ensureResource(ctx.resourceId, collection);
         const tracks = getTracks(resource.collection);
-        catchUpBeforeRead(resource, ctx);
+        catchUpBeforeRead(resource);
         const now = Date.now();
 
         switch (command) {
@@ -663,7 +640,7 @@ export default {
 
         syncResourceSchedule(resource);
         rescheduleTimer();
-        const revision = publishState(resource, ctx);
+        const revision = publishState(resource);
         return { ok: true, revision, data: { state: toPublicState(resource) } };
       },
 
