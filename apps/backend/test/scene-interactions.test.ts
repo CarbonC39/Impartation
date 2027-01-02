@@ -20,7 +20,7 @@ const selector = (id: number, x: number, target: number, variants = 'computer,bo
   id, name: `seat-${id}`, class: 'variantSelector', point: true, x, y: 64,
   properties: props({ action: 'sit', facing: 'up', targetObjectId: target, variants }),
 });
-const makeMap = () => ({
+const makeMap = (overlappingTools = false) => ({
   orientation: 'orthogonal', infinite: false, width: 20, height: 20, tilewidth: 16, tileheight: 16,
   tilesets: [{ firstgid: 1, name: 'tiles', image: 'tiles.png', tilewidth: 16, tileheight: 16, tilecount: 36, columns: 6 }],
   layers: [
@@ -36,6 +36,7 @@ const makeMap = () => ({
       createTestVisual(131, { x: 176, y: 192 }), createTestVisual(133, { x: 176, y: 160 }), createTestVisual(150, { x: 44, y: 108 }),
       createTestVisual(151, { x: 76, y: 108 }), createTestVisual(152, { x: 108, y: 108 }),
       createTestVisual(160, { x: 64, y: 64 }),
+      ...(overlappingTools ? [createTestVisual(161, { x: 44, y: 108 }), createTestVisual(162, { x: 44, y: 108 })] : []),
     ] },
     { name: 'interactions', type: 'objectgroup', objects: [selector(20, 64, 90), selector(21, 96, 91, 'book'),
       { ...selector(22, 80, 92, 'book'), properties: props({ action: 'sit', facing: 'down', targetObjectId: 92, variants: 'book' }) },
@@ -52,6 +53,8 @@ const makeMap = () => ({
         properties: props({ targetMap: 'home', targetSpawn: 'entry' }) },
       { id: 41, name: 'offset-entry', class: 'action', point: true, x: 136, y: 160,
         properties: props({ action: 'sit', offsetX: 16 }) },
+      ...(overlappingTools ? [{ id: 61, name: 'blocking-tool', class: 'web', x: 32, y: 96, width: 24, height: 24,
+        properties: props({ resourceId: 'tool-a', visualObjectId: 161 }) }] : []),
       { id: 50, name: 'drink', class: 'attachment', x: 32, y: 96, width: 24, height: 24,
         properties: props({ mode: 'single-unlimited', attachmentIds: 'punch', visualObjectId: 150 }) },
       { id: 51, name: 'crown', class: 'attachment', x: 64, y: 96, width: 24, height: 24,
@@ -60,10 +63,12 @@ const makeMap = () => ({
         properties: props({ mode: 'multiple-unlimited-random', attachmentIds: 'cookie,grape,guava,cheese,ham', visualObjectId: 152 }) },
       { id: 60, name: 'board', class: 'board', x: 56, y: 56, width: 16, height: 16,
         properties: props({ resourceId: 'desk-notes', visualObjectId: 160 }) },
+      ...(overlappingTools ? [{ id: 62, name: 'overlapping-tool', class: 'web', x: 32, y: 96, width: 24, height: 24,
+        properties: props({ resourceId: 'tool-b', visualObjectId: 162 }) }] : []),
     ] },
   ],
 });
-for (const id of ['home', 'studio']) writeFileSync(join(directory, `${id}.tmj`), JSON.stringify(makeMap()));
+for (const id of ['home', 'studio']) writeFileSync(join(directory, `${id}.tmj`), JSON.stringify(makeMap(id === 'home')));
 writeFileSync(join(directory, 'registry.json'), JSON.stringify({ maps: ['home', 'studio'].map(id => ({ id, file: `${id}.tmj`, defaultSpawn: 'entry' })), spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'home', maps: ['home', 'studio'] }, { id: 'other', name: 'Other', cover: 'tiles.png', initialMap: 'studio', maps: ['home', 'studio'] }] }));
 process.env.SPACE_MAX_CLIENTS = '3';
 process.env.DATABASE_PATH = ':memory:';
@@ -742,24 +747,17 @@ test('overlapping areas authorize the requested source and resource independentl
   const alice = await connect('Alice');
   const room = roomFor(alice);
   const player = room.state.players.get(alice.sessionId)!;
-  const world = worlds.get('home')!.world;
-  const original = world.zones.slice();
-  const drink = world.zones.find(zone => zone.id === 'drink')!;
-  try {
-    world.zones.unshift({ ...drink, id: 'blocking-tool', kind: 'web', resourceId: 'tool-a', properties: {} });
-    world.zones.push({ ...drink, id: 'overlapping-tool', kind: 'web', resourceId: 'tool-b', properties: {} });
-    player.x = 40; player.y = 104;
-    assert.equal((await alice.request('takeAttachment', { sourceId: 'drink' })).ok, true);
-    const tool = { pluginId: 'web', zoneId: 'overlapping-tool' };
-    const opened = await alice.request('plugin:request', { ...tool, op: 'open' });
-    assert.equal(opened.ok, true);
-    assert.equal(opened.resourceId, 'tool-b');
-    await delay(1100);
-    assert.deepEqual(await alice.request('plugin:request', { ...tool, op: 'resync' }), opened,
-      'presence survives the primary context belonging to another zone');
-    assert.equal((await alice.request('plugin:request', { ...tool, zoneId: 'missing-tool', op: 'open' })).code, 'OUT_OF_ZONE');
-    assert.equal((await alice.request('plugin:request', { ...tool, op: 'close' })).ok, true);
-    player.x = 120;
-    assert.equal((await alice.request('takeAttachment', { sourceId: 'drink' })).ok, false);
-  } finally { world.zones.splice(0, world.zones.length, ...original); }
+  player.x = 40; player.y = 104;
+  assert.equal((await alice.request('takeAttachment', { sourceId: 'drink' })).ok, true);
+  const tool = { pluginId: 'web', zoneId: 'overlapping-tool' };
+  const opened = await alice.request('plugin:request', { ...tool, op: 'open' });
+  assert.equal(opened.ok, true);
+  assert.equal(opened.resourceId, 'tool-b');
+  await delay(1100);
+  assert.deepEqual(await alice.request('plugin:request', { ...tool, op: 'resync' }), opened,
+    'presence survives the primary context belonging to another zone');
+  assert.equal((await alice.request('plugin:request', { ...tool, zoneId: 'missing-tool', op: 'open' })).code, 'OUT_OF_ZONE');
+  assert.equal((await alice.request('plugin:request', { ...tool, op: 'close' })).ok, true);
+  player.x = 120;
+  assert.equal((await alice.request('takeAttachment', { sourceId: 'drink' })).ok, false);
 });
