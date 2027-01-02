@@ -323,6 +323,34 @@ async function expectAnchored(
   }).toBeLessThanOrEqual(1);
 }
 
+async function expectBottomFallback(page: Page, bubble: Locator) {
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toHaveAttribute('data-placement', 'bottom');
+  await expect.poll(async () => {
+    const [bounds, caret, maxHeight, hud] = await Promise.all([
+      bubble.boundingBox(),
+      bubble.evaluate(el => el.style.getPropertyValue('--bubble-caret-x')),
+      bubble.evaluate(el => el.style.maxHeight),
+      page.evaluate(() => {
+        const topbar = document.querySelector('.map-topbar')?.getBoundingClientRect().bottom ?? 0;
+        const header = document.querySelector('.map-header')?.getBoundingClientRect().bottom ?? 0;
+        return {
+          safeTop: Math.max(topbar, header) + 8,
+          width: document.documentElement.clientWidth,
+          height: document.documentElement.clientHeight,
+        };
+      }),
+    ]);
+    if (!bounds) return false;
+    return caret === '' && maxHeight !== '' &&
+      bounds.width > 0 && bounds.height > 0 &&
+      bounds.x >= 11 && bounds.y >= hud.safeTop - 1 &&
+      bounds.x + bounds.width <= hud.width - 11 &&
+      bounds.y + bounds.height <= hud.height - 11 &&
+      Math.abs((bounds.y + bounds.height) - (hud.height - 12)) <= 1;
+  }).toBe(true);
+}
+
 test('Tab and the cycle button select both boards and the wardrobe at the same position', async ({ page }) => {
   await enter(page, true);
   const canvas = page.locator('#game canvas');
@@ -394,59 +422,104 @@ test('only the bound prop accepts clicks inside a large zone at 1280x720', async
   await expect(page.locator('#game canvas')).not.toHaveCSS('cursor', 'pointer');
   await expect(timer).toBeHidden();
   const clock = await screenPoint(page, 176, 368);
+  await page.mouse.move(clock.x, clock.y);
+  await expect(page.locator('#game canvas')).toHaveCSS('cursor', 'pointer');
   await page.mouse.click(clock.x, clock.y);
-  await expect(timer).toBeVisible();
-  await expectAnchored(page, timer, 'below', { x: 168, y: 360, width: 16, height: 16 });
+  // At 1280x720 the expanded timer does not fit above or below the centered anchor, so it falls back to bottom.
+  await expectBottomFallback(page, timer);
+  await expect(timer.locator('#timer-primary')).toBeVisible();
   await moveCamera(page, 400, 0, 1);
+  await expect(timer).toBeHidden();
+
+  // In a taller viewport with room below the anchor, normal anchored placement is preserved.
+  await page.setViewportSize({ width: 1280, height: 1080 });
+  await expect.poll(() => page.evaluate(() => {
+    const canvas = (window as RenderingWindow).sceneUnderTest?.getCanvas()?.getBoundingClientRect();
+    return canvas ? canvas.height : 0;
+  })).toBeGreaterThan(900);
+  await moveCamera(page, 0, 240, 1);
+  const tallerClock = await screenPoint(page, 176, 368);
+  await page.mouse.click(tallerClock.x, tallerClock.y);
+  await expectAnchored(page, timer, 'below', { x: 168, y: 360, width: 16, height: 16 });
+  await expect.poll(() => timer.evaluate(el => el.style.maxHeight)).toBe('');
+  await moveCamera(page, 400, 240, 1);
   await expect(timer).toBeHidden();
 });
 
 test('plugin exit cleans up within the leave buffer and invalidates a delayed open response', async ({ page }) => {
-  await page.route('**/api/plugins/web/client.js*', route => route.fulfill({
-    contentType: 'application/javascript',
-    body: `export default {
-      entry() { return { label: '自定义入口' }; },
-      mount(body, controls, ctx) {
-        body.textContent = 'active';
-        if (!document.body.dataset.cleaned) ctx.open().then(response => {
-          controls.setTitle('stale');
-          document.body.dataset.reply = response.ok ? 'success' : response.code;
-        });
-        return () => { document.body.dataset.cleaned = 'true'; };
-      }
-    };`,
-  }));
+  let clientModuleRequests = 0;
+  await page.route('**/api/plugins/web/client.js*', route => {
+    clientModuleRequests += 1;
+    return route.fulfill({
+      contentType: 'application/javascript',
+      body: `export default {
+        entry() { return { title: '自定义入口' }; },
+        mount(body, controls, ctx) {
+          body.textContent = 'active';
+          if (!document.body.dataset.cleaned) ctx.open().then(response => {
+            controls.setTitle('stale');
+            document.body.dataset.reply = response.ok ? 'success' : response.code;
+          });
+          return () => { document.body.dataset.cleaned = 'true'; };
+        }
+      };`,
+    });
+  });
   await enter(page, true);
   await walkUntil(page, 'd', 'x', 493);
   await walkUntil(page, 'w', 'y', 265);
   await page.evaluate(() => {
-    const room = (window as RenderingWindow).sceneUnderTest!['room'];
+    type PluginWindow = RenderingWindow & { pluginOps?: string[] };
+    const win = window as PluginWindow;
+    win.pluginOps = [];
+    const room = win.sceneUnderTest!['room'];
     room.request = new Proxy(room.request, {
       apply(target, receiver, args) {
-        if (args[0] !== 'plugin:request' || args[1].op !== 'open') return Reflect.apply(target, receiver, args);
-        return new Promise(resolve => window.addEventListener('release-open', () => resolve({ ok: true }), { once: true }));
+        if (args[0] === 'plugin:request') {
+          const op = (args[1] as { op?: string } | undefined)?.op;
+          if (op) win.pluginOps!.push(op);
+          if (op === 'open') {
+            return new Promise(resolve => window.addEventListener('release-open', () => resolve({ ok: true }), { once: true }));
+          }
+        }
+        return Reflect.apply(target, receiver, args);
       },
     });
   });
   const caption = page.locator('#world-caption');
-  await expect(caption).toContainText('自定义入口');
+  await expect(caption).toHaveText(/E\s*文档/);
+  expect(clientModuleRequests).toBe(0);
   await caption.click();
   const panel = page.locator('#plugin-panel-web');
   await expect(panel).toBeVisible();
+  await expect(panel.getByText('active', { exact: true })).toBeVisible();
+  await expect(panel).toHaveAttribute('aria-label', '自定义入口');
+  await expect(panel.locator('.interaction-surface-status')).toBeHidden();
+  expect(clientModuleRequests).toBe(1);
+  await expect.poll(() => page.evaluate(() => (window as RenderingWindow & { pluginOps?: string[] }).pluginOps ?? []))
+    .toContain('open');
   await walkUntil(page, 'a', 'x', 479);
   await expect(panel).toHaveCount(0);
   await expect(page.locator('body')).toHaveAttribute('data-cleaned', 'true');
+  await expect.poll(() => page.evaluate(() => (window as RenderingWindow & { pluginOps?: string[] }).pluginOps ?? []))
+    .toContain('close');
   await page.waitForFunction(() => {
     const room = (window as RenderingWindow).sceneUnderTest!['room'];
     const player = room.state.players.get(room.sessionId);
     return player?.motion === 'idle' && player.x > 456 && player.x < 480;
   });
   await walkUntil(page, 'd', 'x', 484);
+  await expect(caption).toHaveText(/E\s*文档/);
   await caption.click();
   await expect(panel).toBeVisible();
+  await expect(panel.getByText('active', { exact: true })).toBeVisible();
+  await expect(panel).toHaveAttribute('aria-label', '自定义入口');
+  expect(clientModuleRequests).toBe(1);
   await page.evaluate(() => window.dispatchEvent(new Event('release-open')));
   await expect(page.locator('body')).toHaveAttribute('data-reply', 'DISCONNECTED');
   await expect(panel).not.toHaveAttribute('aria-label', 'stale');
+  await expect(panel).toHaveAttribute('aria-label', '自定义入口');
+  await expect(panel.getByText('active', { exact: true })).toBeVisible();
 });
 
 test('one E press opens an anchored bubble that tracks the camera and detaches when dragged', async ({ page }) => {
@@ -539,12 +612,13 @@ test('attached bubbles collapse when space runs out or the anchor scrolls out of
   await enter(page, true);
   const board = page.locator('#board-panel');
   const canvas = page.locator('#game canvas');
+  const anchor = { x: 336, y: 368, width: 32, height: 32 };
   await moveCamera(page, 0, -140, 1);
   const target = await screenPoint(page, 340, 385);
   await page.mouse.move(target.x, target.y);
   await expect(canvas).toHaveCSS('cursor', 'pointer');
   await page.mouse.click(target.x, target.y);
-  await expect(board).toHaveAttribute('data-placement', 'above');
+  await expectAnchored(page, board, 'above', anchor);
 
   // The anchor still crosses the viewport, but each side has less room than the window needs.
   const viewport = page.viewportSize()!;
@@ -552,11 +626,13 @@ test('attached bubbles collapse when space runs out or the anchor scrolls out of
   const anchorTop = topbar.y + topbar.height + 18;
   const zoom = (viewport.height - anchorTop - 22) / 32;
   await moveCamera(page, 352 - viewport.width / 2, 368 - viewport.height / 2 + (viewport.height / 2 - anchorTop) / zoom, zoom);
-  await expect(board).toBeHidden();
+  await expectBottomFallback(page, board);
 
+  // Returning to a viewport that can fit above restores anchored placement without reopening.
   await moveCamera(page, 0, -140, 1);
-  await page.locator('#world-caption').click();
-  await expect(board).toBeVisible();
+  await expectAnchored(page, board, 'above', anchor);
+  await expect.poll(() => board.evaluate(el => el.style.maxHeight)).toBe('');
+
   await moveCamera(page, 400, 0);
   await expect(board).toBeHidden();
 
