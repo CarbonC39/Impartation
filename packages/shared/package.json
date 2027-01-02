@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./official-plugins": {
+      "types": "./dist/official-plugins.d.ts",
+      "default": "./dist/official-plugins.js"
     }
   },
   "scripts": {

@@ -84,7 +84,7 @@ jobs:
 
           ${IMAGE}:sha-${GITHUB_SHA}
 
-          The attached archive contains the compiled frontend and backend, map assets, the bundled web plugin, and copy-ready example plugins under examples/plugins/dist/. Install application production dependencies with npm ci --omit=dev after extraction.
+          The attached archive contains the compiled frontend and backend, map assets, the bundled official plugins under plugins/dist/, and copy-ready example plugins under examples/plugins/dist/. Install application production dependencies with npm ci --omit=dev after extraction.
           EOF
             gh release create "$tag" release/impartation.tar.gz \
               --target "$GITHUB_SHA" \

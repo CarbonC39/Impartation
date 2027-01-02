@@ -112,9 +112,11 @@ export class PluginRoomHost {
 
   initialize() {
     const { spaceId, plugins, database } = this.options;
+    const allowedInSpace = plugins.spacePlugins?.get(spaceId);
     try {
       for (const [pluginId, plugin] of plugins.plugins) {
         if (!plugin.server) continue;
+        if (plugins.spacePlugins && !allowedInSpace?.has(pluginId)) continue;
         const controller = new AbortController();
         this.instanceControllers.set(pluginId, controller);
         const kv = createPluginKvStore(database, { spaceId, pluginId, beforeWrite: () => {

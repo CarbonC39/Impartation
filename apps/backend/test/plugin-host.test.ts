@@ -93,23 +93,21 @@ test('v2 manifests require attribution and validate optional public repository U
   assert.equal(pluginManifestSchema.safeParse({ ...manifest, server: false }).success, false);
 });
 
-test('official web loads by default and can be explicitly disabled', async t => {
+test('official plugins are discovered from plugins/dist with zero env vars and reject conflicting world packages', async t => {
   const world = scratch(t);
   const configDir = join(world, 'plugins', 'web');
   mkdirSync(configDir, { recursive: true });
   writeFileSync(join(configDir, 'config.json'), '{}');
   const { config } = loadConfig({ WORLD_DIR: world });
-  assert.deepEqual(config.officialPlugins, ['web']);
-  const options = { officialPluginIds: config.officialPlugins };
-  assert.deepEqual(scanPluginsStatic(world, undefined, options).map(plugin => plugin.manifest.id), ['web']);
-  const loaded = await loadEnabledPlugins(world, config.enabledPlugins, options);
+  const scannedIds = scanPluginsStatic(world, config.enabledPlugins).map(plugin => plugin.manifest.id);
+  assert.ok(scannedIds.includes('web'));
+  const loaded = await loadEnabledPlugins(world, config.enabledPlugins);
   assert.equal(loaded.zoneKindToPlugin.get('web'), loaded.plugins.get('web'));
   assert.equal(typeof loaded.plugins.get('web')?.server?.create, 'function');
   assert.match(loaded.plugins.get('web')?.descriptor.clientUrl ?? '', /^\/api\/plugins\/web\/client\.js/);
-  const disabled = loadConfig({ WORLD_DIR: world, OFFICIAL_PLUGINS: '' }).config;
-  assert.deepEqual(disabled.officialPlugins, []);
-  assert.equal((await loadEnabledPlugins(world, disabled.enabledPlugins, { officialPluginIds: disabled.officialPlugins })).plugins.size, 0);
-  assert.throws(() => scanPluginsStatic(world, ['web'], options), /Duplicate plugin ID "web"/);
+  assert.throws(() => scanPluginsStatic(world, ['web']), /Duplicate plugin ID "web"/);
+  writeFileSync(join(configDir, 'manifest.json'), '{}');
+  assert.throws(() => scanPluginsStatic(world, []), /Duplicate plugin ID "web"/);
 });
 
 test('web plugin reads its config file and enforces the host origin guard', t => {
@@ -132,7 +130,13 @@ test('web plugin reads its config file and enforces the host origin guard', t =>
 
 test('the identical web package and its world configuration work from both plugin roots', async t => {
   const world = scratch(t);
+  const emptyOfficial = scratch(t);
   writeWorld(world);
+  const webRegistryPath = join(world, 'web-only-registry.json');
+  writeFileSync(webRegistryPath, JSON.stringify({
+    maps: [{ id: 'annex', file: 'annex.tmj', defaultSpawn: 'default' }],
+    spaces: [{ id: 'main', name: 'Main', cover: 'tiles.png', initialMap: 'annex', maps: ['annex'] }],
+  }));
   const privateOverride = 'https://workspace.example/tool';
   const webDirectory = join(world, 'plugins', 'web');
   mkdirSync(webDirectory, { recursive: true });
@@ -146,14 +150,16 @@ test('the identical web package and its world configuration work from both plugi
       }
     }
     const selected = source === 'world' ? ['web'] : [];
-    const options = { officialPluginIds: source === 'official' ? ['web'] : [] };
-    const env = { OFFICIAL_PLUGINS: options.officialPluginIds.join(','), IDENTITY_BASE_URL: hostOrigin };
+    const options = source === 'official' ? {} : { officialPluginsDir: emptyOfficial };
+    const env = { IDENTITY_BASE_URL: hostOrigin };
     writeFileSync(configFile, JSON.stringify(config(privateOverride)));
-    assert.match(runWorldCli([world, `--plugins=${selected.join(',')}`], env).stderr, /allowSameOrigin cannot be enabled/);
+    if (source === 'official') {
+      assert.match((await runWorldCli(['--registry', webRegistryPath], env)).stderr, /allowSameOrigin cannot be enabled/);
+    }
     writeFileSync(configFile, JSON.stringify(config(webTool.url)));
     const loaded = await loadEnabledPlugins(world, selected, options);
-    const { registry } = loadWorldRegistry(join(world, 'registry.json'), buildInteractionDefinitions(loaded.plugins.values()), { worldRoot: world });
-    preparePlugins(loaded, registry, hostOrigin);
+    const { registry } = loadWorldRegistry(webRegistryPath, buildInteractionDefinitions(loaded.plugins.values()), { worldRoot: world });
+    await preparePlugins(loaded, registry, hostOrigin);
     const plugin = loaded.plugins.get('web');
     assert.deepEqual(plugin?.config, { tools: [{ ...webTool, allowSameOrigin: true }] });
     assert.match(plugin?.descriptor.styleUrl ?? '', /^\/api\/plugins\/web\/style\.css\?v=/);
@@ -165,77 +171,82 @@ test('static and startup validation reject resources shared across privacy domai
   writeWorld(world, 'counter');
   const dir = writePlugin(world, 'poll');
   writeFileSync(join(dir, 'server.js'), 'export default { create() { return {}; }, prepare() { throw new Error("should not be called"); } };');
-  const env = { OFFICIAL_PLUGINS: 'web', ENABLED_PLUGINS: 'poll' };
+  const env = { ENABLED_PLUGINS: 'poll' };
   const diagnostic = /Plugin "poll" resource "counter" in Space "main" is shared across privacy domains.*lobby\/poll-desk.*lobby\/private-poll/;
-  assert.match(runWorldCli([world], env).stderr, diagnostic);
-  const loaded = await loadEnabledPlugins(world, ['poll'], { officialPluginIds: ['web'] });
+  assert.match((await runWorldCli([world], env)).stderr, diagnostic);
+  const loaded = await loadEnabledPlugins(world, ['poll']);
   const { registry } = loadWorldRegistry(join(world, 'registry.json'), buildInteractionDefinitions(loaded.plugins.values()), { worldRoot: world });
-  assert.throws(() => preparePlugins(loaded, registry, origin), diagnostic);
+  await assert.rejects(preparePlugins(loaded, registry, origin), diagnostic);
 });
 
 test('plugin scanning confines files, caps input, and ignores disabled plugins', async t => {
   const root = scratch(t);
   const world = join(root, 'world');
+  const emptyOfficial = join(root, 'official-empty');
   mkdirSync(world);
-  assert.deepEqual(scanPluginsStatic(world), []);
-  assert.throws(() => scanPluginsStatic(world, ['poll']), /Missing plugins directory/);
+  mkdirSync(emptyOfficial);
+  const opts = { officialPluginsDir: emptyOfficial };
+  assert.deepEqual(scanPluginsStatic(world, [], opts), []);
+  assert.throws(() => scanPluginsStatic(world, ['poll'], opts), /Missing plugins directory/);
 
   let plugin = writePlugin(world, 'poll', { id: 'mismatch' });
-  assert.throws(() => scanPluginsStatic(world, ['poll']), /does not match directory/);
+  assert.throws(() => scanPluginsStatic(world, ['poll'], opts), /does not match directory/);
   writePlugin(world, 'poll', { zoneKinds: ['board'] });
-  assert.throws(() => scanPluginsStatic(world), /reserved core zone kind/);
+  assert.throws(() => scanPluginsStatic(world, ['poll'], opts), /reserved core zone kind/);
   plugin = writePlugin(world, 'poll', { server: true });
   writeFileSync(join(plugin, 'server.js'), 'export default { create() { return {}; } };');
   const disabled = writePlugin(world, 'duplicate', { server: true });
   writeFileSync(join(disabled, 'server.js'), 'throw new Error("Disabled plugin loaded"); export default {};');
-  assert.throws(() => scanPluginsStatic(world), /Duplicate plugin zone kind/);
-  const enabled = await loadEnabledPlugins(world, ['poll']);
+  assert.throws(() => scanPluginsStatic(world, ['poll', 'duplicate'], opts), /Duplicate plugin zone kind/);
+  const enabled = await loadEnabledPlugins(world, ['poll'], opts);
   assert.deepEqual([...enabled.plugins.keys()], ['poll']);
-  assert.throws(() => scanPluginsStatic(world, ['missing']), /Missing Plugin "missing" directory/);
+  assert.throws(() => scanPluginsStatic(world, ['missing'], opts), /Missing Plugin "missing" directory/);
   mkdirSync(join(world, 'plugins', 'empty'));
-  assert.throws(() => scanPluginsStatic(world, ['empty']), /manifest/);
+  assert.throws(() => scanPluginsStatic(world, ['empty'], opts), /manifest/);
 
   const outside = join(root, 'outside');
   mkdirSync(outside);
   symlinkSync(outside, join(world, 'plugins', 'escape'));
-  assert.throws(() => scanPluginsStatic(world, ['escape']), /symbolic link/);
+  assert.throws(() => scanPluginsStatic(world, ['escape'], opts), /symbolic link/);
   const assets = join(plugin, 'assets');
   mkdirSync(assets);
   const outsideFile = join(root, 'outside.txt');
   writeFileSync(outsideFile, 'outside');
   const link = join(assets, 'entry.txt');
   symlinkSync(outsideFile, link);
-  assert.throws(() => scanPluginsStatic(world, ['poll']), /Plugin asset.*symbolic link/);
+  assert.throws(() => scanPluginsStatic(world, ['poll'], opts), /Plugin asset.*symbolic link/);
   rmSync(link);
   const privateFile = join(plugin, 'private.txt');
   writeFileSync(privateFile, 'outside the asset root');
   symlinkSync(privateFile, link);
-  assert.throws(() => scanPluginsStatic(world, ['poll']), /Plugin asset.*symbolic link/);
+  assert.throws(() => scanPluginsStatic(world, ['poll'], opts), /Plugin asset.*symbolic link/);
   rmSync(link);
   const disallowed = join(assets, 'index.html');
   writeFileSync(disallowed, '<html>');
-  assert.throws(() => scanPluginsStatic(world, ['poll']), /disallowed file extension/);
+  assert.throws(() => scanPluginsStatic(world, ['poll'], opts), /disallowed file extension/);
   rmSync(disallowed);
   writeFileSync(join(assets, '.secret.txt'), 'hidden');
   for (let index = 0; index < MAX_PLUGIN_ASSETS_PER_PLUGIN; index++) {
     writeFileSync(join(assets, `asset-${index}.txt`), '');
   }
-  assert.equal(scanPluginsStatic(world, ['poll'])[0]?.assets.size, MAX_PLUGIN_ASSETS_PER_PLUGIN);
+  assert.equal(scanPluginsStatic(world, ['poll'], opts)[0]?.assets.size, MAX_PLUGIN_ASSETS_PER_PLUGIN);
   writeFileSync(join(assets, 'extra.txt'), '');
-  assert.throws(() => scanPluginsStatic(world, ['poll']), /exceed limit/);
+  assert.throws(() => scanPluginsStatic(world, ['poll'], opts), /exceed limit/);
   rmSync(assets, { recursive: true });
   writeFileSync(join(plugin, 'server.js'), '');
   truncateSync(join(plugin, 'server.js'), MAX_PLUGIN_SERVER_BYTES + 1);
-  assert.throws(() => scanPluginsStatic(world, ['poll']), /exceeds maximum allowed size/);
+  assert.throws(() => scanPluginsStatic(world, ['poll'], opts), /exceeds maximum allowed size/);
 
   writeFileSync(join(plugin, 'server.js'), 'export default { create: true };');
-  await assert.rejects(loadEnabledPlugins(world, ['poll']), /requires a default object export with create/);
+  await assert.rejects(loadEnabledPlugins(world, ['poll'], opts), /requires a default object export with create/);
   writeFileSync(join(plugin, 'server.js'), 'export default { create() { return {}; }, validateZone: true };');
-  await assert.rejects(loadEnabledPlugins(world, ['poll']), /validateZone/);
+  await assert.rejects(loadEnabledPlugins(world, ['poll'], opts), /validateZone/);
 });
 
 test('plugin scanning enforces client/style, per-package, and aggregate disk byte budgets', t => {
   const world = scratch(t);
+  const emptyOfficial = scratch(t);
+  const opts = { officialPluginsDir: emptyOfficial };
 
   // Client entry allows up to 8 MiB (e.g., 3 MiB passes; 8 MiB + 1 fails).
   const rich = writePlugin(world, 'rich', { server: false, client, zoneKinds: ['richZone'] });
@@ -244,14 +255,14 @@ test('plugin scanning enforces client/style, per-package, and aggregate disk byt
   writeFileSync(richClient, '');
   truncateSync(richClient, 3 * 1024 * 1024);
   writeFileSync(richStyle, ':host {}');
-  assert.equal(scanPluginsStatic(world, ['rich']).length, 1);
+  assert.equal(scanPluginsStatic(world, ['rich'], opts).length, 1);
 
   truncateSync(richClient, MAX_PLUGIN_CLIENT_BYTES + 1);
-  assert.throws(() => scanPluginsStatic(world, ['rich']), /client entry.*exceeds maximum allowed size/);
+  assert.throws(() => scanPluginsStatic(world, ['rich'], opts), /client entry.*exceeds maximum allowed size/);
   truncateSync(richClient, 1024);
 
   truncateSync(richStyle, MAX_PLUGIN_STYLE_BYTES + 1);
-  assert.throws(() => scanPluginsStatic(world, ['rich']), /stylesheet.*exceeds maximum allowed size/);
+  assert.throws(() => scanPluginsStatic(world, ['rich'], opts), /stylesheet.*exceeds maximum allowed size/);
   truncateSync(richStyle, 1024);
 
   // Per-package budget (32 MiB) counts manifest + client + server + style + assets via stat sizes.
@@ -264,7 +275,7 @@ test('plugin scanning enforces client/style, per-package, and aggregate disk byt
   const overHalfPackage = Math.floor(MAX_PLUGIN_PACKAGE_BYTES / 2) + 1024;
   truncateSync(halfA, overHalfPackage);
   truncateSync(halfB, overHalfPackage);
-  assert.throws(() => scanPluginsStatic(world, ['rich']), /package exceeds maximum allowed size/);
+  assert.throws(() => scanPluginsStatic(world, ['rich'], opts), /package exceeds maximum allowed size/);
   rmSync(richAssets, { recursive: true, force: true });
 
   // Aggregate enabled plugins disk budget (128 MiB): 4 x 26 MiB passes, 5 x 26 MiB fails.
@@ -284,21 +295,23 @@ test('plugin scanning enforces client/style, per-package, and aggregate disk byt
     writeFileSync(blob, '');
     truncateSync(blob, chunkSize);
   }
-  assert.equal(scanPluginsStatic(world, packIds.slice(0, 4)).length, 4);
-  assert.throws(() => scanPluginsStatic(world, packIds), /Enabled plugins exceed total maximum allowed size/);
+  assert.equal(scanPluginsStatic(world, packIds.slice(0, 4), opts).length, 4);
+  assert.throws(() => scanPluginsStatic(world, packIds, opts), /Enabled plugins exceed total maximum allowed size/);
 });
 
 test('pure client plugins ignore local config and require only their declared artifacts', async t => {
   const world = scratch(t);
+  const emptyOfficial = scratch(t);
+  const opts = { officialPluginsDir: emptyOfficial };
   const id = 'io.example.poll';
   const path = writePlugin(world, id, { server: false, client });
   writeFileSync(join(path, 'client.js'), 'export default { mount() {} };');
   writeFileSync(join(path, 'config.json'), 'not JSON');
-  assert.throws(() => scanPluginsStatic(world, [id]), /stylesheet.*style\.css/);
+  assert.throws(() => scanPluginsStatic(world, [id], opts), /stylesheet.*style\.css/);
   writeFileSync(join(path, 'style.css'), ' '.repeat(MAX_PLUGIN_STYLE_BYTES + 1));
-  assert.throws(() => scanPluginsStatic(world, [id]), /stylesheet.*exceeds maximum/);
+  assert.throws(() => scanPluginsStatic(world, [id], opts), /stylesheet.*exceeds maximum/);
   writeFileSync(join(path, 'style.css'), ':host {}');
-  const plugin = (await loadEnabledPlugins(world, [id])).plugins.get(id);
+  const plugin = (await loadEnabledPlugins(world, [id], opts)).plugins.get(id);
   assert.deepEqual(plugin?.config, {});
   assert.equal(plugin?.descriptor.server, false);
   assert.equal(plugin?.descriptor.label, client.label);

@@ -1,8 +1,6 @@
 node_modules
 **/build
 **/dist
-/plugins/web/client.js
-/plugins/web/server.js
 data
 world
 .env

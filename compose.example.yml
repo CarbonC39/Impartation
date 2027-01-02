@@ -32,9 +32,7 @@ services:
 
       # Mount a custom world with registry.json, maps/, covers/, and plugins/.
       # WORLD_DIR: /app/world
-      # Bundled plugin IDs. An empty value disables official plugins.
-      OFFICIAL_PLUGINS: ${OFFICIAL_PLUGINS-web}
-      # Comma-separated plugin IDs under WORLD_DIR/plugins/.
+      # Comma-separated external plugin IDs under WORLD_DIR/plugins/.
       ENABLED_PLUGINS: ${ENABLED_PLUGINS:-}
 
     volumes:

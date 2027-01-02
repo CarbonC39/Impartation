@@ -138,12 +138,14 @@ test('parseWorldCliArgs resolves flags, positional paths, env vars, and default 
 
     assert.deepEqual(parseWorldCliArgs(['--world', existingDir], {}, scratch), {
       kind: 'validate',
+      enabledPlugins: [],
       worldRoot: existingDir,
       registryPath: join(existingDir, 'registry.json'),
     });
 
     assert.deepEqual(parseWorldCliArgs([`--world=${existingDir}`], {}, scratch), {
       kind: 'validate',
+      enabledPlugins: [],
       worldRoot: existingDir,
       registryPath: join(existingDir, 'registry.json'),
     });
@@ -151,30 +153,35 @@ test('parseWorldCliArgs resolves flags, positional paths, env vars, and default 
     const customReg = join(existingDir, 'custom.json');
     assert.deepEqual(parseWorldCliArgs(['--registry', customReg], {}, scratch), {
       kind: 'validate',
+      enabledPlugins: [],
       worldRoot: existingDir,
       registryPath: customReg,
     });
 
     assert.deepEqual(parseWorldCliArgs([existingDir], {}, scratch), {
       kind: 'validate',
+      enabledPlugins: [],
       worldRoot: existingDir,
       registryPath: join(existingDir, 'registry.json'),
     });
 
     assert.deepEqual(parseWorldCliArgs([customReg], {}, scratch), {
       kind: 'validate',
+      enabledPlugins: [],
       worldRoot: existingDir,
       registryPath: customReg,
     });
 
     assert.deepEqual(parseWorldCliArgs([], { WORLD_DIR: existingDir }, scratch), {
       kind: 'validate',
+      enabledPlugins: [],
       worldRoot: existingDir,
       registryPath: join(existingDir, 'registry.json'),
     });
 
     assert.deepEqual(parseWorldCliArgs([], {}, scratch), {
       kind: 'validate',
+      enabledPlugins: [],
       worldRoot: dirname(DEFAULT_WORLD_REGISTRY_PATH),
       registryPath: DEFAULT_WORLD_REGISTRY_PATH,
     });
@@ -194,6 +201,7 @@ test('world-cli subprocess validates built-in world under hostile env without cr
     assert.match(helpResult.stdout, /Usage:/);
     assert.match(helpResult.stdout, /--world <dir>/);
     assert.match(helpResult.stdout, /--registry <file>/);
+    assert.doesNotMatch(helpResult.stdout, /OFFICIAL_PLUGINS/);
     assert.equal(existsSync(uncreatedDbDir), false);
 
     const defaultResult = runCliSubprocess([], env);
@@ -208,7 +216,7 @@ test('world-cli subprocess validates built-in world under hostile env without cr
   }
 });
 
-test('world-cli subprocess validates temp world via --world, positional dir, --registry, and env vars', () => {
+test('world-cli subprocess validates temp world via --world, positional dir, --registry, and env vars', async () => {
   const scratch = mkdtempSync(join(tmpdir(), 'world-cli-valid-'));
   const uncreatedDbDir = join(scratch, 'db-must-not-exist');
   try {
@@ -230,7 +238,7 @@ test('world-cli subprocess validates temp world via --world, positional dir, --r
     }
 
     // Also verify pure in-process helper returns identical success without side effects.
-    const inProcess = runWorldCli(['--world', worldDir], env);
+    const inProcess = await runWorldCli(['--world', worldDir], env);
     assert.equal(inProcess.exitCode, 0, inProcess.stderr);
     assert.match(inProcess.stdout, /Spaces \(1\): studio/);
     assert.equal(existsSync(uncreatedDbDir), false);
@@ -333,7 +341,7 @@ test('world-cli subprocess fails with exit code 1 on invalid worlds and invalid 
   }
 });
 
-test('world CLI discovers plugin zones and checks artifacts without executing them', t => {
+test('world CLI requires explicit external plugin authorization and checks artifacts without executing them', async t => {
   const scratch = mkdtempSync(join(tmpdir(), 'world-cli-plugins-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
   const pluginZone: TiledObject = {
@@ -357,31 +365,35 @@ test('world CLI discovers plugin zones and checks artifacts without executing th
 
   const uncreatedDbDir = join(scratch, 'no-db');
   const env = createHostileEnv(uncreatedDbDir);
-  const discovery = runCliSubprocess(['--world', worldDir], env);
-  assert.equal(discovery.status, 0, discovery.stderr);
-  assert.match(discovery.stdout, /Plugins \(2\): web, poll/);
-  assert.match(discovery.stdout, /Set ENABLED_PLUGINS/);
+
+  // Without ENABLED_PLUGINS or --plugins, external plugins are NOT auto-discovered.
+  const unauthorized = runCliSubprocess(['--world', worldDir], env);
+  assert.equal(unauthorized.status, 1);
+  assert.match(unauthorized.stderr, /Unregistered interaction kind "poll" on object "poll-kiosk" in map "lobby"/);
+  assert.match(unauthorized.stderr, /ENABLED_PLUGINS/);
 
   for (const args of [['--plugins', 'poll, poll'], ['--plugins=poll']]) {
-    const explicit = runWorldCli(['--world', worldDir, ...args], { ...env, ENABLED_PLUGINS: 'missing' });
+    const explicit = await runWorldCli(['--world', worldDir, ...args], { ...env, ENABLED_PLUGINS: 'missing' });
     assert.equal(explicit.exitCode, 0, explicit.stderr);
     assert.match(explicit.stdout, /Plugins \(2\): web, poll/);
-    assert.doesNotMatch(explicit.stdout, /Set ENABLED_PLUGINS/);
   }
-  assert.match(runWorldCli([worldDir], { ...env, ENABLED_PLUGINS: 'poll' }).stdout, /Plugins \(2\): web, poll/);
-  assert.match(runWorldCli([worldDir, '--plugins='], env).stdout, /Plugins \(1\): web/);
-  assert.match(runWorldCli([worldDir, '--plugins='], { ...env, OFFICIAL_PLUGINS: '' }).stdout, /Plugins \(0\)/);
-  assert.match(runWorldCli([worldDir, '--plugins=../poll'], env).stderr, /Invalid plugin ID/);
+  assert.match((await runWorldCli([worldDir], { ...env, ENABLED_PLUGINS: 'poll' })).stdout, /Plugins \(2\): web, poll/);
+  assert.match((await runWorldCli([worldDir, '--plugins='], env)).stderr, /Unregistered interaction kind "poll"/);
+  assert.match((await runWorldCli([worldDir, '--plugins=../poll'], env)).stderr, /Invalid plugin ID/);
+
+  // Explicit --plugins= passes on a world without external zones.
+  const builtinOnly = createTempWorld(join(scratch, 'web-only'));
+  assert.match((await runWorldCli([builtinOnly.worldDir, '--plugins='], env)).stdout, /Plugins \(1\): web/);
 
   writeFileSync(manifestPath, JSON.stringify({ ...manifest, apiVersion: 1 }));
-  assert.match(runWorldCli([worldDir], env).stderr, /Invalid plugin manifest.*apiVersion/s);
+  assert.match((await runWorldCli([worldDir, '--plugins=poll'], env)).stderr, /Invalid plugin manifest.*apiVersion/s);
   writeFileSync(manifestPath, JSON.stringify(manifest));
 
   writeFileSync(serverPath, "import './dependency.js';\nexport default {};");
   writeFileSync(clientPath, 'export default { broken: ( };');
-  assert.equal(runWorldCli([worldDir], env).exitCode, 0);
+  assert.equal((await runWorldCli([worldDir, '--plugins=poll'], env)).exitCode, 0);
   rmSync(stylePath);
-  assert.match(runWorldCli([worldDir], env).stderr, /stylesheet.*style.css/);
+  assert.match((await runWorldCli([worldDir, '--plugins=poll'], env)).stderr, /stylesheet.*style.css/);
   writeFileSync(stylePath, ':host {}');
 
   const invalidWorld = createTempWorld(join(scratch, 'bad-resource'), {
@@ -392,13 +404,13 @@ test('world CLI discovers plugin zones and checks artifacts without executing th
   mkdirSync(join(invalidWorld.worldDir, 'plugins', 'poll'), { recursive: true });
   writeFileSync(join(invalidWorld.worldDir, 'plugins', 'poll', 'manifest.json'), JSON.stringify({ ...manifest, client: undefined }));
   writeFileSync(join(invalidWorld.worldDir, 'plugins', 'poll', 'server.js'), unevaluatedSource);
-  const invalidResource = runWorldCli([invalidWorld.worldDir], env);
+  const invalidResource = await runWorldCli([invalidWorld.worldDir, '--plugins=poll'], env);
   assert.equal(invalidResource.exitCode, 1);
   assert.match(invalidResource.stderr, /Too small/);
   assert.equal(existsSync(uncreatedDbDir), false);
 });
 
-test('world CLI validates official web zones and config in a config-only directory', t => {
+test('world CLI validates official web zones, config-only directory, and rejects official ID conflicts', async t => {
   const scratch = mkdtempSync(join(tmpdir(), 'world-cli-official-web-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
   const { worldDir } = createTempWorld(scratch);
@@ -411,28 +423,126 @@ test('world CLI validates official web zones and config in a config-only directo
   const valid = runCliSubprocess(['--world', worldDir], env);
   assert.equal(valid.status, 0, valid.stderr);
   assert.match(valid.stdout, /Plugins \(1\): web/);
-  assert.doesNotMatch(valid.stdout, /Set ENABLED_PLUGINS/);
 
   writeFileSync(file, JSON.stringify({ 'shared-canvas': { ...tool, url: 'https://workspace.example/editor' } }));
-  assert.match(runWorldCli([worldDir], env).stderr, /allowSameOrigin cannot be enabled/);
+  assert.match((await runWorldCli([worldDir], env)).stderr, /allowSameOrigin cannot be enabled/);
   writeFileSync(file, JSON.stringify({ 'shared-canvas': { ...tool, mode: 'invalid' } }));
-  assert.equal(runWorldCli([worldDir], env).exitCode, 1);
+  assert.equal((await runWorldCli([worldDir], env)).exitCode, 1);
   writeFileSync(file, JSON.stringify({ 'message-wall': tool }));
-  assert.match(runWorldCli([worldDir], env).stderr, /message-wall must match a web interaction resource/);
+  assert.match((await runWorldCli([worldDir], env)).stderr, /message-wall must match a web interaction resource/);
 
   writeFileSync(file, ' '.repeat(64 * 1024 + 1));
-  assert.match(runWorldCli([worldDir], env).stderr, /web plugin config.*exceeds maximum allowed size/);
+  assert.match((await runWorldCli([worldDir], env)).stderr, /web plugin config.*exceeds maximum allowed size/);
   const outside = join(scratch, 'outside.json');
   writeFileSync(outside, '{}');
   rmSync(file);
   symlinkSync(outside, file);
-  assert.match(runWorldCli([worldDir], env).stderr, /web plugin config.*symbolic link/);
+  assert.match((await runWorldCli([worldDir], env)).stderr, /web plugin config.*symbolic link/);
   rmSync(file);
+
+  // Conflicting manifest.json or --plugins=web fails clearly.
+  assert.match((await runWorldCli([worldDir, '--plugins=web'], env)).stderr, /Duplicate plugin ID "web"/);
+  writeFileSync(join(configDir, 'manifest.json'), '{}');
+  assert.match((await runWorldCli([worldDir], env)).stderr, /Duplicate plugin ID "web"/);
+  rmSync(join(configDir, 'manifest.json'));
+
   const invalidZone = createTempWorld(join(scratch, 'invalid-zone'), { extraInteractionObjects: [
     { id: 99, name: 'unconfigured', class: 'web', x: 320, y: 360, width: 32, height: 32, properties: [visualObjectProperty(199)] },
   ], extraVisuals: [createTestVisual(199, { x: 336, y: 376 })] });
-  assert.match(runWorldCli([invalidZone.worldDir], env).stderr, /Too small/);
-  const disabled = runWorldCli([invalidZone.worldDir], { ...env, OFFICIAL_PLUGINS: '' });
-  assert.equal(disabled.exitCode, 0, disabled.stderr);
-  assert.match(disabled.stdout, /Plugins \(0\)/);
+  assert.match((await runWorldCli([invalidZone.worldDir], env)).stderr, /Too small/);
+});
+
+test('world CLI validates official random/jukebox Tiled properties statically and reports jukebox warnings', async t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'world-cli-official-props-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const env = createHostileEnv(join(scratch, 'no-db'));
+  const visuals = [createTestVisual(199, { x: 336, y: 376 })];
+
+  // String sides on random zone fails statically with map, object, and property name.
+  const badSides = createTempWorld(join(scratch, 'bad-sides'), {
+    extraInteractionObjects: [{
+      id: 99, name: 'dice-table', class: 'random', x: 320, y: 360, width: 32, height: 32,
+      properties: [
+        { name: 'resourceId', type: 'string', value: 'dice-1' },
+        { name: 'sides', type: 'string', value: '6' },
+        visualObjectProperty(199),
+      ],
+    }],
+    extraVisuals: visuals,
+  });
+  const badSidesRes = await runWorldCli([badSides.worldDir], env);
+  assert.equal(badSidesRes.exitCode, 1);
+  assert.match(badSidesRes.stderr, /Map "lobby", object "dice-table" \(random\).*"sides"/);
+
+  // Inverted min/max fails statically.
+  const badRange = createTempWorld(join(scratch, 'bad-range'), {
+    extraInteractionObjects: [{
+      id: 99, name: 'rng-table', class: 'random', x: 320, y: 360, width: 32, height: 32,
+      properties: [
+        { name: 'resourceId', type: 'string', value: 'rng-1' },
+        { name: 'mode', type: 'string', value: 'integer' },
+        { name: 'min', type: 'float', value: 50 },
+        { name: 'max', type: 'float', value: 10 },
+        visualObjectProperty(199),
+      ],
+    }],
+    extraVisuals: visuals,
+  });
+  const badRangeRes = await runWorldCli([badRange.worldDir], env);
+  assert.equal(badRangeRes.exitCode, 1);
+  assert.match(badRangeRes.stderr, /Map "lobby", object "rng-table" \(random\).*"min"\/"max"/);
+
+  // Invalid jukebox collection name fails statically.
+  const badCollection = createTempWorld(join(scratch, 'bad-collection'), {
+    extraInteractionObjects: [{
+      id: 99, name: 'cafe-jukebox', class: 'jukebox', x: 320, y: 360, width: 32, height: 32,
+      properties: [
+        { name: 'resourceId', type: 'string', value: 'jb-1' },
+        { name: 'collection', type: 'string', value: '../secret' },
+        visualObjectProperty(199),
+      ],
+    }],
+    extraVisuals: visuals,
+  });
+  const badCollectionRes = await runWorldCli([badCollection.worldDir], env);
+  assert.equal(badCollectionRes.exitCode, 1);
+  assert.match(badCollectionRes.stderr, /Map "lobby", object "cafe-jukebox" \(jukebox\).*"collection"/);
+
+  // Out-of-bounds radiusTiles fails statically.
+  const badRadius = createTempWorld(join(scratch, 'bad-radius'), {
+    extraInteractionObjects: [{
+      id: 99, name: 'cafe-jukebox', class: 'jukebox', x: 320, y: 360, width: 32, height: 32,
+      properties: [
+        { name: 'resourceId', type: 'string', value: 'jb-1' },
+        { name: 'radiusTiles', type: 'float', value: 65 },
+        visualObjectProperty(199),
+      ],
+    }],
+    extraVisuals: visuals,
+  });
+  const badRadiusRes = await runWorldCli([badRadius.worldDir], env);
+  assert.equal(badRadiusRes.exitCode, 1);
+  assert.match(badRadiusRes.stderr, /Map "lobby", object "cafe-jukebox" \(jukebox\).*"radiusTiles"/);
+
+  // Valid jukebox zone scans world audio/jukebox/<collection>/ and reports skipped files on stderr.
+  const validJukebox = createTempWorld(join(scratch, 'valid-jukebox'), {
+    extraInteractionObjects: [{
+      id: 99, name: 'cafe-jukebox', class: 'jukebox', x: 320, y: 360, width: 32, height: 32,
+      properties: [
+        { name: 'resourceId', type: 'string', value: 'jb-1' },
+        { name: 'collection', type: 'string', value: 'cafe' },
+        { name: 'radiusTiles', type: 'float', value: 8 },
+        visualObjectProperty(199),
+      ],
+    }],
+    extraVisuals: visuals,
+  });
+  const cafeDir = join(validJukebox.worldDir, 'audio', 'jukebox', 'cafe');
+  mkdirSync(cafeDir, { recursive: true });
+  writeFileSync(join(cafeDir, 'notes.txt'), 'not audio');
+  const validRes = await runWorldCli([validJukebox.worldDir], env);
+  assert.equal(validRes.exitCode, 0, validRes.stderr);
+  assert.match(validRes.stdout, /Plugins \(2\): jukebox, web/);
+  assert.match(validRes.stdout, /Jukebox: 1 collection\(s\), 0 track\(s\): cafe \(0 track\(s\)\)/);
+  assert.match(validRes.stderr, /notes\.txt/);
 });

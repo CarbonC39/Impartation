@@ -578,8 +578,8 @@ test('voice radii in logical tiles convert to baseline 16px units', () => {
   assert.throws(() => loadConfig({ VOICE_DISCONNECT_RADIUS_TILES: '-2' }));
 });
 
-test('world-cli prints tile dimensions cleanly for mixed 16x16 and 32x32 world', () => {
-  const result = runWorldCli(['--world', directory]);
+test('world-cli prints tile dimensions cleanly for mixed 16x16 and 32x32 world', async () => {
+  const result = await runWorldCli(['--world', directory]);
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal(result.stderr, '');
   assert.match(result.stdout, /World validation passed\./);

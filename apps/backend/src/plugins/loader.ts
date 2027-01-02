@@ -20,14 +20,16 @@ export const MAX_PLUGIN_PACKAGE_BYTES = 32 * 1024 * 1024;
 export const MAX_TOTAL_PLUGINS_BYTES = 128 * 1024 * 1024;
 export const MAX_PLUGIN_ASSETS_PER_PLUGIN = 200;
 const MAX_PLUGIN_JSON_BYTES = 64 * 1024;
-export const DEFAULT_OFFICIAL_PLUGINS_DIR = fileURLToPath(new URL('../../../../plugins', import.meta.url));
+export const DEFAULT_OFFICIAL_PLUGINS_DIR = fileURLToPath(new URL('../../../../plugins/dist', import.meta.url));
 
-type PluginScanOptions = {
-  officialPluginIds?: readonly string[];
+export type PluginSource = 'official' | 'external';
+
+export type PluginScanOptions = {
   officialPluginsDir?: string;
 };
 
-type ScannedPlugin = {
+export type ScannedPlugin = {
+  source: PluginSource;
   manifest: PluginManifest;
   clientPath?: string;
   stylePath?: string;
@@ -37,6 +39,7 @@ type ScannedPlugin = {
 };
 
 export type LoadedPlugin = Pick<ScannedPlugin, 'manifest' | 'assets' | 'config'> & {
+  source?: PluginSource;
   client?: PluginArtifact;
   style?: PluginArtifact;
   server?: ServerPluginModule;
@@ -44,8 +47,10 @@ export type LoadedPlugin = Pick<ScannedPlugin, 'manifest' | 'assets' | 'config'>
 };
 
 export interface LoadedPluginRegistry {
+  scanned?: readonly ScannedPlugin[];
   plugins: Map<string, LoadedPlugin>;
   zoneKindToPlugin: Map<string, LoadedPlugin>;
+  spacePlugins?: Map<string, Set<string>>;
   manifestResponse: PluginManifestResponse;
 }
 
@@ -67,6 +72,20 @@ function confinedDirectory(root: string, path: string, label: string): string {
 function pluginFile(root: string, path: string, kind: string, allowedExtensions: readonly string[], maxBytes?: number) {
   rejectSymlink(path, kind);
   return assertSafeWorldFile(root, path, { kind, allowedExtensions, maxBytes });
+}
+
+function assertCleanPublishedOfficialPackage(id: string, pluginDir: string, manifest: PluginManifest) {
+  const allowedEntries = new Set<string>(['manifest.json']);
+  if (manifest.server) allowedEntries.add('server.js');
+  if (manifest.client) allowedEntries.add('client.js');
+  if (manifest.client?.style) allowedEntries.add('style.css');
+  allowedEntries.add('assets');
+  for (const name of readdirSync(pluginDir)) {
+    if (name.startsWith('.')) continue;
+    if (!allowedEntries.has(name)) {
+      throw new Error(`Published official plugin "${id}" contains unexpected file "${name}" in "${pluginDir}"`);
+    }
+  }
 }
 
 function scanAssets(pluginDir: string): { assets: Map<string, string>; bytes: number } {
@@ -128,31 +147,25 @@ export function readPluginConfig(worldRoot: string, id: string) {
 
 export function scanPluginsStatic(
   worldRoot: string,
-  enabledPluginIds?: readonly string[],
-  { officialPluginIds = [], officialPluginsDir = DEFAULT_OFFICIAL_PLUGINS_DIR }: PluginScanOptions = {},
+  enabledPluginIds: readonly string[] = [],
+  { officialPluginsDir = DEFAULT_OFFICIAL_PLUGINS_DIR }: PluginScanOptions = {},
 ): ScannedPlugin[] {
   const root = resolveWorldRoot(worldRoot);
-  const pluginsPath = join(root, 'plugins');
-  const officialIds = new Set(officialPluginIds);
-  const rejectDuplicate = (id: string) => {
-    throw new Error(`Duplicate plugin ID "${id}" in official and world plugins`);
-  };
-  for (const id of enabledPluginIds ?? []) {
-    if (officialIds.has(id)) rejectDuplicate(id);
-  }
-  const pluginsDir = rejectSymlink(pluginsPath, 'World plugins') ? confinedDirectory(root, pluginsPath, 'World plugins') : undefined;
-  if (!pluginsDir && enabledPluginIds?.length) {
-    throw new Error(`Missing plugins directory "${pluginsPath}" for enabled plugins: ${enabledPluginIds.join(', ')}`);
-  }
-  const ids = enabledPluginIds ?? (pluginsDir ? readdirSync(pluginsDir, { withFileTypes: true })
-    .filter(entry => !entry.name.startsWith('.') && (entry.isDirectory() || entry.isSymbolicLink()))
+  const officialRoot = resolveWorldRoot(officialPluginsDir);
+  const officialDirIds = readdirSync(officialRoot, { withFileTypes: true })
+    .filter(entry => !entry.name.startsWith('.'))
     .map(entry => entry.name)
-    .sort() : []);
+    .sort();
+  const officialIds = new Set<string>();
+  const validateId = (id: string) => {
+    if (!pluginIdSchema.safeParse(id).success) throw new Error(`Invalid plugin directory ID: ${JSON.stringify(id)}`);
+  };
+
   const zoneOwners = new Map<string, string>();
   const reserved = new Set<string>(CORE_RESERVED_ZONE_KINDS);
   let totalPluginsBytes = 0;
 
-  const scan = (id: string, pluginDir: string): ScannedPlugin => {
+  const scan = (id: string, pluginDir: string, source: PluginSource): ScannedPlugin => {
     const manifestPath = pluginFile(pluginDir, join(pluginDir, 'manifest.json'), `Plugin "${id}" manifest`, ['.json'], MAX_PLUGIN_JSON_BYTES);
     let raw: unknown;
     try {
@@ -167,6 +180,7 @@ export function scanPluginsStatic(
     if (!parsed.success) throw new Error(`Invalid plugin manifest "${manifestPath}": ${parsed.error.message}`);
     const manifest = parsed.data;
     if (manifest.id !== id) throw new Error(`Plugin manifest ID "${manifest.id}" does not match directory "${id}"`);
+    if (source === 'official') assertCleanPublishedOfficialPackage(id, pluginDir, manifest);
     for (const kind of manifest.zoneKinds) {
       if (reserved.has(kind)) throw new Error(`Plugin "${id}" declares reserved core zone kind "${kind}"`);
       const owner = zoneOwners.get(kind);
@@ -196,6 +210,7 @@ export function scanPluginsStatic(
       throw new Error(`Enabled plugins exceed total maximum allowed size (${totalPluginsBytes} > ${MAX_TOTAL_PLUGINS_BYTES} bytes)`);
     }
     return {
+      source,
       manifest,
       serverPath,
       clientPath,
@@ -204,59 +219,98 @@ export function scanPluginsStatic(
       config: manifest.server ? readPluginConfig(root, id) ?? {} : {},
     };
   };
-  const validateId = (id: string) => {
-    if (!pluginIdSchema.safeParse(id).success) throw new Error(`Invalid plugin directory ID: ${JSON.stringify(id)}`);
-  };
+
   const plugins: ScannedPlugin[] = [];
-  if (officialIds.size) {
-    const officialRoot = resolveWorldRoot(officialPluginsDir);
-    for (const id of officialIds) {
-      validateId(id);
-      plugins.push(scan(id, confinedDirectory(officialRoot, join(officialRoot, id), `Official plugin "${id}"`)));
+  for (const id of officialDirIds) {
+    validateId(id);
+    const pluginDir = confinedDirectory(officialRoot, join(officialRoot, id), `Official plugin "${id}"`);
+    officialIds.add(id);
+    plugins.push(scan(id, pluginDir, 'official'));
+  }
+
+  const rejectDuplicate = (id: string, detail: string) => {
+    throw new Error(`Duplicate plugin ID "${id}" in official and world plugins: ${detail}`);
+  };
+  for (const id of enabledPluginIds) {
+    validateId(id);
+    if (officialIds.has(id)) {
+      rejectDuplicate(id, `remove "${id}" from ENABLED_PLUGINS or --plugins`);
     }
   }
+
+  const pluginsPath = join(root, 'plugins');
+  const pluginsDir = rejectSymlink(pluginsPath, 'World plugins') ? confinedDirectory(root, pluginsPath, 'World plugins') : undefined;
+  if (!pluginsDir && enabledPluginIds.length) {
+    throw new Error(`Missing plugins directory "${pluginsPath}" for enabled plugins: ${enabledPluginIds.join(', ')}`);
+  }
+
   if (pluginsDir) {
-    for (const id of new Set(ids)) {
-      validateId(id);
-      const pluginDir = confinedDirectory(root, join(pluginsDir, id), `Plugin "${id}"`);
-      if (officialIds.has(id)) {
-        if (lstatSync(join(pluginDir, 'manifest.json'), { throwIfNoEntry: false })) rejectDuplicate(id);
-        continue;
+    for (const id of officialIds) {
+      const worldOfficialDir = join(pluginsDir, id);
+      const info = rejectSymlink(worldOfficialDir, `Plugin "${id}"`);
+      if (info?.isDirectory() && lstatSync(join(worldOfficialDir, 'manifest.json'), { throwIfNoEntry: false })) {
+        rejectDuplicate(id, `remove the external plugin package at "${worldOfficialDir}" (keep only config.json if needed)`);
       }
-      plugins.push(scan(id, pluginDir));
+    }
+    for (const id of new Set(enabledPluginIds)) {
+      const pluginDir = confinedDirectory(root, join(pluginsDir, id), `Plugin "${id}"`);
+      plugins.push(scan(id, pluginDir, 'external'));
     }
   }
   return plugins;
 }
 
+export function createPluginRegistry(scanned: readonly ScannedPlugin[]): LoadedPluginRegistry {
+  return {
+    scanned: [...scanned],
+    plugins: new Map(),
+    zoneKindToPlugin: new Map(),
+    spacePlugins: new Map(),
+    manifestResponse: { plugins: [] },
+  };
+}
+
+export async function loadScannedPlugin(scanned: ScannedPlugin): Promise<LoadedPlugin> {
+  const { source, manifest, clientPath, stylePath, serverPath, assets, config } = scanned;
+  const { id, name, author, repository, version, apiVersion, zoneKinds } = manifest;
+  const server = serverPath ? await loadServerPluginModule(id, serverPath) : undefined;
+  const client = clientPath ? readPluginArtifact(clientPath) : undefined;
+  const style = stylePath ? readPluginArtifact(stylePath) : undefined;
+  const baseUrl = `/api/plugins/${encodeURIComponent(id)}`;
+  const descriptor: ClientPluginDescriptor = { id, name, author, repository, version, apiVersion, zoneKinds, server: manifest.server };
+  if (client && manifest.client) {
+    descriptor.label = manifest.client.label;
+    descriptor.load = manifest.client.load;
+    descriptor.clientUrl = `${baseUrl}/client.js?v=${client.hash}`;
+    descriptor.clientHash = client.hash;
+  }
+  if (style) {
+    descriptor.styleUrl = `${baseUrl}/style.css?v=${style.hash}`;
+    descriptor.styleHash = style.hash;
+  }
+  if (assets.size) descriptor.assetsBaseUrl = `${baseUrl}/assets/`;
+  return { source, manifest, client, style, server, assets, descriptor, config };
+}
+
 export async function loadEnabledPlugins(
-  worldRoot: string, enabledPluginIds: readonly string[], options?: PluginScanOptions,
+  worldRoot: string,
+  enabledPluginIds: readonly string[],
+  options?: PluginScanOptions,
 ): Promise<LoadedPluginRegistry> {
+  const scanned = scanPluginsStatic(worldRoot, enabledPluginIds, options);
   const plugins = new Map<string, LoadedPlugin>();
   const zoneKindToPlugin = new Map<string, LoadedPlugin>();
-  for (const { manifest, clientPath, stylePath, serverPath, assets, config } of scanPluginsStatic(worldRoot, enabledPluginIds, options)) {
-    const { id, name, author, repository, version, apiVersion, zoneKinds } = manifest;
-    const server = serverPath ? await loadServerPluginModule(id, serverPath) : undefined;
-    const client = clientPath ? readPluginArtifact(clientPath) : undefined;
-    const style = stylePath ? readPluginArtifact(stylePath) : undefined;
-    const baseUrl = `/api/plugins/${encodeURIComponent(id)}`;
-    const descriptor: ClientPluginDescriptor = { id, name, author, repository, version, apiVersion, zoneKinds, server: manifest.server };
-    if (client && manifest.client) {
-      descriptor.label = manifest.client.label;
-      descriptor.load = manifest.client.load;
-      descriptor.clientUrl = `${baseUrl}/client.js?v=${client.hash}`;
-      descriptor.clientHash = client.hash;
-    }
-    if (style) {
-      descriptor.styleUrl = `${baseUrl}/style.css?v=${style.hash}`;
-      descriptor.styleHash = style.hash;
-    }
-    if (assets.size) descriptor.assetsBaseUrl = `${baseUrl}/assets/`;
-    const plugin = { manifest, client, style, server, assets, descriptor, config };
-    plugins.set(id, plugin);
-    for (const kind of zoneKinds) zoneKindToPlugin.set(kind, plugin);
+  for (const item of scanned) {
+    const plugin = await loadScannedPlugin(item);
+    plugins.set(plugin.manifest.id, plugin);
+    for (const kind of plugin.manifest.zoneKinds) zoneKindToPlugin.set(kind, plugin);
   }
-  return { plugins, zoneKindToPlugin, manifestResponse: { plugins: [...plugins.values()].map(plugin => plugin.descriptor) } };
+  return {
+    scanned,
+    plugins,
+    zoneKindToPlugin,
+    manifestResponse: { plugins: [...plugins.values()].map(plugin => plugin.descriptor) },
+  };
 }
 
 const resourceIdentifier = z.string().trim().min(1).max(128);

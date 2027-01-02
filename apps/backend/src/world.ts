@@ -15,9 +15,7 @@ export const {
   includeDefaultEmotes,
 } = loadWorldRegistry(config.MAP_REGISTRY_PATH, pluginInteractionDefinitions, { worldRoot: config.WORLD_ROOT });
 export const jukeboxLibrary = await loadJukeboxLibrary(worldRoot, worldRegistry);
-const jukeboxPlugin = loadedPlugins.plugins.get('jukebox');
-if (jukeboxPlugin) {
-  jukeboxPlugin.config = { ...jukeboxPlugin.config, collections: jukeboxLibrary.collections };
-}
-preparePlugins(loadedPlugins, worldRegistry, new URL(config.IDENTITY_BASE_URL).origin);
+await preparePlugins(loadedPlugins, worldRegistry, new URL(config.IDENTITY_BASE_URL).origin, {
+  extraConfig: { jukebox: { collections: jukeboxLibrary.collections } },
+});
 export const worlds = new Map(worldRegistry.maps.map(map => [map.id, map]));
