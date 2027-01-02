@@ -15,8 +15,9 @@ const SHORT_TRACK_B = '02-dusk';
 const LONG_TRACK = '03-ambient';
 const SHORT_TRACK_DURATION_MS = 3_000;
 const LONG_TRACK_DURATION_S = 20;
-const LATE_JOIN_MIN_ELAPSED_S = 1.2;
-const LATE_JOIN_MAX_DRIFT_S = 1.2;
+const LATE_JOIN_CLOCK_SKEW_MS = 30_000;
+const LATE_JOIN_DELAY_MS = 30_000;
+const LATE_JOIN_MAX_DRIFT_S = 1;
 
 let accountSequence = 0;
 function nextUsername(): string {
@@ -184,18 +185,6 @@ async function setJukeboxMode(page: Page, targetMode: 'shuffle' | 'loop'): Promi
   }
 }
 
-async function waitForElapsedSeconds(page: Page, minSeconds: number): Promise<number> {
-  let latest = 0;
-  await expect.poll(async () => {
-    const text = (await page.locator(`${JUKEBOX_PANEL} .jukebox-time`).textContent()) ?? '';
-    const match = text.match(/(\d+):(\d{2})\s*\//);
-    if (!match) return 0;
-    latest = Number(match[1]) * 60 + Number(match[2]);
-    return latest;
-  }, { timeout: 10_000, intervals: [100] }).toBeGreaterThanOrEqual(minSeconds);
-  return latest;
-}
-
 test('two players open the real dice table and see the exact same roll result and history', async ({ page, browser }) => {
   test.setTimeout(45_000);
   const bob = await browser.newPage();
@@ -274,12 +263,12 @@ test('two players open the real dice table and see the exact same roll result an
 });
 
 test('jukebox syncs a late-joining listener to the live playback position despite wall-clock skew', async ({ page, browser }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(85_000);
   await installAudioSpy(page);
   const bob = await browser.newPage();
   await installAudioSpy(bob);
   // Simulate a 30s local wall-clock offset on the late-joining device; sync must rely on server time.
-  await skewWallClock(bob, 30_000);
+  await skewWallClock(bob, LATE_JOIN_CLOCK_SKEW_MS);
   const observer = await observeMainSpace();
   try {
     const aliceSession = await registerAndEnterOfficialMap(page, '点歌甲');
@@ -295,15 +284,45 @@ test('jukebox syncs a late-joining listener to the live playback position despit
     await expect(alicePanel.locator('.jukebox-status')).toHaveText(`正在播放 · ${LONG_TRACK}`);
     await expect(alicePanel.locator('.jukebox-meta')).toContainText('点歌甲点播');
 
-    // Wait until playback is measurably past 0s so a buggy start-at-0 late join cannot pass by accident.
-    await waitForElapsedSeconds(page, 2);
-    await expect.poll(async () => (await readJukeboxAudio(page))?.currentTime ?? 0, {
-      timeout: 10_000,
-      intervals: [100],
-    }).toBeGreaterThanOrEqual(LATE_JOIN_MIN_ELAPSED_S);
+    // Wait until Alice's audio is loaded and actively playing before counting the 30s delay.
+    await expect.poll(async () => {
+      const audio = await readJukeboxAudio(page);
+      return audio && audio.readyState >= 2 && !audio.paused && !audio.seeking && audio.currentTime > 0
+        ? audio
+        : null;
+    }, { timeout: 10_000, intervals: [100] }).not.toBeNull();
+    const aliceAudioAtStart = await readJukeboxAudio(page);
+    expect(aliceAudioAtStart).not.toBeNull();
+    expect(aliceAudioAtStart!.loop).toBe(true);
+    expect(aliceAudioAtStart!.paused).toBe(false);
+    expect(aliceAudioAtStart!.readyState).toBeGreaterThanOrEqual(2);
+
+    // Wait a full 30s using a monotonic clock; the 20s track wraps around at least once.
+    // Do not poll currentTime/UI time >= 30 because looping resets both modulo 20s.
+    const playbackStartMs = performance.now();
+    let maxSeenTime = aliceAudioAtStart!.currentTime;
+    let wrappedOnce = false;
+    while (performance.now() - playbackStartMs < LATE_JOIN_DELAY_MS) {
+      const remainingMs = LATE_JOIN_DELAY_MS - (performance.now() - playbackStartMs);
+      await page.waitForTimeout(Math.min(1_000, Math.max(50, Math.ceil(remainingMs))));
+      const sample = await readJukeboxAudio(page);
+      if (sample && sample.readyState >= 2 && !sample.paused && !sample.seeking) {
+        if (sample.currentTime + 1 < maxSeenTime) {
+          wrappedOnce = true;
+        }
+        if (sample.currentTime > maxSeenTime) {
+          maxSeenTime = sample.currentTime;
+        }
+      }
+    }
+    expect(performance.now() - playbackStartMs).toBeGreaterThanOrEqual(LATE_JOIN_DELAY_MS);
+    expect(wrappedOnce).toBe(true);
+
     const aliceAudioBeforeJoin = await readJukeboxAudio(page);
     expect(aliceAudioBeforeJoin).not.toBeNull();
     expect(aliceAudioBeforeJoin!.loop).toBe(true);
+    expect(aliceAudioBeforeJoin!.paused).toBe(false);
+    expect(aliceAudioBeforeJoin!.readyState).toBeGreaterThanOrEqual(2);
 
     // Bob joins late and travels straight to the official-plugins map (already inside radiusTiles = 12).
     const bobAudioResponse = bob.waitForResponse(
@@ -312,15 +331,30 @@ test('jukebox syncs a late-joining listener to the live playback position despit
     const bobSession = await registerAndEnterOfficialMap(bob, '晚到乙');
     await bobAudioResponse;
 
-    // Wait until Bob's audio element has loaded metadata and completed its initial server-time seek.
+    // Wait until both audio elements are loaded, actively playing, and settled after Bob's initial seek.
     await expect.poll(async () => {
-      const audio = await readJukeboxAudio(bob);
-      return audio && audio.readyState >= 1 && !audio.seeking && audio.currentTime > 0 ? audio : null;
-    }, { timeout: 10_000, intervals: [100] }).not.toBeNull();
+      const [aliceAudio, bobAudio] = await Promise.all([readJukeboxAudio(page), readJukeboxAudio(bob)]);
+      return aliceAudio
+        && bobAudio
+        && aliceAudio.readyState >= 2
+        && bobAudio.readyState >= 2
+        && !aliceAudio.paused
+        && !bobAudio.paused
+        && !aliceAudio.seeking
+        && !bobAudio.seeking
+        && bobAudio.currentTime > 0
+        ? { aliceAudio, bobAudio }
+        : null;
+    }, { timeout: 15_000, intervals: [100] }).not.toBeNull();
 
     const [aliceNow, bobNow] = await Promise.all([readJukeboxAudio(page), readJukeboxAudio(bob)]);
     expect(aliceNow).not.toBeNull();
     expect(bobNow).not.toBeNull();
+    expect(aliceNow!.readyState).toBeGreaterThanOrEqual(2);
+    expect(bobNow!.readyState).toBeGreaterThanOrEqual(2);
+    expect(aliceNow!.paused).toBe(false);
+    expect(bobNow!.paused).toBe(false);
+    expect(bobNow!.seeking).toBe(false);
     expect(bobNow!.src).toBe(aliceNow!.src);
     expect(bobNow!.loop).toBe(true);
     const rawDrift = Math.abs(bobNow!.currentTime - aliceNow!.currentTime) % LONG_TRACK_DURATION_S;
@@ -345,8 +379,9 @@ test('jukebox syncs a late-joining listener to the live playback position despit
   }
 });
 
-test('jukebox auto-advances to another track after the requester closes the panel and leaves the zone', async ({ page, browser }) => {
-  test.setTimeout(60_000);
+test('jukebox auto-advances through two shuffle rounds after the requester closes the panel and leaves the zone', async ({ page, browser }) => {
+  // Two full rounds over 3s + 3s + 20s take 52s of playback plus setup/transition overhead.
+  test.setTimeout(90_000);
   await installAudioSpy(page);
   const bob = await browser.newPage();
   await installAudioSpy(bob);
@@ -391,17 +426,53 @@ test('jukebox auto-advances to another track after the requester closes the pane
       await page.keyboard.up('a');
     }
 
-    // Wait for the server-scheduled shuffle advance (no hardcoded sleep).
-    await expect(bobPanel.locator('.jukebox-status')).toHaveText(
-      new RegExp(`^正在播放 · (${SHORT_TRACK_B}|${LONG_TRACK})$`),
-      { timeout: SHORT_TRACK_DURATION_MS + 12_000 },
-    );
-    await expect(bobPanel.locator('.jukebox-meta')).toContainText('随机播放');
+    // Observe both complete 3-track shuffle rounds and the start of round 3 (7 tracks total).
+    const allTracks = new Set([SHORT_TRACK_A, SHORT_TRACK_B, LONG_TRACK]);
+    const played: string[] = [SHORT_TRACK_A];
+    let previousTitle = SHORT_TRACK_A;
+    let previousSrc = initialSrc;
 
-    await expect.poll(async () => (await readJukeboxAudio(bob))?.src ?? '', {
-      timeout: 10_000,
-      intervals: [100],
-    }).not.toBe(initialSrc);
+    while (played.length < allTracks.size * 2 + 1) {
+      const stepTimeoutMs = previousTitle === LONG_TRACK
+        ? LONG_TRACK_DURATION_S * 1_000 + 12_000
+        : SHORT_TRACK_DURATION_MS + 12_000;
+      let nextTitle = '';
+      await expect.poll(async () => {
+        const statusText = (await bobPanel.locator('.jukebox-status').textContent())?.trim() ?? '';
+        const match = statusText.match(/^正在播放 · (.+)$/);
+        const title = match?.[1] ?? '';
+        if (title && title !== previousTitle) {
+          nextTitle = title;
+          return title;
+        }
+        return '';
+      }, { timeout: stepTimeoutMs, intervals: [100] }).not.toBe('');
+
+      expect(allTracks.has(nextTitle)).toBe(true);
+      expect(nextTitle).not.toBe(previousTitle);
+      await expect(bobPanel.locator('.jukebox-meta')).toContainText('随机播放');
+
+      await expect.poll(async () => (await readJukeboxAudio(bob))?.src ?? '', {
+        timeout: 10_000,
+        intervals: [100],
+      }).not.toBe(previousSrc);
+      const currentAudio = await readJukeboxAudio(bob);
+      expect(currentAudio).not.toBeNull();
+      expect(currentAudio!.src).toContain('/api/jukebox/official-e2e/');
+      expect(currentAudio!.src).not.toBe(previousSrc);
+
+      played.push(nextTitle);
+      previousTitle = nextTitle;
+      previousSrc = currentAudio!.src;
+    }
+
+    const round1 = played.slice(0, allTracks.size);
+    const round2 = played.slice(allTracks.size, allTracks.size * 2);
+    expect(new Set(round1).size).toBe(allTracks.size);
+    expect(new Set(round2).size).toBe(allTracks.size);
+    for (let index = 1; index < played.length; index += 1) {
+      expect(played[index]).not.toBe(played[index - 1]);
+    }
 
     await bobPanel.locator('button[data-jukebox-action="stop"]').click();
     await expect(bobPanel.locator('.jukebox-status')).toHaveText('当前未播放');
